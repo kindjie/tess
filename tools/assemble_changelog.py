@@ -129,6 +129,15 @@ def validate_dated_fragment(path: Path) -> str:
   if not stripped:
     raise FragmentError(f"{path.name}: empty fragment")
   date = match.group("date")
+  # Shape is not enough: 2026-02-30 matches the pattern, passes --check,
+  # and release would merge it permanently into a maintained chronology
+  # that is sorted by these strings.
+  try:
+    datetime.date.fromisoformat(date)
+  except ValueError:
+    raise FragmentError(
+      f"{path.name}: {date} is not a calendar date"
+    ) from None
   expected = f"## {date} - "
   if not stripped.startswith(expected):
     raise FragmentError(
@@ -437,8 +446,10 @@ def main(argv: list[str] | None = None) -> int:
       print(f"changelog: {problem}", file=sys.stderr)
     if problems:
       return 1
-    pending = len(_fragment_files(RELEASE_FRAGMENTS)) + len(
-      _fragment_files(DECISION_FRAGMENTS)
+    pending = sum(
+      len(_fragment_files(directory))
+      for directory in (RELEASE_FRAGMENTS, DECISION_FRAGMENTS,
+                        OPTLOG_FRAGMENTS)
     )
     print(f"changelog: {pending} fragments valid")
     return 0
@@ -449,14 +460,17 @@ def main(argv: list[str] | None = None) -> int:
       print(f"changelog: {problem}", file=sys.stderr)
     if problems:
       return 1
-    release_body = render_release_sections()
-    decision_body = render_decision_sections()
-    if release_body:
-      print("=== CHANGELOG.md ===\n")
-      print(release_body)
-    if decision_body:
-      print("\n=== docs/decisions/CHANGELOG.md ===\n")
-      print(decision_body)
+    # Every document release writes, or a preview reports success while
+    # showing nothing for the one that is actually pending.
+    for heading, body in (
+      ("=== CHANGELOG.md ===", render_release_sections()),
+      ("=== docs/decisions/CHANGELOG.md ===", render_decision_sections()),
+      ("=== docs/planning/optimization-log.md ===",
+       render_optlog_sections()),
+    ):
+      if body:
+        print(f"\n{heading}\n")
+        print(body)
     return 0
 
   if not args.date:

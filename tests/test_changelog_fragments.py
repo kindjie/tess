@@ -607,3 +607,43 @@ def test_release_leaves_the_optimization_log_alone_without_fragments(
   assert ac.release("0.13.0", "2026-09-01", dry_run=False) == 0
 
   assert document.read_text(encoding="utf-8") == original
+
+
+def test_dated_fragment_rejects_an_impossible_calendar_date(tmp_path):
+  # The shape matches and the heading agrees with the name, so only a
+  # calendar check catches it -- and release sorts on these strings.
+  path = _write(
+    tmp_path, "2026-02-30-a-decision.md", "## 2026-02-30 - A decision\n"
+  )
+
+  with pytest.raises(ac.FragmentError) as error:
+    ac.validate_dated_fragment(path)
+  assert "not a calendar date" in str(error.value)
+
+
+def test_preview_shows_the_optimization_log(
+  capsys, tmp_path, monkeypatch, _isolate_optimization_log
+):
+  directory, _ = _isolate_optimization_log
+  monkeypatch.setattr(ac, "RELEASE_FRAGMENTS", tmp_path / "none")
+  monkeypatch.setattr(ac, "DECISION_FRAGMENTS", tmp_path / "none")
+  _write(directory, "2026-08-08-thing.md", "## 2026-08-08 - Thing\n\n- A.\n")
+
+  assert ac.main(["--preview"]) == 0
+
+  out = capsys.readouterr().out
+  assert "optimization-log.md" in out
+  assert "2026-08-08 - Thing" in out
+
+
+def test_check_counts_optimization_log_fragments(
+  capsys, tmp_path, monkeypatch, _isolate_optimization_log
+):
+  directory, _ = _isolate_optimization_log
+  monkeypatch.setattr(ac, "RELEASE_FRAGMENTS", tmp_path / "none")
+  monkeypatch.setattr(ac, "DECISION_FRAGMENTS", tmp_path / "none")
+  _write(directory, "2026-08-08-thing.md", "## 2026-08-08 - Thing\n\n- A.\n")
+
+  assert ac.main(["--check"]) == 0
+
+  assert "1 fragments valid" in capsys.readouterr().out
