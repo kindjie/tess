@@ -1013,10 +1013,10 @@ template <typename World, typename Class, typename Provider>
   TESS_DIAG_EVENT(path_touch_node);
   TESS_DIAG_EVENT(path_heuristic);
   const auto model = Model{provider};
-  scratch.open_.push_back(detail::PackedOpenNode::make(
-      start, 0, model.heuristic(world, request.start, request.goal)));
-  std::push_heap(scratch.open_.begin(), scratch.open_.end(),
-                 detail::packed_open_node_less);
+  detail::packed_open_push(
+      scratch.open_,
+      detail::PackedOpenNode::make(
+          start, 0, model.heuristic(world, request.start, request.goal)));
   TESS_DIAG_EVENT(path_heap_push);
 
   std::size_t expanded_nodes = 0;
@@ -1028,10 +1028,7 @@ template <typename World, typename Class, typename Provider>
   auto cost_overflow = false;
   while (!scratch.open_.empty()) {
     TESS_DIAG_EVENT(path_heap_pop);
-    std::pop_heap(scratch.open_.begin(), scratch.open_.end(),
-                  detail::packed_open_node_less);
-    const auto current = scratch.open_.back();
-    scratch.open_.pop_back();
+    const auto current = detail::packed_open_pop(scratch.open_);
 
     const auto current_offset = space.offset(current.index);
     const auto current_state = scratch.state_at(current_offset, unseen);
@@ -1104,13 +1101,13 @@ template <typename World, typename Class, typename Provider>
             scratch.parent_[neighbor_offset] = current.index;
             scratch.state_[neighbor_offset] = open;
             TESS_DIAG_EVENT(path_heuristic);
-            scratch.open_.push_back(detail::PackedOpenNode::make(
-                neighbor_index, tentative_g,
-                detail::saturating_add(
-                    tentative_g,
-                    model.heuristic(world, neighbor, request.goal))));
-            std::push_heap(scratch.open_.begin(), scratch.open_.end(),
-                           detail::packed_open_node_less);
+            detail::packed_open_push(
+                scratch.open_,
+                detail::PackedOpenNode::make(
+                    neighbor_index, tentative_g,
+                    detail::saturating_add(
+                        tentative_g,
+                        model.heuristic(world, neighbor, request.goal))));
             TESS_DIAG_EVENT(path_heap_push);
           }
         });

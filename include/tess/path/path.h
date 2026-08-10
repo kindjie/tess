@@ -678,6 +678,58 @@ struct PackedOpenNode {
   return lhs.index > rhs.index;
 }
 
+// Four-ary sift over the packed node: half the levels of a binary heap
+// for the same strict total order, so the pop sequence is unchanged —
+// any correct heap pops the unique minimum at every step. Top is the
+// best node (the "largest" under packed_open_node_less, matching the
+// std::push_heap convention it replaces).
+inline void packed_open_push(std::vector<PackedOpenNode>& heap,
+                             PackedOpenNode node) {
+  auto child = heap.size();
+  heap.push_back(node);
+  while (child > 0) {
+    const auto parent = (child - 1) / 4;
+    if (!packed_open_node_less(heap[parent], node)) {
+      break;
+    }
+    heap[child] = heap[parent];
+    child = parent;
+  }
+  heap[child] = node;
+}
+
+[[nodiscard]] inline auto packed_open_pop(std::vector<PackedOpenNode>& heap)
+    -> PackedOpenNode {
+  const auto top = heap.front();
+  const auto node = heap.back();
+  heap.pop_back();
+  const auto count = heap.size();
+  if (count == 0) {
+    return top;
+  }
+  std::size_t hole = 0;
+  while (true) {
+    const auto first_child = hole * 4 + 1;
+    if (first_child >= count) {
+      break;
+    }
+    auto best = first_child;
+    const auto last_child = std::min(first_child + 4, count);
+    for (auto child = first_child + 1; child < last_child; ++child) {
+      if (packed_open_node_less(heap[best], heap[child])) {
+        best = child;
+      }
+    }
+    if (!packed_open_node_less(node, heap[best])) {
+      break;
+    }
+    heap[hole] = heap[best];
+    hole = best;
+  }
+  heap[hole] = node;
+  return top;
+}
+
 }  // namespace detail
 
 /// Owns reusable A* frontier, node state, and returned path storage.
@@ -2231,11 +2283,8 @@ template <typename WorldType, typename Class, typename Provider>
   scratch.distance_[goal_offset] = 0;
   scratch.touch_node(goal_offset, goal_index);
   TESS_DIAG_EVENT(path_touch_node);
-  scratch.weighted_frontier_.push_back(
-      detail::PackedOpenNode::make(goal_index, 0, 0));
-  std::push_heap(scratch.weighted_frontier_.begin(),
-                 scratch.weighted_frontier_.end(),
-                 detail::packed_open_node_less);
+  detail::packed_open_push(scratch.weighted_frontier_,
+                           detail::PackedOpenNode::make(goal_index, 0, 0));
   TESS_DIAG_EVENT(path_heap_push);
 
   std::size_t expanded_nodes = 0;
@@ -2243,11 +2292,7 @@ template <typename WorldType, typename Class, typename Provider>
   auto cost_overflow = false;
   while (!scratch.weighted_frontier_.empty()) {
     TESS_DIAG_EVENT(path_heap_pop);
-    std::pop_heap(scratch.weighted_frontier_.begin(),
-                  scratch.weighted_frontier_.end(),
-                  detail::packed_open_node_less);
-    const auto current = scratch.weighted_frontier_.back();
-    scratch.weighted_frontier_.pop_back();
+    const auto current = detail::packed_open_pop(scratch.weighted_frontier_);
 
     const auto current_offset = space.offset(current.index);
     const auto current_distance =
@@ -2295,11 +2340,10 @@ template <typename WorldType, typename Class, typename Provider>
               scratch.distance_at(neighbor_offset, infinite_distance)) {
             TESS_DIAG_EVENT(path_relax_success);
             scratch.distance_[neighbor_offset] = next_distance;
-            scratch.weighted_frontier_.push_back(detail::PackedOpenNode::make(
-                neighbor_index, next_distance, next_distance));
-            std::push_heap(scratch.weighted_frontier_.begin(),
-                           scratch.weighted_frontier_.end(),
-                           detail::packed_open_node_less);
+            detail::packed_open_push(
+                scratch.weighted_frontier_,
+                detail::PackedOpenNode::make(neighbor_index, next_distance,
+                                             next_distance));
             TESS_DIAG_EVENT(path_heap_push);
           }
         });

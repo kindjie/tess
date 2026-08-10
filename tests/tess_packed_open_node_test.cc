@@ -9,12 +9,12 @@
 #include "allocation_counter.h"
 #include "path_test_util.h"
 
-// Pins for the packed open-list node that carries every weighted search's
-// heap ordering. The packed key must be order-isomorphic to the legacy
-// three-field comparator (f asc, g desc, index asc): given that strict
-// total order over live nodes, any correct heap pops the identical
-// sequence, so the goldens below pin expansions/paths/costs across the
-// representation change.
+// Pins for the packed open-list node and the four-ary sift that carry
+// every weighted search's heap ordering. The packed key must be
+// order-isomorphic to the legacy three-field comparator (f asc, g desc, index
+// asc): given that strict total order over live nodes, any correct heap pops
+// the identical sequence, so the goldens below pin expansions/paths/costs
+// across the representation change.
 
 namespace {
 
@@ -130,10 +130,7 @@ TEST(TessPackedOpenNode, DifferentialHeapsPopIdenticalSequences) {
                   tess::detail::open_node_less);
     const auto legacy = legacy_heap.back();
     legacy_heap.pop_back();
-    std::pop_heap(packed_heap.begin(), packed_heap.end(),
-                  tess::detail::packed_open_node_less);
-    const auto packed = packed_heap.back();
-    packed_heap.pop_back();
+    const auto packed = tess::detail::packed_open_pop(packed_heap);
     ASSERT_EQ(packed.index, legacy.index);
     ASSERT_EQ(packed.g(), legacy.g);
     ASSERT_EQ(packed.f(), legacy.f);
@@ -145,9 +142,7 @@ TEST(TessPackedOpenNode, DifferentialHeapsPopIdenticalSequences) {
     legacy_heap.push_back(node);
     std::push_heap(legacy_heap.begin(), legacy_heap.end(),
                    tess::detail::open_node_less);
-    packed_heap.push_back(pack(node));
-    std::push_heap(packed_heap.begin(), packed_heap.end(),
-                   tess::detail::packed_open_node_less);
+    tess::detail::packed_open_push(packed_heap, pack(node));
     if (++pushed % 5 == 0) {
       pop_both_and_compare();
     }
