@@ -707,6 +707,13 @@ inline void packed_open_push(std::vector<PackedOpenNode>& heap,
   if (count == 0) {
     return top;
   }
+  // Bottom-first sift (the libstdc++ strategy, generalized to arity 4):
+  // walk the hole to the bottom choosing the best child per level with
+  // no early-exit compare, then sift the displaced tail node back up.
+  // The tail node is usually a recent push that belongs near the
+  // bottom, so the up-pass typically stops immediately — fewer
+  // comparator calls than the classic early-exit hole sift on flood
+  // pop patterns, where the moved element sinks deep.
   std::size_t hole = 0;
   while (true) {
     const auto first_child = hole * 4 + 1;
@@ -720,11 +727,16 @@ inline void packed_open_push(std::vector<PackedOpenNode>& heap,
         best = child;
       }
     }
-    if (!packed_open_node_less(node, heap[best])) {
-      break;
-    }
     heap[hole] = heap[best];
     hole = best;
+  }
+  while (hole > 0) {
+    const auto parent = (hole - 1) / 4;
+    if (!packed_open_node_less(heap[parent], node)) {
+      break;
+    }
+    heap[hole] = heap[parent];
+    hole = parent;
   }
   heap[hole] = node;
   return top;
