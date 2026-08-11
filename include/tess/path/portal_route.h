@@ -9,6 +9,8 @@
 #include <limits>
 #include <vector>
 
+#include "tess/path/detail/portal_census.h"
+
 namespace tess {
 
 namespace detail {
@@ -24,6 +26,7 @@ template <typename World, typename PassableTag>
   auto current_chunk = chunk_coord<Shape>(request.start);
   const auto goal_chunk = chunk_coord<Shape>(request.goal);
   auto result = PortalRouteCandidate{true, 0, 0};
+  TESS_CENSUS_ROUTE();
 
   while (current_chunk != goal_chunk) {
     auto found_step = false;

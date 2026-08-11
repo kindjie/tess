@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "tess/path/detail/portal_census.h"
+
 namespace {
 
 // Correctness checks mandated by docs/planning/benchmark-plan.md run outside
@@ -657,6 +659,7 @@ void portal_first_goal_churn_tick(benchmark::State& state) {
   tess::PathAgentTickStats tick_stats;
   std::size_t churn = 0;
   for (auto _ : state) {
+    TESS_CENSUS_TICK();
     // Sealed mode re-arms the SAME agent every tick: a NoPath agent
     // retries its goal on the next tick, so rotating agents would stack
     // one more retrying submitter per tick and break the one-replan

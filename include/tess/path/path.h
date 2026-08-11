@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "tess/path/detail/portal_census.h"
+
 namespace tess {
 
 /// Classifies a path query result or a conservative incomplete search.
@@ -1411,6 +1413,34 @@ template <typename World, typename PassableTag>
   }
 
   auto found = false;
+#ifdef TESS_PORTAL_CENSUS
+  // Measurement scaffold (probe/portal-census, never merged): records
+  // this call's semantic key and the scan tiles it cost, on every exit.
+  const std::uint64_t census_base =
+      scan_tiles != nullptr ? static_cast<std::uint64_t>(*scan_tiles) : 0;
+  struct CensusGuard {
+    ChunkCoord3 from;
+    ChunkCoord3 to;
+    Coord3 current;
+    Coord3 goal;
+    const std::size_t* scan;
+    std::uint64_t base;
+    const bool* found;
+    ~CensusGuard() {
+      const std::uint64_t now =
+          scan != nullptr ? static_cast<std::uint64_t>(*scan) : 0;
+      TESS_CENSUS_RECORD(
+          static_cast<std::int64_t>(from.x), static_cast<std::int64_t>(from.y),
+          static_cast<std::int64_t>(from.z), static_cast<std::int64_t>(to.x),
+          static_cast<std::int64_t>(to.y), static_cast<std::int64_t>(to.z),
+          static_cast<std::int64_t>(current.x),
+          static_cast<std::int64_t>(current.y),
+          static_cast<std::int64_t>(current.z),
+          static_cast<std::int64_t>(goal.x), static_cast<std::int64_t>(goal.y),
+          static_cast<std::int64_t>(goal.z), now - base, *found);
+    }
+  } census_guard{from, to, current, goal, scan_tiles, census_base, &found};
+#endif
   auto best_score = std::numeric_limits<std::uint32_t>::max();
   const auto score_target = [&](Coord3 target) {
     const auto score =
@@ -1592,6 +1622,7 @@ template <typename World, typename PassableTag>
   auto current_chunk = chunk_coord<Shape>(request.start);
   const auto goal_chunk = chunk_coord<Shape>(request.goal);
   auto result = PortalRouteCandidate{true, 0, 0};
+  TESS_CENSUS_ROUTE();
 
   const auto append_portal = [&](ChunkCoord3 next_chunk) {
     auto portal = Coord3{};
