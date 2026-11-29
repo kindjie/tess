@@ -64,6 +64,14 @@ prototype run or explicit no-run disposition before `v1.0.0-rc.1`. Then:
 3. assemble changelog fragments for the candidate; and
 4. run release mode against the exact candidate SHA and version.
 
+Before assembling, check that each assembled log will stay under the
+24,000-token file limit with its pending fragments added. The optimization
+log grows fastest: when it would exceed the limit, first move its oldest
+entries into a new dated `docs/planning/optimization-log-archive-*.md`
+file (archive maintenance is the one permitted direct edit of an assembled
+log) and link it from the live log, then run
+`tools/assemble_changelog.py --release`.
+
 If downstream evaluation finds a required breaking correction to a surface
 published by 0.13, publish a new breaking minor release and amend the upgrade
 guide before creating the snapshot. Never hide that break in an RC.
@@ -79,16 +87,16 @@ new RC and restarts the observation window. A documentation-only correction
 does not restart the time window, but its new GA commit must still pass release
 mode.
 
-The RC tag publishes documentation at its exact SemVer path without moving the
-stable root. If an already-created RC predates that publication behavior,
-dispatch `.github/workflows/pages.yml` from `main` with `publish_tag` set to the
-exact tag. The selected tag retains its docs, examples, dependencies, and build
-scripts, plus the checks coupled to that content. Current tooling assembles and
-validates the generated artifact; later authored-content checks are skipped
-when the selected source predates them. Verify the deployed RC homepage, API
-reference, demos, `noindex`
-metadata, selector title, and that `/`, `/latest/`, and `/main/` remain on their
-respective stable, compatibility, and development content.
+Publish the RC documentation at its exact SemVer path, without moving the
+stable root, by dispatching `.github/workflows/pages.yml` from `main` with
+`publish_tag` set to the exact tag (see "Documentation publication" below;
+pushing the tag does not run the current Pages workflow). The selected tag
+retains its docs, examples, dependencies, and build scripts, plus the checks
+coupled to that content. Current tooling assembles and validates the generated
+artifact; later authored-content checks are skipped when the selected source
+predates them. Verify the deployed RC homepage, API reference, demos, `noindex`
+metadata, selector title, and that `/`, `/latest/`, and `/main/` remain on
+their respective stable, compatibility, and development content.
 
 ## One-time v1.0.0 observation decision
 
@@ -122,13 +130,41 @@ is no open, untriaged correctness, security, performance-gate, or
 release-process incident. Preserve the successful evidence artifact with the
 release records, then tag `v1.0.0`.
 
-The Pages environment currently permits deployment from `main` only. After
-pushing a release tag, dispatch `.github/workflows/pages.yml` from `main`
-with `publish_tag` set to that exact tag. The tag supplies the content, and
-`main` supplies the allowed deployment context and publication tooling.
-A tag-triggered build can pass while its deployment is rejected by this
-protection rule; verify the dispatched deployment rather than treating a
-successful build as publication.
+After pushing a release tag, dispatch `.github/workflows/pages.yml` from
+`main` with `publish_tag` set to that exact tag, as described in
+"Documentation publication" below. Verify the dispatched deployment rather
+than treating a successful build as publication.
+
+## Documentation publication
+
+The published site is the `gh-pages` branch; the Pages deployment only
+serves a tree that a workflow committed there. Writing that branch is the
+publication step. The Pages workflow on `main` limits its own writer:
+
+- Pushing a `v*` tag does not run the current workflow. A release publishes
+  through a dispatch from `main` with `publish_tag`; the `select` job
+  resolves that tag to one commit, and both the build and the writer check
+  out that commit. The tag's own documentation configuration and helpers
+  (MkDocs settings, Mermaid rendering) run in the build; the publication
+  tooling comes from `main`.
+- The `publish` job, which holds the workflow's only `contents: write`
+  token, runs in the `github-pages` environment. Its deployment-branch rule
+  (`main` only when this was written) is checked against the run's ref
+  before the job starts. If the environment ever requires reviewers, both
+  `publish` and `deploy` wait for approval.
+- The token reaches only the storage-branch fetch and push, through the
+  environment of those two git processes; it is never written to
+  `.git/config`.
+
+The workflow cannot prevent the rest. GitHub runs the workflow file of the
+commit an event names, so a new `v*` tag on an older commit whose
+`pages.yml` still triggers on tags runs that old workflow, whose writer has
+`contents: write` and no environment. A writer can also push `gh-pages`
+directly, and a tag moved after review publishes the moved content when
+dispatched. Only repository rules close these paths: restrict who may
+create, update or delete `v*` tags, and restrict updates of `gh-pages` to
+the approved publisher. Protect `benchmark-data` against deletion and
+non-fast-forward updates as well.
 
 The stable tag replaces the `/<major>.<minor>/` line and the canonical root,
 and refreshes `/latest/` as exact redirects. Before tagging, run the publication

@@ -6,6 +6,10 @@ if(NOT DEFINED TESS_SOURCE_DIR OR NOT DEFINED TESS_TEST_ROOT)
   message(FATAL_ERROR "TESS_SOURCE_DIR and TESS_TEST_ROOT are required")
 endif()
 
+# Each invocation works in its own fresh directory under the given root, so
+# concurrent runs against one build tree never delete each other's files.
+string(RANDOM LENGTH 16 _tess_run_token)
+set(TESS_TEST_ROOT "${TESS_TEST_ROOT}/run-${_tess_run_token}")
 file(REMOVE_RECURSE "${TESS_TEST_ROOT}")
 file(MAKE_DIRECTORY "${TESS_TEST_ROOT}/consumer")
 file(WRITE "${TESS_TEST_ROOT}/consumer/CMakeLists.txt" [=[
@@ -89,3 +93,7 @@ check_selection(v1_too_old v1_0 1.1.0 FALSE 1.0.0)
 
 make_package(v2_0 2.0.0 "" SameMajorVersion)
 check_selection(v1_incompatible_major v2_0 1.0.0 FALSE 2.0.0)
+
+# Reached only when every selection matched; a failed run keeps its
+# directory for inspection.
+file(REMOVE_RECURSE "${TESS_TEST_ROOT}")

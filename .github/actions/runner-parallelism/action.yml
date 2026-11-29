@@ -1,0 +1,29 @@
+name: Runner parallelism
+description: >-
+  Set CMAKE_BUILD_PARALLEL_LEVEL and CTEST_PARALLEL_LEVEL for later steps
+  to the runner's logical core count, capped.
+inputs:
+  cap:
+    description: Highest level to set.
+    default: "4"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CAP: ${{ inputs.cap }}
+      run: |
+        # Hosted runners for public repositories have four vCPUs on Linux
+        # and Windows and three on macOS arm64; private-repository Linux
+        # and Windows runners have two. The Visual Studio generator turns
+        # the build level into MSBuild /m:N. A command-line -j overrides
+        # both variables.
+        n="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null ||
+          echo "${NUMBER_OF_PROCESSORS:-1}")"
+        [[ "$n" =~ ^[1-9][0-9]*$ ]] || n=1
+        if (( n > CAP )); then n="$CAP"; fi
+        echo "Using $n parallel build and test jobs"
+        {
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$n"
+          echo "CTEST_PARALLEL_LEVEL=$n"
+        } >> "$GITHUB_ENV"

@@ -8,9 +8,25 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolate_git_repository_environment(monkeypatch):
+  # Several tests run git in scratch repositories. When this file runs from
+  # a Git hook, the inherited GIT_DIR and GIT_INDEX_FILE would point those
+  # commands at the committing checkout, and inherited user configuration
+  # (commit signing) would make them depend on the developer's machine.
+  names = subprocess.check_output(
+    ["git", "rev-parse", "--local-env-vars"], text=True
+  ).splitlines()
+  for name in names:
+    monkeypatch.delenv(name, raising=False)
+  monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+  monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
 def _job_body(workflow: str, job_id: str) -> str:
@@ -765,3 +781,584 @@ if args[:2] == ["issue", "list"]:
       case ["issue", "close"]:
         assert args[2] == str(issues[-1])
         assert run_url in args[args.index("--comment") + 1]
+
+
+def _reporter_jq(reporter: str, assignment: str) -> str:
+  """Return the jq program assigned to one reporter shell variable."""
+  match = re.search(
+    rf"{assignment}=\$\(printf '%s' \"\$JOB_RESULTS\" \| (?:\\\n\s*)?"
+    r"jq -r '(?P<program>.*?)'\)",
+    reporter,
+    flags=re.S,
+  )
+  assert match is not None, assignment
+  return match.group("program")
+
+
+def _run_jq(program: str, payload: dict[str, object]) -> str:
+  jq = shutil.which("jq")
+  if jq is None:
+    pytest.skip("jq is not installed")
+  result = subprocess.run(
+    (jq, "-r", program),
+    input=json.dumps(payload),
+    check=True,
+    capture_output=True,
+    text=True,
+  )
+  return result.stdout.strip()
+
+
+def test_ci_failure_reporter_runs_when_a_job_only_timed_out():
+  # A job that exceeds timeout-minutes concludes "cancelled". A run whose
+  # only problem is such a job (a release or advisory job, which leaves
+  # ci-gate green) must still reach the reporter and name the job.
+  workflow = (Path(__file__).resolve().parents[1] /
+              ".github/workflows/ci.yml").read_text()
+  reporter = _job_body(workflow, "report-failure")
+  condition = reporter.split("    needs:\n", 1)[0]
+  assert "contains(needs.*.result, 'failure')" in condition
+  assert "contains(needs.*.result, 'cancelled')" in condition
+
+  results = {
+    "dev": {"result": "success"},
+    "ci-gate": {"result": "success"},
+    "release-fuzz": {"result": "cancelled"},
+    "bench-baselines": {"result": "cancelled"},
+  }
+  cancelled = _run_jq(_reporter_jq(reporter, "cancelled"), results)
+  assert cancelled == "bench-baselines, release-fuzz"
+  assert "Cancelled or timed-out jobs: ${cancelled:-none}" in reporter
+
+  # With nothing failed, ci-gate is named only when it actually failed.
+  gate = _run_jq(_reporter_jq(reporter, "gate_result"), results)
+  assert gate == "success"
+  fallback = reporter.split('if [ "$superseded" = true ]', 1)[1]
+  assert '[ "$gate_result" = failure ] || failed=none' in fallback
+
+
+def test_pull_request_builds_and_tests_use_the_runner_core_count():
+  # Without a level, the Makefile and Visual Studio generators build one
+  # job at a time and CTest runs one test at a time. A bare --parallel
+  # overrides the level and means unbounded make -j on Linux.
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/ci.yml").read_text()
+  use = "      - uses: ./.github/actions/runner-parallelism\n"
+  for job in (
+    "dev", "gcc", "gcc-release", "libcxx", "no-exceptions", "quality",
+    "macos", "windows", "windows-noexceptions", "release-linux-floors",
+    "release-macos-floor", "release-windows-floor",
+  ):
+    body = _job_body(workflow, job)
+    assert "PARALLEL_LEVEL" not in body, job
+    steps = body.split("\n      - ")
+    assert steps[1].startswith("name: Check out"), job
+    assert steps[2].strip() == use.strip()[2:], job
+  assert re.search(r"--parallel\s*(\\\n|\n)", workflow) is None
+  for job in ("quality", "macos"):
+    test = _job_body(workflow, job).split("      - name: Test\n", 1)[1]
+    assert (
+      "${{ endsWith(matrix.preset, 'san') && '-j 2' || '' }}"
+      in test.split("\n      - name:", 1)[0]
+    ), job
+
+  # Benchmark timing stays serial.
+  bench = _job_body(workflow, "bench")
+  assert "PARALLEL_LEVEL" not in bench and use not in bench
+  assert "cmake --build --preset bench --parallel 1" in bench
+
+
+def test_runner_parallelism_caps_the_core_count(tmp_path):
+  if shutil.which("bash") is None:
+    pytest.skip("bash is required")
+  root = Path(__file__).resolve().parents[1]
+  action = (root / ".github/actions/runner-parallelism/action.yml").read_text()
+  script = textwrap.dedent(action.split("      run: |\n", 1)[1])
+  bin_dir = tmp_path / "bin"
+  bin_dir.mkdir()
+  results = {}
+  for cores in ("2", "16"):
+    (bin_dir / "nproc").write_text(f"#!/bin/sh\necho {cores}\n")
+    (bin_dir / "nproc").chmod(0o755)
+    env_file = tmp_path / f"env-{cores}"
+    subprocess.run(
+      ("bash", "-e", "-c", script), check=True, capture_output=True,
+      env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "CAP": "4", "GITHUB_ENV": str(env_file)},
+    )
+    results[cores] = env_file.read_text()
+  assert results == {
+    "2": "CMAKE_BUILD_PARALLEL_LEVEL=2\nCTEST_PARALLEL_LEVEL=2\n",
+    "16": "CMAKE_BUILD_PARALLEL_LEVEL=4\nCTEST_PARALLEL_LEVEL=4\n",
+  }
+
+
+def test_tests_that_need_the_runner_alone_run_serially():
+  # Alone under TSan on a hosted runner, each of these took 60 per cent or
+  # more of its 60 s timeout; parallel CTest must not share cores with
+  # them. Shorter cases, including the canonical colony run (49 per cent),
+  # share the runner.
+  root = Path(__file__).resolve().parents[1]
+  examples = (root / "examples" / "CMakeLists.txt").read_text()
+  serial = re.findall(
+    r"  set_tests_properties\(\n    (\w+)\n    PROPERTIES\n"
+    r"((?:      [^\n]*\n)+)",
+    examples,
+  )
+  assert sorted(name for name, body in serial if "RUN_SERIAL TRUE" in body) == [
+    "tess_web_colony_endpoint_crosscut_guard",
+    "tess_web_colony_incremental_wall_spread",
+    "tess_web_tower_reroute",
+  ]
+  tests = (root / "tests" / "CMakeLists.txt").read_text()
+  assert re.findall(r"SERIAL_CASES ([\w.]+)\n", tests) == [
+    "EscalationSubstrate.AdversarialT1"
+  ]
+  source = (root / "tests" / "tess_escalation_test.cc").read_text()
+  assert "TEST(EscalationSubstrate, name)" in source
+  assert "TESS_SUBSTRATE_TEST(AdversarialT1," in source
+
+
+def test_serial_cases_apply_to_exactly_the_named_discovered_case(tmp_path):
+  # Runs the repository's tess_discover_tests against a stand-in discovery
+  # that, like GoogleTest's PRE_TEST mode, adds cases from an include file.
+  if shutil.which("cmake") is None or shutil.which("ctest") is None:
+    pytest.skip("cmake and ctest are required")
+  root = Path(__file__).resolve().parents[1]
+  tests = (root / "tests" / "CMakeLists.txt").read_text()
+  helper = tests[tests.index("function(tess_discover_tests target)"):]
+  helper = helper[:helper.index("endfunction()") + len("endfunction()")]
+  project = tmp_path / "src"
+  project.mkdir()
+  (project / "CMakeLists.txt").write_text(
+    "cmake_minimum_required(VERSION 3.25)\n"
+    "project(serial LANGUAGES NONE)\n"
+    "enable_testing()\n"
+    "function(gtest_discover_tests target)\n"
+    '  set(file "${CMAKE_CURRENT_BINARY_DIR}/${target}_discovered.cmake")\n'
+    "  file(WRITE \"${file}\"\n"
+    '    "add_test(Suite.Short \\"${CMAKE_COMMAND}\\" -E true)\\n"\n'
+    '    "add_test(Suite.Long \\"${CMAKE_COMMAND}\\" -E true)\\n")\n'
+    "  set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "
+    '"${file}")\n'
+    "endfunction()\n"
+    f"{helper}\n"
+    "tess_discover_tests(stand_in SERIAL_CASES Suite.Long)\n"
+  )
+  build = tmp_path / "build"
+  subprocess.run(
+    ("cmake", "-S", str(project), "-B", str(build)),
+    check=True, capture_output=True,
+  )
+  listed = subprocess.run(
+    ("ctest", "--test-dir", str(build), "--show-only=json-v1"),
+    check=True, capture_output=True, text=True,
+  )
+  serial = {
+    test["name"]: any(
+      prop["name"] == "RUN_SERIAL" and prop["value"]
+      for prop in test.get("properties", [])
+    )
+    for test in json.loads(listed.stdout)["tests"]
+  }
+  assert serial == {"Suite.Short": False, "Suite.Long": True}
+
+
+def test_windows_release_runs_every_allocation_injection_suite():
+  # Checked-iterator Debug builds disable allocation-failure injection, so
+  # the Release step is the only MSVC coverage of these contracts. Derive
+  # the suites from the sources that gate on injection support.
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/ci.yml").read_text()
+  windows = _job_body(workflow, "windows")
+  build = windows.split(
+    "      - name: Build allocation-failure tests without checked iterators\n",
+    1,
+  )[1].split("\n      - name:", 1)[0]
+  run = windows.split(
+    "      - name: Test allocation-failure contracts without checked "
+    "iterators\n",
+    1,
+  )[1].split("\n      - name:", 1)[0]
+  gated = sorted(
+    path.stem
+    for path in (root / "tests").glob("tess_*_test.cc")
+    if "allocation_failure_injection_supported()" in path.read_text()
+  )
+  assert len(gated) >= 8, gated
+  for target in gated:
+    assert re.search(rf"\b{target}\b", build), target
+  assert "--no-tests=error" in run
+  assert "***Skipped" in run
+  # Every gated suite must survive the actual selection.
+  suites = re.search(r"suites=\(([^)]*)\)", run).group(1).split()
+  assert sorted(f"tess_{name}_test" for name in suites) == gated
+  assert 'required+=(--require-label "tess_${suite}_test")' in run
+  assert '"${required[@]}"' in run
+  assert '--regex "$cases" --exclude-regex "$skip"' in run
+  assert '-R "$cases" -E "$skip"' in run
+
+
+def test_weekly_sweep_inventories_its_own_selection_for_every_suite():
+  root = Path(__file__).resolve().parents[1]
+  sweeps = (root / ".github/workflows/scheduled-sweeps.yml").read_text()
+  job = _job_body(sweeps, "long-seed-properties")
+  inventory = job.split("- name: Require every property suite", 1)[1]
+  inventory = inventory.split("\n      - name:", 1)[0]
+  sweep = job.split("- name: Run long-seed sweeps", 1)[1]
+  probed = re.findall(r"(tess_(?:\w+_)?property_test):", job)
+
+  assert len(probed) == 4
+  assert '--label-regex "$PROPERTY_SUITES"' in inventory
+  assert sorted(re.findall(r"--require-label (\S+)", inventory)) == sorted(
+    probed
+  )
+  assert '-L "$PROPERTY_SUITES"' in sweep
+
+
+def _step_script(workflow: str, job: str, step: str) -> str:
+  body = _job_body(workflow, job)
+  block = body.split(f"      - name: {step}\n", 1)[1]
+  block = block.split("        run: |\n", 1)[1]
+  lines = []
+  for line in block.splitlines():
+    if line and not line.startswith("          "):
+      break
+    lines.append(line.removeprefix("          "))
+  return "\n".join(lines) + "\n"
+
+
+def _git(*args, cwd):
+  subprocess.run(
+    ("git", "-c", "user.name=t", "-c", "user.email=t.example.invalid",
+     *args),
+    cwd=cwd, check=True, capture_output=True, text=True,
+  )
+
+
+# Stands in for tools/publish_benchmark_data.py: like the real tool, every
+# publication rewrites the top of index.json, so two concurrent
+# publications always conflict textually.
+_PUBLISH_STUB = '''
+import argparse, json, pathlib
+parser = argparse.ArgumentParser()
+parser.add_argument("--out-dir")
+parser.add_argument("--commit")
+parser.add_argument("--timestamp")
+parser.add_argument("--run-id")
+parser.add_argument("baselines", nargs="*")
+args = parser.parse_args()
+index = pathlib.Path(args.out_dir) / "index.json"
+runs = json.loads(index.read_text())["runs"] if index.exists() else []
+if args.commit not in runs:
+  runs.insert(0, args.commit)
+index.write_text(json.dumps({"latest": runs[0], "runs": runs}, indent=1))
+'''
+
+
+def test_benchmark_history_retry_survives_a_concurrent_publication(
+  tmp_path,
+):
+  if shutil.which("git") is None or shutil.which("bash") is None:
+    pytest.skip("git and bash are required")
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/ci.yml").read_text()
+  script = _step_script(
+    workflow, "publish-benchmark-history", "Publish to the data branch"
+  )
+
+  remote = tmp_path / "remote.git"
+  _git("init", "--bare", "--quiet", str(remote), cwd=tmp_path)
+  seed = tmp_path / "seed"
+  _git("init", "--quiet", "-b", "benchmark-data", str(seed), cwd=tmp_path)
+  (seed / "index.json").write_text(
+    json.dumps({"latest": "c0", "runs": ["c0"]}, indent=1)
+  )
+  _git("add", "-A", cwd=seed)
+  _git("commit", "--quiet", "-m", "seed", cwd=seed)
+  _git("push", "--quiet", str(remote), "benchmark-data", cwd=seed)
+
+  work = tmp_path / "work"
+  (work / "tools").mkdir(parents=True)
+  (work / "tools" / "publish_benchmark_data.py").write_text(_PUBLISH_STUB)
+  (work / "baselines").mkdir()
+  (work / "baselines" / "b.json").write_text("{}")
+  _git("init", "--quiet", "-b", "main", str(work), cwd=tmp_path)
+  _git("add", "-A", cwd=work)
+  _git("commit", "--quiet", "-m", "main", cwd=work)
+  _git("remote", "add", "origin", str(remote), cwd=work)
+
+  # The first push is preceded by another run's publication, exactly the
+  # race the retry exists for.
+  real_git = shutil.which("git")
+  wrapper = tmp_path / "bin" / "git"
+  wrapper.parent.mkdir()
+  competitor = tmp_path / "competitor"
+  wrapper.write_text(f"""#!/bin/sh
+case " $* " in
+  *" push "*)
+    if [ ! -e "{tmp_path}/raced" ]; then
+      : > "{tmp_path}/raced"
+      "{real_git}" clone --quiet -b benchmark-data "{remote}" \\
+        "{competitor}" >/dev/null 2>&1
+      (cd "{competitor}" &&
+        python3 "{work}/tools/publish_benchmark_data.py" --out-dir . \\
+          --commit c-other &&
+        "{real_git}" -c user.name=o -c user.email=o.example.invalid \\
+          commit --quiet -am other &&
+        "{real_git}" push --quiet origin benchmark-data) >/dev/null 2>&1
+    fi
+    ;;
+esac
+exec "{real_git}" "$@"
+""")
+  wrapper.chmod(0o755)
+
+  result = subprocess.run(
+    ("bash", "-c", script),
+    cwd=work,
+    capture_output=True,
+    text=True,
+    env={
+      **os.environ,
+      "PATH": f"{wrapper.parent}:{os.environ['PATH']}",
+      "GIT_CONFIG_GLOBAL": os.devnull,
+      "GIT_CONFIG_NOSYSTEM": "1",
+      "DATA_BRANCH": "benchmark-data",
+      "HEAD_SHA": "c-this-run-0000",
+      "RUN_ID": "7",
+      "GITHUB_TOKEN": "not-a-token",
+    },
+    check=False,
+  )
+
+  assert (tmp_path / "raced").exists()
+  assert result.returncode == 0, result.stdout + result.stderr
+  assert "push rejected (attempt 1)" in result.stdout
+  published = subprocess.run(
+    (real_git, "--git-dir", str(remote), "show", "benchmark-data:index.json"),
+    capture_output=True, text=True, check=True,
+  ).stdout
+  assert json.loads(published)["runs"] == ["c-this-run-0000", "c-other", "c0"]
+  # The credential never reached the shared repository configuration.
+  config = (work / ".git" / "config").read_text()
+  assert "extraheader" not in config
+
+
+def test_benchmark_history_stops_when_the_branch_cannot_be_queried(
+  tmp_path,
+):
+  # ls-remote exits 2 only for a missing ref; a transport or auth failure
+  # must not be mistaken for a first publication and start an orphan.
+  if shutil.which("git") is None or shutil.which("bash") is None:
+    pytest.skip("git and bash are required")
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/ci.yml").read_text()
+  script = _step_script(
+    workflow, "publish-benchmark-history", "Publish to the data branch"
+  )
+  work = tmp_path / "work"
+  (work / "tools").mkdir(parents=True)
+  (work / "tools" / "publish_benchmark_data.py").write_text(_PUBLISH_STUB)
+  _git("init", "--quiet", "-b", "main", str(work), cwd=tmp_path)
+  _git("commit", "--quiet", "--allow-empty", "-m", "main", cwd=work)
+  _git("remote", "add", "origin", str(tmp_path / "missing.git"), cwd=work)
+
+  result = subprocess.run(
+    ("bash", "-c", script), cwd=work, capture_output=True, text=True,
+    env={
+      **os.environ, "GIT_CONFIG_GLOBAL": os.devnull,
+      "GIT_CONFIG_NOSYSTEM": "1", "DATA_BRANCH": "benchmark-data",
+      "HEAD_SHA": "c-this-run-0000", "RUN_ID": "7",
+      "GITHUB_TOKEN": "not-a-token",
+    },
+    check=False,
+  )
+
+  assert result.returncode == 1, result.stdout + result.stderr
+  assert "error: could not query benchmark-data" in result.stderr
+  assert "push rejected" not in result.stdout
+
+
+def test_pages_tag_pushes_skip_this_workflow_and_its_writer_is_gated():
+  # What the current workflow controls. Older workflows reachable through a
+  # new tag, and direct pushes to gh-pages, need repository rules instead.
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/pages.yml").read_text()
+  trigger = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+  push = trigger.split("  push:\n", 1)[1].split("\n  pull_request:", 1)[0]
+  assert push.strip() == "branches: [main]"
+
+  publish = _job_body(workflow, "publish")
+  assert "contents: write" in publish
+  assert re.search(r"^    environment: github-pages$", publish, re.M)
+  assert "git config --local" not in publish
+  assert "authorized_git fetch" in publish
+  assert "authorized_git -C build/pages push" in publish
+
+
+def test_pages_build_and_writer_use_one_resolved_source_commit():
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/pages.yml").read_text()
+  select = _job_body(workflow, "select")
+
+  assert "source_ref: ${{ steps.resolve.outputs.source_ref }}" in select
+  assert "steps.pick.outputs.source_ref }}\n" not in select.split(
+    "    steps:", 1
+  )[0]
+  resolve = select.split("- name: Resolve the selected source", 1)[1]
+  assert 'gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF"' in resolve
+  assert "^[0-9a-f]{40}$" in resolve
+  for job in ("build", "publish"):
+    assert (
+      "ref: ${{ needs.select.outputs.source_ref || github.sha }}"
+      in _job_body(workflow, job)
+    )
+
+
+# Answers the reporter's gh calls from a scenario file. Each endpoint gets
+# the output gh would print after applying the step's own --jq filter.
+_GH_STUB = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+scenario = json.load(open(os.environ["GH_SCENARIO"]))
+log = open(os.environ["GH_LOG"], "a")
+log.write(" ".join(args) + "\n")
+joined = " ".join(args)
+if args[:2] == ["label", "create"]:
+  pass
+elif args[:2] == ["issue", "list"]:
+  print("[]")
+elif args[:2] == ["issue", "create"]:
+  print("https://example.invalid/issues/7")
+elif args[:2] == ["issue", "comment"]:
+  log.write("COMMENTED\n")
+elif "/workflows/ci.yml/runs" in joined:
+  print(json.dumps({"workflow_runs": scenario["runs"]}))
+elif "/jobs?per_page=100" in joined:
+  print("\n".join(str(i) for i in scenario["annotations"]))
+elif "/check-runs/" in joined:
+  job = joined.split("/check-runs/", 1)[1].split("/", 1)[0]
+  print("\n".join(scenario["annotations"][job]))
+else:
+  sys.exit(f"unexpected gh call: {joined}")
+'''
+
+
+def _run_reporter(tmp_path, results, runs, annotations):
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/ci.yml").read_text()
+  script = _step_script(
+    workflow, "report-failure", "File or update the ci-failure issue"
+  )
+  bin_dir = tmp_path / "bin"
+  bin_dir.mkdir()
+  gh = bin_dir / "gh"
+  gh.write_text(_GH_STUB)
+  gh.chmod(0o755)
+  scenario = tmp_path / "scenario.json"
+  scenario.write_text(json.dumps({"runs": runs, "annotations": annotations}))
+  log = tmp_path / "gh.log"
+  log.touch()
+  runner_temp = tmp_path / "tmp"
+  runner_temp.mkdir()
+  result = subprocess.run(
+    ("bash", "-e", "-c", script),
+    capture_output=True, text=True, check=False,
+    env={
+      **os.environ,
+      "PATH": f"{bin_dir}:{os.environ['PATH']}",
+      "GH_SCENARIO": str(scenario), "GH_LOG": str(log),
+      "JOB_RESULTS": json.dumps(results),
+      "SOURCE_RUN_ATTEMPT": "1", "SOURCE_RUN_ID": "500",
+      "SOURCE_RUN_URL": "https://example.invalid/runs/500",
+      "GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": "main",
+      "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "500",
+      "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_NUMBER": "41",
+      "GITHUB_SERVER_URL": "https://example.invalid",
+      "RUNNER_TEMP": str(runner_temp),
+    },
+  )
+  return result, "COMMENTED" in log.read_text()
+
+
+def test_reporter_may_read_the_cancellation_annotations():
+  root = Path(__file__).resolve().parents[1]
+  reporter = _job_body(
+    (root / ".github/workflows/ci.yml").read_text(), "report-failure"
+  )
+  assert "      checks: read\n" in reporter.split("    steps:", 1)[0]
+  assert "/check-runs/$id/annotations" in reporter
+
+
+_TIMED_OUT = {"gcc-release": {"result": "cancelled"},
+              "ci-gate": {"result": "success"}}
+_NEWER_QUEUED = [{"event": "push", "head_branch": "main", "run_number": 42}]
+
+
+@pytest.mark.parametrize(
+  ("runs", "note", "reported"),
+  [
+    # A newer push queued behind a run whose own job hit its ceiling.
+    (_NEWER_QUEUED, "The job has exceeded the maximum execution time of 45m0s",
+     True),
+    ([], "The job has exceeded the maximum execution time of 45m0s", True),
+    # Cancelled by that newer run through the workflow's concurrency group.
+    (_NEWER_QUEUED, "Canceling since a higher priority waiting request for "
+     "ci-push-refs/heads/main exists", False),
+  ],
+)
+def test_reporter_suppresses_only_runs_cancelled_by_a_newer_run(
+  tmp_path, runs, note, reported,
+):
+  if shutil.which("jq") is None or shutil.which("bash") is None:
+    pytest.skip("jq and bash are required")
+  result, commented = _run_reporter(
+    tmp_path, _TIMED_OUT, runs, {"9001": [note, "The operation was canceled."]}
+  )
+
+  assert result.returncode == 0, result.stdout + result.stderr
+  assert commented is reported, result.stdout
+
+
+def _needs(job_body: str) -> set[str]:
+  block = re.match(r"(?:      - [a-z0-9-]+\n)+",
+                   job_body.split("    needs:\n", 1)[1]).group(0)
+  return set(re.findall(r"^      - ([a-z0-9-]+)$", block, re.M))
+
+
+def test_long_steps_of_non_gate_jobs_time_out_before_their_job():
+  # A step timeout fails the step, so a hang in a job outside ci-gate
+  # arrives at the reporter as a failure rather than as a cancellation.
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/ci.yml").read_text()
+  outside = _needs(_job_body(workflow, "report-failure")) - _needs(
+    _job_body(workflow, "ci-gate")
+  ) - {"ci-gate"}
+  long_work = re.compile(
+    r"cmake --build|ctest |conan\" create|vcpkg install|_fuzzer |"
+    r"check_compatibility_snapshots|mkdocs|publish_benchmark_data|"
+    r"detect_change_points"
+  )
+  checked = 0
+  for job in sorted(outside):
+    body = _job_body(workflow, job)
+    ceiling = re.search(r"^    timeout-minutes: (\d+)$", body, re.M)
+    if ceiling is None:
+      continue  # a called workflow; its steps are checked in that file
+    for step in body.split("\n      - name: ")[1:]:
+      if not long_work.search(step):
+        continue
+      limit = re.match(r"[^\n]*\n        timeout-minutes: (\d+)\n", step)
+      assert limit, f"{job}: {step.splitlines()[0]} has no step timeout"
+      assert int(limit.group(1)) <= int(ceiling.group(1)) - 5, (job, step)
+      checked += 1
+  assert checked >= 14
+
+
+def test_advisory_gcc_release_reads_only_repository_contents():
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github/workflows/ci.yml").read_text()
+  body = _job_body(workflow, "gcc-release")
+  assert "    permissions:\n      contents: read\n    env:" in body
+  assert "ccache-gcc-12-release--" in body

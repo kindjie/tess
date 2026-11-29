@@ -248,12 +248,14 @@ def run(
   check: bool = False,
   capture: bool = False,
   stdin: str | None = None,
+  env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
   result = subprocess.run(
     argv,
     check=False,
     input=stdin,
     text=True,
+    env=env,
     stdout=subprocess.PIPE if capture else None,
     stderr=subprocess.STDOUT if capture else None,
   )
@@ -627,11 +629,32 @@ def check_inventory_counts() -> int:
       "inventory tests need pytest: create .venv from requirements-dev.txt, "
       "install uv, or install pytest for the hook interpreter"
     )
-  completed = run(command, capture=True)
+  completed = run(
+    command, capture=True, env=environment_without_repository_bindings()
+  )
   if completed.returncode != 0:
     tail = "\n".join((completed.stdout or "").strip().splitlines()[-12:])
     return fail("inventory tests failed:\n" + tail)
   return 0
+
+
+def environment_without_repository_bindings() -> dict[str, str]:
+  """Returns the environment without the variables Git exports to hooks.
+
+  Git hands a hook GIT_DIR, GIT_INDEX_FILE and related variables. A child
+  that runs git in a scratch repository would inherit them and act on the
+  committing checkout instead, so tests launched from a hook run without
+  them.
+  """
+  listed = subprocess.run(
+    ["git", "rev-parse", "--local-env-vars"],
+    check=False, capture_output=True, text=True,
+  )
+  names = set(listed.stdout.split()) if listed.returncode == 0 else set()
+  names.update(("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX"))
+  return {
+    name: value for name, value in os.environ.items() if name not in names
+  }
 
 
 def module_available(name: str) -> bool:

@@ -19,7 +19,11 @@ and at every stable minor release. Each directory contains:
 aggregate membership, and per-header documented public namespace-scope and
 `TESS_*` macro names. It also confines recorded paths to the snapshot, verifies
 their portable POSIX-relative spelling, verifies fixture metadata, and
-compares released snapshots byte-for-byte with their `v<version>` tags.
+compares released snapshots byte-for-byte with their `v<version>` tags. It
+requires the archive consumer's source to name exactly the listed archives as
+literal `"/archives/..."` paths. That is a text check: it does not observe a
+load, and a path in a comment satisfies it. Running the consumer against the
+candidate package is what loads the fixtures.
 
 The checker deliberately does not parse declaration signatures or model C++
 semantics; it reuses the documentation gate's namespace-name scanner.

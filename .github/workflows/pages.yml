@@ -1,9 +1,14 @@
 name: Documentation
 
+# Pushing a version tag does not run this version of the workflow; release
+# documentation is published by dispatching it from main with publish_tag
+# (docs/releasing.md). GitHub runs the workflow file of the pushed commit,
+# so a new tag on an older commit whose workflow still has a tag trigger
+# runs that older workflow; only repository rules on tags and on gh-pages
+# close that path.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -43,7 +48,9 @@ jobs:
       title: ${{ steps.pick.outputs.title }}
       docs_path: ${{ steps.pick.outputs.docs_path }}
       version_label: ${{ steps.pick.outputs.version_label }}
-      source_ref: ${{ steps.pick.outputs.source_ref }}
+      # The selected tag resolved once to a commit, so the build and the
+      # branch writer check out the same source even if the tag moves.
+      source_ref: ${{ steps.resolve.outputs.source_ref }}
       expected_version: ${{ steps.pick.outputs.expected_version }}
     steps:
       - name: Check out current publication tooling
@@ -64,6 +71,22 @@ jobs:
           --ref "$REF"
           --requested-tag "$REQUESTED_TAG"
           --output "$GITHUB_OUTPUT"
+
+      - name: Resolve the selected source to one commit
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ steps.pick.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          sha=""
+          if [ -n "$SOURCE_REF" ]; then
+            sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF" \
+              --jq .sha)"
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            echo "$SOURCE_REF is $sha"
+          fi
+          echo "source_ref=$sha" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build documentation
@@ -381,6 +404,11 @@ jobs:
     timeout-minutes: 60
     # The only write token in this workflow. It commits the built tree to the
     # storage branch; it never touches main and never publishes a release.
+    # The environment's deployment-branch rule is checked against this
+    # run's ref before the job starts. It governs this workflow's writer
+    # only: it does not stop another workflow or a direct push from
+    # updating the storage branch.
+    environment: github-pages
     permissions:
       actions: read
       contents: write
@@ -391,8 +419,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           # Not persisted, matching every other checkout here: a token in
-          # .git/config is readable by anything the job later runs. The final
-          # publication push authenticates for its own commands instead.
+          # .git/config is readable by anything the job later runs. Only the
+          # storage-branch fetch and push receive credentials, per command.
           persist-credentials: false
 
       - name: Check out selected documentation source
@@ -466,18 +494,25 @@ jobs:
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Checkout did not persist credentials, so authorize this job's own
-          # remote commands. Reads are authorized too: were the repository
-          # ever made private, an anonymous fetch would fail and the storage
-          # branch would look absent rather than unreadable.
+          # Checkout did not persist credentials. Authorize only the two
+          # remote commands, through the environment of that one git
+          # process, so neither .git/config nor the tools run in between
+          # (mike, mkdocs and the publication helper) ever see the token.
+          # Reads are authorized too: were the repository ever made private,
+          # an anonymous fetch would fail and the storage branch would look
+          # absent rather than unreadable.
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' \
             "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-          git config --local "http.extraheader" "$auth"
+          unset GITHUB_TOKEN
+          authorized_git() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+              GIT_CONFIG_VALUE_0="$auth" git "$@"
+          }
 
           # mike reads the existing branch to preserve every other version.
           # No `|| true`: the branch exists, so a failed fetch means mike
           # would commit onto an orphan and drop every published version.
-          git fetch --no-tags --depth=1 origin gh-pages
+          authorized_git fetch --no-tags --depth=1 origin gh-pages
           git branch --force gh-pages FETCH_HEAD
 
           # mike shells out to mkdocs, so the virtualenv has to be on PATH
@@ -532,8 +567,7 @@ jobs:
           python3 "$PUBLICATION_TOOL" check build/pages
           # Nothing reaches persistent storage until the complete served tree
           # has passed the same final checks as the Pages artifact.
-          git -C build/pages push origin HEAD:gh-pages
-          git config --local --unset "http.extraheader"
+          authorized_git -C build/pages push origin HEAD:gh-pages
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

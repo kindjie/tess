@@ -137,6 +137,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Install ccache
         run: tools/install_ci_ccache.sh
 
@@ -202,6 +204,14 @@ jobs:
           print(f"{len(seen)} distinct labels propagated")
           EOF
 
+      # The test catalogue mirrors CMake registrations, so it still matches
+      # when a target builds but discovers no runnable case. Compare the
+      # registered targets with what CTest actually discovered.
+      - name: Verify every registered test target was discovered
+        run: >-
+          python3 tools/check_ctest_inventory.py
+          --json build/dev/ctest-labels.json --catalogue
+
       # Shadow-mode counter goldens (redesign section 3.3): the ctest
       # fixture pair above never fails on drift, but drift must be seen
       # even when an unrelated step fails.
@@ -229,7 +239,7 @@ jobs:
             echo "::endgroup::"
             ran=$((ran + 1))
           done
-          # EXACT, not a floor: the dev preset builds 24 examples, and a
+          # EXACT, not a floor: the dev preset builds 25 examples, and a
           # floor of 13 passed while one of them silently stopped building.
           # Bump this when adding an example -- a failure here means either
           # a new example or a missing one, and both want a human.
@@ -275,6 +285,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Install ccache
         run: tools/install_ci_ccache.sh
 
@@ -305,6 +317,61 @@ jobs:
         if: always()
         run: tools/report_ccache_stats.sh
 
+  # Advisory optimized GCC tier: the gcc cells above build Debug, so
+  # diagnostics that GCC raises only when optimizing (for example
+  # -Wstringop-overflow and -Warray-bounds at -O3) reached main unseen.
+  # Not in ci-gate's needs; it is promoted only after a clean record.
+  gcc-release:
+    needs: changes
+    if: ${{ needs.changes.outputs.code_required == 'true' }}
+    name: GCC 12 Release Build And Tests (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CC: gcc-12
+      CXX: g++-12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/runner-parallelism
+
+      - name: Install ccache
+        run: tools/install_ci_ccache.sh
+
+      - name: Restore compiler cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-gcc-12-release--${{ github.sha }}
+          restore-keys: ccache-gcc-12-release--
+
+      - name: Show tool versions
+        run: |
+          cmake --version
+          "$CXX" --version
+          test "$("$CXX" -dumpversion | cut -d. -f1)" = 12
+
+      - name: Configure
+        run: cmake --preset release
+
+      - name: Build
+        timeout-minutes: 40
+        run: cmake --build --preset release
+
+      - name: Report compiler cache effectiveness
+        if: always()
+        run: tools/report_ccache_stats.sh
+
+      - name: Test
+        timeout-minutes: 40
+        run: ctest --preset release
+
   # CI10: on a pull request the library was never COMPILED against libc++.
   # macOS covers it weekly/on demand, so a libc++-specific failure
   # reached main before anyone saw it. Compile-only, mirroring the gcc
@@ -325,6 +392,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - uses: ./.github/actions/runner-parallelism
 
       - name: Install libc++ and ccache
         run: |
@@ -387,6 +456,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Install ccache
         run: tools/install_ci_ccache.sh
 
@@ -417,7 +488,7 @@ jobs:
 
       - name: Build exception-free contracts
         run: |
-          cmake --build "build/${{ matrix.preset }}" --parallel \
+          cmake --build "build/${{ matrix.preset }}" \
             --target tess_no_exceptions_test \
               tess_no_exceptions_consumer_contract_test \
               tess_no_exceptions_headers_verify_interface_header_sets \
@@ -450,7 +521,7 @@ jobs:
       - name: Build exception-free examples
         run: |
           cmake --preset examples-no-exceptions
-          cmake --build --preset examples-no-exceptions --parallel
+          cmake --build --preset examples-no-exceptions
 
       - name: Report compiler cache effectiveness
         if: always()
@@ -537,6 +608,7 @@ jobs:
           tests/test_maintenance_campaign.py
           tests/test_maintenance_evidence_archive.py
           tests/test_check_counter_goldens.py
+          tests/test_check_ctest_inventory.py
           tests/test_benchmark_changepoint.py
           tests/test_coverage_gaps.py
           tests/test_workload_matrix.py
@@ -643,6 +715,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Install ccache
         run: tools/install_ci_ccache.sh
 
@@ -712,7 +786,12 @@ jobs:
           matrix.preset == 'dev-asan' ||
           matrix.preset == 'dev-tsan' ||
           matrix.preset == 'release'
-        run: ctest --preset "${{ matrix.preset }}"
+        # Sanitizer suites run two tests at a time until a hosted run has
+        # measured their memory and timing in parallel. Run alone under
+        # TSan, the cases marked RUN_SERIAL took 37-47 s of their 60 s.
+        run: >-
+          ctest --preset "${{ matrix.preset }}"
+          ${{ endsWith(matrix.preset, 'san') && '-j 2' || '' }}
 
       # Counter-golden drift is shadow-mode and per-tier: each preset
       # that ran ctest surfaces its own report (redesign section 3.3).
@@ -800,6 +879,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Restore compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -827,7 +908,10 @@ jobs:
         run: tools/report_ccache_stats.sh
 
       - name: Test
-        run: ctest --preset "${{ matrix.preset }}"
+        # Two at a time under sanitizers, as in the quality job.
+        run: >-
+          ctest --preset "${{ matrix.preset }}"
+          ${{ endsWith(matrix.preset, 'san') && '-j 2' || '' }}
 
       # Cross-platform counter-golden drift is exactly what shadow mode
       # exists to observe before any promotion to strict.
@@ -859,6 +943,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Show tool versions
         run: cmake --version
 
@@ -879,12 +965,38 @@ jobs:
         run: >-
           cmake --build build/windows-msvc --config Release
           --target tess_allocation_counter_test tess_path_cache_test
+          tess_path_test tess_topology_test tess_topology_sparse_test
+          tess_delta_frame_lifetime_test tess_ecs_entt_test
+          tess_ecs_flecs_test
 
+      # Every selected case injects allocation failures and skips when
+      # injection is unavailable, so a skip fails the step. The one case
+      # that skips precisely when injection works is excluded; Debug runs it.
       - name: Test allocation-failure contracts without checked iterators
-        run: >-
-          ctest --test-dir build/windows-msvc -C Release --output-on-failure
-          --no-tests=error
-          -R "TessAllocationCounter|StrongAllocation|FailedStore"
+        shell: bash
+        run: |
+          cases='TessAllocationCounter|StrongAllocation|FailedStore'
+          cases+='|AllocationFailureInvalidatesTornState|IndexGrowthFailure'
+          cases+='|FailedMove(Construction|Assignment)'
+          skip='UnsupportedFailureInjectionGuardIsInert'
+          # The selection must keep a runnable case from every suite that
+          # gates on injection support, not merely be nonempty.
+          suites=(allocation_counter delta_frame_lifetime ecs_entt ecs_flecs
+            path_cache path topology_sparse topology)
+          required=()
+          for suite in "${suites[@]}"; do
+            required+=(--require-label "tess_${suite}_test")
+          done
+          python tools/check_ctest_inventory.py \
+            --ctest-dir build/windows-msvc --config Release \
+            --regex "$cases" --exclude-regex "$skip" "${required[@]}"
+          ctest --test-dir build/windows-msvc -C Release --output-on-failure \
+            --no-tests=error -R "$cases" -E "$skip" |
+            tee "$RUNNER_TEMP/allocation-failure.log"
+          if grep -F '***Skipped' "$RUNNER_TEMP/allocation-failure.log"; then
+            echo "error: an allocation-failure case skipped" >&2
+            exit 1
+          fi
 
       # Windows counter-golden drift is the portability evidence the
       # redesign requires before goldens can gate (risk 4).
@@ -921,6 +1033,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Show tool versions
         run: cmake --version
 
@@ -931,7 +1045,7 @@ jobs:
 
       - name: Build targeted exception-free contracts
         run: >-
-          cmake --build build/windows-msvc --config Debug --parallel
+          cmake --build build/windows-msvc --config Debug --parallel 4
           --target tess_no_exceptions_test
           tess_no_exceptions_consumer_contract_test
           tess_no_exceptions_headers_verify_interface_header_sets
@@ -1338,6 +1452,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Verify compiler floor
         run: |
           ninja --version | grep -Eq '^1\.'
@@ -1361,8 +1477,9 @@ jobs:
           -DTESS_WARNINGS_AS_ERRORS=ON
 
       - name: Build and run full floor suite
+        timeout-minutes: 40
         run: |
-          cmake --build build/release-linux-floor --parallel
+          cmake --build build/release-linux-floor
           ctest --test-dir build/release-linux-floor --output-on-failure
           build/release-linux-floor/examples/tess_quickstart
 
@@ -1386,6 +1503,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Select and verify Xcode floor
         run: |
           sudo xcode-select --switch /Applications/Xcode_16.0.app
@@ -1403,6 +1522,7 @@ jobs:
           -DTESS_WARNINGS_AS_ERRORS=ON
 
       - name: Build and run full floor suite
+        timeout-minutes: 40
         run: |
           # macos-15 is a three-core, 7 GB hosted runner. An unbounded native
           # build launches every translation unit and exhausts the job budget.
@@ -1431,6 +1551,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/runner-parallelism
+
       - name: Configure without RTTI
         run: cmake --preset windows-msvc -DCMAKE_CXX_FLAGS=/GR-
 
@@ -1449,6 +1571,7 @@ jobs:
           }
 
       - name: Build and run full floor suite
+        timeout-minutes: 40
         run: |
           cmake --build --preset windows-msvc
           ctest --preset windows-msvc
@@ -1485,6 +1608,7 @@ jobs:
           echo "$install_dir/bin" >> "$GITHUB_PATH"
 
       - name: Configure, install, discover, build, and run
+        timeout-minutes: 15
         env:
           TESS_INSTALL_SMOKE_BUILD_DIR: >-
             ${{ github.workspace }}/build/cmake-floor
@@ -1516,6 +1640,7 @@ jobs:
           persist-credentials: false
 
       - name: Build ASan UBSan libFuzzer target
+        timeout-minutes: 70
         run: |
           clang++-16 --version | grep -Eq 'clang version 16\.'
           cmake -S . -B build/fuzz -GNinja \
@@ -1523,9 +1648,18 @@ jobs:
             -DTESS_BUILD_TESTING=OFF \
             -DTESS_BUILD_EXAMPLES=OFF \
             -DTESS_BUILD_FUZZING=ON
-          cmake --build build/fuzz --target tess_world_archive_fuzzer
+          cmake --build build/fuzz \
+            --target tess_world_archive_fuzzer tess_world_archive_seed_check
+
+      # A campaign that starts only from rejected seeds still exits
+      # successfully, so require a current-format seed that loads first.
+      - name: Require a loadable seed
+        run: >-
+          build/fuzz/tess_world_archive_seed_check
+          tests/fuzz/corpus/world_archive
 
       - name: Run archive campaign
+        timeout-minutes: 70
         env:
           EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
@@ -1561,6 +1695,7 @@ jobs:
           persist-credentials: false
 
       - name: Install overlay and run vcpkg consumer
+        timeout-minutes: 40
         env:
           EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
@@ -1581,20 +1716,43 @@ jobs:
           cmake --build build/vcpkg-consumer
           build/vcpkg-consumer/tess_install_consumer
 
+      - name: Set up Python for Conan
+        id: conan-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
       - name: Install pinned Conan
+        env:
+          PYTHON: ${{ steps.conan-python.outputs.python-path }}
         run: |
+          set -euo pipefail
           url="$(jq -r .conan.wheel ci/tools.lock.json)"
           expected="$(jq -r .conan.sha256 ci/tools.lock.json)"
           wheel="$RUNNER_TEMP/conan-2.31.1-py3-none-any.whl"
           curl --fail --location --retry 3 --output "$wheel" "$url"
           echo "$expected  $wheel" | sha256sum --check --strict
-          python3 -m pip install "$wheel"
-          test "$(conan --version)" = 'Conan version 2.31.1'
+          # A fresh environment holds only the hash-locked wheels (no
+          # source builds), then the verified Conan wheel without further
+          # resolution; pip check proves the locked set satisfies it.
+          "$PYTHON" -m venv "$RUNNER_TEMP/conan-venv"
+          venv="$RUNNER_TEMP/conan-venv/bin"
+          "$venv/python" -m pip install --require-hashes \
+            --only-binary :all: --no-deps -r ci/conan-requirements.txt
+          "$venv/python" -m pip install --no-deps "$wheel"
+          "$venv/python" -m pip check
+          test "$("$venv/conan" --version)" = 'Conan version 2.31.1'
 
       - name: Create Conan package and run consumer
+        timeout-minutes: 40
+        env:
+          # The consumer checks the package against this, not against the
+          # version the recipe reports about itself.
+          TESS_EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
-          conan profile detect --force
-          conan create . --build=missing -s compiler.cppstd=20
+          conan="$RUNNER_TEMP/conan-venv/bin/conan"
+          "$conan" profile detect --force
+          "$conan" create . --build=missing -s compiler.cppstd=20
 
   release-portable-headers:
     name: Release Portable Headers
@@ -1623,6 +1781,7 @@ jobs:
           persist-credentials: false
 
       - name: Validate compatibility snapshots
+        timeout-minutes: 15
         run: |
           python3 tools/check_compatibility_snapshots.py
           cmake -S . -B build/compatibility \
@@ -1689,6 +1848,7 @@ jobs:
           echo "$install_dir/bin" >> "$GITHUB_PATH"
 
       - name: Build maintained and API documentation
+        timeout-minutes: 25
         run: |
           python3 tools/fetch_mermaid.py
           python3 tools/check_doc_snippets.py
@@ -1940,6 +2100,7 @@ jobs:
           find trailing -mindepth 1 -maxdepth 1 -type d | wc -l
 
       - name: Detect change points
+        timeout-minutes: 15
         run: |
           python3 tools/benchmark_changepoint.py \
             --artifacts trailing \
@@ -2041,8 +2202,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           # Not persisted, matching every other checkout here: a token in
-          # .git/config is readable by anything the job later runs. The
-          # push below authenticates for that one command instead.
+          # .git/config is readable by anything the job later runs. Only
+          # the data-branch remote commands receive credentials, per
+          # command.
           persist-credentials: false
 
       - name: Download baselines
@@ -2052,6 +2214,7 @@ jobs:
           path: baselines
 
       - name: Publish to the data branch
+        timeout-minutes: 10
         env:
           DATA_BRANCH: benchmark-data
           HEAD_SHA: ${{ github.sha }}
@@ -2063,56 +2226,72 @@ jobs:
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Every remote command carries the token, reads included. The
-          # repository is public today, so anonymous reads would work --
-          # but if it ever goes private, an unauthenticated ls-remote
-          # fails, this branch is mistaken for absent, and each run then
-          # recreates it and is rejected. History would stop after one
-          # publication with no error that names the cause.
+          # Every remote command carries the token, reads included, so a
+          # private repository reads as it writes. The header reaches each
+          # remote git process through its environment only, so neither
+          # .git/config nor the publication tool sees it.
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' \
             "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-          git config --local "http.extraheader" "$auth"
+          unset GITHUB_TOKEN
+          authorized_git() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+              GIT_CONFIG_VALUE_0="$auth" git "$@"
+          }
+          data() { git -C ../data-branch "$@"; }
+          git worktree add --detach ../data-branch
 
-          # Orphan branch, created on first run.
-          if git ls-remote --exit-code --heads origin "$DATA_BRANCH" \
-              >/dev/null 2>&1; then
-            git fetch --no-tags --depth=1 origin "$DATA_BRANCH"
-            git worktree add ../data-branch "origin/$DATA_BRANCH" --detach
-            git -C ../data-branch switch -c "$DATA_BRANCH"
-          else
-            git worktree add --detach ../data-branch
-            git -C ../data-branch checkout --orphan "$DATA_BRANCH"
-            git -C ../data-branch rm -rf --quiet . || true
-          fi
+          # Build this run's publication on the branch's current tip (an
+          # orphan on the very first run). Every publication rewrites the
+          # top of index.json, so a rejected push cannot be rebased; the
+          # retry rebuilds the publication on the new tip instead.
+          publish_on_tip() {
+            unchanged=false
+            # Exit 2 means no such ref; anything else but 0 is a failure.
+            found=0
+            authorized_git ls-remote --exit-code --heads origin \
+              "$DATA_BRANCH" >/dev/null || found=$?
+            if [ "$found" != 0 ] && [ "$found" != 2 ]; then
+              echo "error: could not query $DATA_BRANCH (exit $found)" >&2
+              exit 1
+            elif [ "$found" = 0 ]; then
+              authorized_git -C ../data-branch fetch --no-tags --depth=1 \
+                origin "$DATA_BRANCH"
+              data checkout --quiet --force -B "$DATA_BRANCH" FETCH_HEAD
+              data clean -fdxq
+            elif [ "$1" = 1 ]; then
+              data checkout --quiet --orphan "$DATA_BRANCH"
+              data rm -rf --quiet . || true
+            else
+              echo "error: $DATA_BRANCH is absent after a rejected push" >&2
+              exit 1
+            fi
+            python3 tools/publish_benchmark_data.py \
+              --out-dir ../data-branch \
+              --commit "$HEAD_SHA" \
+              --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --run-id "$RUN_ID" \
+              baselines/*.json
+            data add -A
+            # Nothing staged means the tool wrote nothing new: benign on a
+            # re-run of an unchanged commit, or when a concurrent run
+            # already published it.
+            if data diff --cached --quiet; then
+              unchanged=true
+              return 0
+            fi
+            data commit --quiet -m "Publish baselines for ${HEAD_SHA:0:12}"
+          }
 
-          python3 tools/publish_benchmark_data.py \
-            --out-dir ../data-branch \
-            --commit "$HEAD_SHA" \
-            --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --run-id "$RUN_ID" \
-            baselines/*.json
-
-          cd ../data-branch
-          git add -A
-          # Nothing staged means the tool wrote nothing new. Benign on a
-          # re-run of an unchanged commit, so report and stop rather than
-          # failing a merged commit.
-          if git diff --cached --quiet; then
-            echo "no change to publish"
-            exit 0
-          fi
-          git commit -m "Publish baselines for ${HEAD_SHA:0:12}"
-          # Concurrent main merges race for this branch; rebase and retry
-          # rather than force-pushing over another run's history.
-          # The worktree has its own config; carry the same header there.
-          git config --local "http.extraheader" "$auth"
           for attempt in 1 2 3; do
-            if git push origin "$DATA_BRANCH"; then
+            publish_on_tip "$attempt"
+            if [ "$unchanged" = true ]; then
+              echo "no change to publish"
               exit 0
             fi
-            echo "push rejected (attempt $attempt), rebasing"
-            git fetch --no-tags origin "$DATA_BRANCH"
-            git rebase "origin/$DATA_BRANCH" || exit 1
+            if authorized_git -C ../data-branch push origin "$DATA_BRANCH"; then
+              exit 0
+            fi
+            echo "push rejected (attempt $attempt); rebuilding on the new tip"
           done
           echo "error: could not publish after 3 attempts" >&2
           exit 1
@@ -2133,14 +2312,20 @@ jobs:
     concurrency:
       group: ci-failure-report
       queue: max
+    # A job that exceeds its timeout-minutes ends cancelled, not failed, so
+    # a cancelled job alone must still reach the reporter; long steps carry
+    # their own shorter timeouts so a hang usually arrives as a failure. A
+    # run is treated as superseded only on GitHub's own evidence below.
     if: >-
       ${{ always() && github.event_name != 'pull_request' &&
           (contains(needs.*.result, 'failure') ||
+           contains(needs.*.result, 'cancelled') ||
            github.run_attempt > 1) }}
     needs:
       - changes
       - dev
       - gcc
+      - gcc-release
       - libcxx
       - no-exceptions
       - hooks-backstop
@@ -2167,6 +2352,7 @@ jobs:
       - scheduled-sweeps
     permissions:
       actions: read
+      checks: read
       contents: read
       issues: write
     runs-on: ubuntu-24.04
@@ -2279,6 +2465,28 @@ jobs:
             failed = []
           print(", ".join(failed))
           ')
+          # CI_CONCURRENCY_EVIDENCE_BEGIN
+          # True only when GitHub annotated this attempt's cancelled jobs
+          # as concurrency cancellations and none as a job timeout. Jobs
+          # cancelled before they started carry no annotation.
+          cancelled_by_concurrency() {
+            local ids id notes seen=false
+            ids=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/runs/\
+          $GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "cancelled") | .id') ||
+              return 1
+            for id in $ids; do
+              notes=$(gh api \
+                "/repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" \
+                --jq '.[].message') || return 1
+              case "$notes" in
+                *"exceeded the maximum execution time"*) return 1 ;;
+                *"higher priority waiting request"*) seen=true ;;
+              esac
+            done
+            [ "$seen" = true ]
+          }
+          # CI_CONCURRENCY_EVIDENCE_END
           if [ -z "$failed" ]; then
             superseded=false
             if [ "$GITHUB_EVENT_NAME" = push ] &&
@@ -2312,26 +2520,34 @@ jobs:
               echo "::warning::Unable to confirm CI run supersession"
               superseded=false
             fi
+            # A newer queued run alone does not prove this run was cut
+            # short by it; require the concurrency cancellation itself.
+            if [ "$superseded" = true ] && ! cancelled_by_concurrency; then
+              echo "A newer run exists, but this run was not cancelled by it"
+              superseded=false
+            fi
             if [ "$superseded" = true ]; then
               echo "Newer equivalent CI run superseded this run"
               exit 0
             fi
+            # Only cancellations remain. Name ci-gate only when it failed;
+            # a cancelled advisory or release job leaves it green.
             failed=ci-gate
+            gate_result=$(printf '%s' "$JOB_RESULTS" | \
+              jq -r '."ci-gate".result')
+            [ "$gate_result" = failure ] || failed=none
           fi
           title="CI failing on ${GITHUB_REF_NAME}"
           cancelled=$(printf '%s' "$JOB_RESULTS" | jq -r '
-            . as $needs |
-            ["changes", "dev", "gcc", "libcxx", "no-exceptions",
-             "hooks-backstop", "quality", "tidy-diff", "macos", "windows",
-             "windows-noexceptions", "bench"] |
-            map(select($needs[.].result == "cancelled")) | join(", ")')
+            to_entries | map(select(.value.result == "cancelled") | .key) |
+            sort | join(", ")')
           marker="<!-- tess-ci-report run_id=${GITHUB_RUN_ID} \
           attempt=${GITHUB_RUN_ATTEMPT} -->"
           body="$marker
           CI ${GITHUB_EVENT_NAME} run attempt ${GITHUB_RUN_ATTEMPT} failed: \
           ${run_url}
           Failed jobs: ${failed}
-          Cancelled required jobs: ${cancelled:-none}
+          Cancelled or timed-out jobs: ${cancelled:-none}
           ci-gate is a derivative aggregate; inspect the jobs above."
           issues=$(gh issue list --repo "$GITHUB_REPOSITORY" \
             --label ci-failure --state open --limit 101 --json number)

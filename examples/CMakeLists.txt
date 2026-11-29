@@ -109,10 +109,13 @@ if(BUILD_TESTING)
   add_test(
     NAME tess_web_tower_reroute
     COMMAND tess_web_tower_model --agents 48 --seal 0)
+  # RUN_SERIAL: alone under TSan this took 42.25 s of its 60 s, so CI's
+  # parallel CTest must not share the runner's cores with it.
   set_tests_properties(
     tess_web_tower_reroute
     PROPERTIES
-      LABELS "target:tess_web_tower_model;subsystem:path;subsystem:sim")
+      LABELS "target:tess_web_tower_model;subsystem:path;subsystem:sim"
+      RUN_SERIAL TRUE)
 endif()
 
 # Compile the browser adapter under native warnings and diff clang-tidy
@@ -180,6 +183,10 @@ if(BUILD_TESTING)
       PASS_REGULAR_EXPRESSION
         "scenario=four-gates.*arrived=512.*crowd=0.*diversity_waves=0"
   )
+  # Alone under TSan, incremental took 47.18 s and endpoint crosscut
+  # 37.42 s of their 60 s; RUN_SERIAL keeps parallel CTest off their
+  # cores. The canonical run used under half (117.54 s of 240 s) and
+  # shares the runner.
   add_test(
     NAME tess_web_colony_incremental_wall_spread
     COMMAND tess_web_colony_model --scenario browser-incremental --agents 1024
@@ -189,6 +196,7 @@ if(BUILD_TESTING)
     tess_web_colony_incremental_wall_spread
     PROPERTIES
       LABELS "target:tess_web_colony_model;subsystem:path;subsystem:sim"
+      RUN_SERIAL TRUE
       PASS_REGULAR_EXPRESSION
         "browser-incremental.*complete=1.*walls_accepted=297.*diversity_waves=1"
   )
@@ -201,6 +209,7 @@ if(BUILD_TESTING)
     tess_web_colony_endpoint_crosscut_guard
     PROPERTIES
       LABELS "target:tess_web_colony_model;subsystem:path;subsystem:sim"
+      RUN_SERIAL TRUE
       PASS_REGULAR_EXPRESSION
         "scenario=browser-guard.*arrived=896.*crowd=0.*unreachable=0"
   )

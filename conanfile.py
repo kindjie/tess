@@ -6,6 +6,7 @@ step for consumers. The recipe deliberately mirrors the `consumer`
 CMake preset — developer facilities off, optional integrations off —
 so what Conan installs is the same surface `find_package(tess)`
 installs, not a second definition of the package that could drift.
+CMake consumers load that installed config itself (see package_info).
 """
 
 import os
@@ -102,7 +103,13 @@ class TessConan(ConanFile):
     def package_info(self):
         self.cpp_info.bindirs = []
         self.cpp_info.libdirs = []
-        # Consumers get the same imported target the installed CMake
-        # package provides.
+        # CMake consumers load the package's own installed config rather
+        # than one CMakeDeps generates: only it carries the target's C++20
+        # usage requirement and the shipped version-selection rules (exact
+        # release matching, prereleases rejecting versioned requests). The
+        # toolchain puts this directory on CMAKE_PREFIX_PATH.
+        self.cpp_info.set_property("cmake_find_mode", "none")
+        self.cpp_info.builddirs = [os.path.join("lib", "cmake", "tess")]
+        # Names the target for generators other than CMakeDeps.
         self.cpp_info.set_property("cmake_file_name", "tess")
         self.cpp_info.set_property("cmake_target_name", "tess::tess")

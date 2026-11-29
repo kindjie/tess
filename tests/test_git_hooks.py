@@ -704,9 +704,10 @@ def test_ci_failure_reporter_does_not_mistake_advisory_cancellation():
 # Jobs deliberately outside the merge gate, each with the reason it is
 # advisory. `CI Gate` is one of only two required checks, so a job absent
 # from both this waiver and the gate's `needs` is non-blocking by
-# accident — which the previous hardcoded job tuple could not detect.
+# accident.
 ADVISORY_CI_JOBS = {
   "ci-gate": "the gate itself",
+  "gcc-release": "optimized GCC tier; advisory first",
   "paired-bench": "shadow mode; the section 4.3 promotion criteria are unmet",
   "bench-baselines": (
     "non-gating baseline collection after a main push; feeds change-point "
@@ -829,7 +830,7 @@ def test_release_mode_requires_exact_identity_and_aggregates_every_gate():
   assert (
     workflow.count("ref: ${{ github.sha }}")
     + sweeps.count("ref: ${{ github.sha }}")
-  ) == 27
+  ) == 28
   assert "needs.changes.outputs.release_mode == 'true'" in evidence
   for job in always_required:
     assert f"      - {job}\n" in evidence
@@ -905,7 +906,7 @@ def test_release_mode_requires_exact_identity_and_aggregates_every_gate():
 
   packages = _job_body(workflow, "release-packages")
   assert "CMAKE_CXX_COMPILER_LAUNCHER: \"\"" in packages
-  assert "conan create . --build=missing -s compiler.cppstd=20" in packages
+  assert "create . --build=missing -s compiler.cppstd=20" in packages
 
   portable = _job_body(workflow, "release-portable-headers")
   assert "uses: ./.github/workflows/portable-headers-release.yml" in portable

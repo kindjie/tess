@@ -49,6 +49,10 @@ option(TESS_BUILD_EXAMPLES "Build tess examples" ${PROJECT_IS_TOP_LEVEL})
 option(TESS_BUILD_BENCHMARKS "Build tess benchmarks" OFF)
 option(TESS_BUILD_FUZZING "Build libFuzzer archive targets" OFF)
 option(TESS_BUILD_DOCS "Build the tess API reference with Doxygen" OFF)
+# On by default, embedded or not, so `cmake --install` of a parent that
+# vendors tess still yields a self-contained prefix. A parent that links
+# tess privately can turn it off to keep tess out of its install tree.
+option(TESS_INSTALL "Generate install rules for tess" ON)
 set(
   TESS_DOC_VERSION_LABEL
   "${TESS_VERSION_STRING}"
@@ -251,59 +255,61 @@ file(
   CONTENT "${_tess_sweep_reverse}"
 )
 
-install(
-  TARGETS tess
-  EXPORT tess-targets
-  FILE_SET HEADERS
-  FILE_SET optional_stable_headers
-  FILE_SET experimental_headers
-  FILE_SET implementation_headers
-  FILE_SET generated_headers
-)
+if(TESS_INSTALL)
+  install(
+    TARGETS tess
+    EXPORT tess-targets
+    FILE_SET HEADERS
+    FILE_SET optional_stable_headers
+    FILE_SET experimental_headers
+    FILE_SET implementation_headers
+    FILE_SET generated_headers
+  )
 
-install(
-  EXPORT tess-targets
-  FILE tess-targets.cmake
-  NAMESPACE tess::
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tess"
-)
+  install(
+    EXPORT tess-targets
+    FILE tess-targets.cmake
+    NAMESPACE tess::
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tess"
+  )
 
-configure_package_config_file(
-  cmake/tess-config.cmake.in
-  "${CMAKE_CURRENT_BINARY_DIR}/tess-config.cmake"
-  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tess"
-)
-
-if(PROJECT_VERSION_MAJOR EQUAL 0)
-  set(TESS_PACKAGE_COMPATIBILITY SameMinorVersion)
-else()
-  set(TESS_PACKAGE_COMPATIBILITY SameMajorVersion)
-endif()
-
-write_basic_package_version_file(
-  "${CMAKE_CURRENT_BINARY_DIR}/tess-config-version-base.cmake"
-  VERSION "${PROJECT_VERSION}"
-  COMPATIBILITY ${TESS_PACKAGE_COMPATIBILITY}
-  ARCH_INDEPENDENT
-)
-configure_file(
-  cmake/tess-config-version.cmake.in
-  "${CMAKE_CURRENT_BINARY_DIR}/tess-config-version.cmake"
-  @ONLY
-)
-
-install(
-  FILES
+  configure_package_config_file(
+    cmake/tess-config.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/tess-config.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/tess-config-version.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/tess-config-version-base.cmake"
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tess"
-)
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tess"
+  )
 
-install(
-  FILES LICENSE
-  DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/tess"
-)
+  if(PROJECT_VERSION_MAJOR EQUAL 0)
+    set(TESS_PACKAGE_COMPATIBILITY SameMinorVersion)
+  else()
+    set(TESS_PACKAGE_COMPATIBILITY SameMajorVersion)
+  endif()
+
+  write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/tess-config-version-base.cmake"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY ${TESS_PACKAGE_COMPATIBILITY}
+    ARCH_INDEPENDENT
+  )
+  configure_file(
+    cmake/tess-config-version.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/tess-config-version.cmake"
+    @ONLY
+  )
+
+  install(
+    FILES
+      "${CMAKE_CURRENT_BINARY_DIR}/tess-config.cmake"
+      "${CMAKE_CURRENT_BINARY_DIR}/tess-config-version.cmake"
+      "${CMAKE_CURRENT_BINARY_DIR}/tess-config-version-base.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/tess"
+  )
+
+  install(
+    FILES LICENSE
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/tess"
+  )
+endif()
 
 if(TESS_BUILD_TESTING)
   include(CTest)
@@ -334,6 +340,35 @@ if(TESS_BUILD_TESTING)
       tess_package_version_selection
       PROPERTIES LABELS "prepush:always"
     )
+    # The checked-in corpus as checked out, plus the current seed rewritten
+    # with each line ending, since a checkout may convert text files.
+    set(_tess_corpus "${PROJECT_SOURCE_DIR}/tests/fuzz/corpus/world_archive")
+    file(READ "${_tess_corpus}/canonical-v2.hex" _tess_seed)
+    string(REPLACE "\r\n" "\n" _tess_seed "${_tess_seed}")
+    file(WRITE "${PROJECT_BINARY_DIR}/fuzz-seed-lf/canonical-v2.hex"
+         "${_tess_seed}")
+    string(REPLACE "\n" "\r\n" _tess_seed "${_tess_seed}")
+    file(WRITE "${PROJECT_BINARY_DIR}/fuzz-seed-crlf/canonical-v2.hex"
+         "${_tess_seed}")
+    foreach(_tess_seed_case IN ITEMS corpus lf crlf)
+      if(_tess_seed_case STREQUAL "corpus")
+        set(_tess_seed_dir "${_tess_corpus}")
+        set(_tess_seed_test tess_world_archive_seed_check)
+      else()
+        set(_tess_seed_dir "${PROJECT_BINARY_DIR}/fuzz-seed-${_tess_seed_case}")
+        set(_tess_seed_test
+            tess_world_archive_seed_check_${_tess_seed_case})
+      endif()
+      add_test(
+        NAME ${_tess_seed_test}
+        COMMAND tess_world_archive_seed_check "${_tess_seed_dir}"
+      )
+      set_tests_properties(
+        ${_tess_seed_test}
+        PROPERTIES
+          LABELS "prepush:always;target:tess_world_archive_seed_check"
+      )
+    endforeach()
     add_subdirectory(tests)
   endif()
 endif()
@@ -346,22 +381,51 @@ if(TESS_BUILD_BENCHMARKS)
   add_subdirectory(bench)
 endif()
 
+# Fails unless at least one checked-in archive fuzz seed inspects and loads
+# successfully through the fuzzer's schema, so a campaign always starts from
+# a valid current-format archive. Built when tests are enabled and for
+# fuzzing builds, where it runs before the campaign under the same
+# sanitizers.
+if((TESS_BUILD_TESTING AND BUILD_TESTING) OR TESS_BUILD_FUZZING)
+  add_executable(
+    tess_world_archive_seed_check
+    tests/fuzz/tess_world_archive_seed_check.cc
+  )
+  target_link_libraries(tess_world_archive_seed_check PRIVATE tess::tess)
+  tess_apply_project_options(tess_world_archive_seed_check)
+endif()
+
 if(TESS_BUILD_FUZZING)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "TESS_BUILD_FUZZING requires Clang libFuzzer")
   endif()
+  # -fno-sanitize-recover makes every UBSan finding fatal. Without it the
+  # runtime reports and continues, and the campaign exits successfully.
+  set(
+    TESS_FUZZ_SANITIZER_OPTIONS
+    -fsanitize=address,undefined
+    -fno-sanitize-recover=undefined
+  )
   add_executable(
     tess_world_archive_fuzzer
     tests/fuzz/tess_world_archive_fuzzer.cc
   )
   target_link_libraries(tess_world_archive_fuzzer PRIVATE tess::tess)
   target_compile_options(
-    tess_world_archive_fuzzer PRIVATE -fsanitize=fuzzer,address,undefined
+    tess_world_archive_fuzzer
+    PRIVATE -fsanitize=fuzzer ${TESS_FUZZ_SANITIZER_OPTIONS}
   )
   target_link_options(
-    tess_world_archive_fuzzer PRIVATE -fsanitize=fuzzer,address,undefined
+    tess_world_archive_fuzzer
+    PRIVATE -fsanitize=fuzzer ${TESS_FUZZ_SANITIZER_OPTIONS}
   )
   tess_apply_project_options(tess_world_archive_fuzzer)
+  target_compile_options(
+    tess_world_archive_seed_check PRIVATE ${TESS_FUZZ_SANITIZER_OPTIONS}
+  )
+  target_link_options(
+    tess_world_archive_seed_check PRIVATE ${TESS_FUZZ_SANITIZER_OPTIONS}
+  )
 endif()
 
 if(TESS_BUILD_DOCS)

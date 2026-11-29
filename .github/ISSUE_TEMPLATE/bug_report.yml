@@ -25,7 +25,7 @@ body:
     attributes:
       label: Minimal reproduction
       description: Include the smallest code and commands that reproduce it.
-      render: shell
+      render: cpp
     validations:
       required: true
   - type: textarea

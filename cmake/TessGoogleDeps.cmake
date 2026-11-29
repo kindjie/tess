@@ -29,8 +29,11 @@ function(tess_require_googletest)
     return()
   endif()
 
-  set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  # Seed upstream defaults without overwriting a value the parent project
+  # already chose; Tess builds correctly under either setting.
+  set(gtest_force_shared_crt ON CACHE BOOL
+      "Use the shared C runtime for GoogleTest")
+  set(INSTALL_GTEST OFF CACHE BOOL "Install GoogleTest")
 
   tess_declare_git_dependency(
     googletest
@@ -61,9 +64,12 @@ function(tess_require_google_benchmark)
     return()
   endif()
 
-  set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
-  set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
-  set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+  # Seeded the same way: a parent's explicit choice is kept.
+  set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL
+      "Build Google Benchmark's own tests")
+  set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL
+      "Build Google Benchmark's GoogleTest-based tests")
+  set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "Install Google Benchmark")
 
   tess_declare_git_dependency(
     googlebenchmark
