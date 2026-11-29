@@ -21,3 +21,8 @@
   and stays allocation-free after caller reservation. A warm clean tick must
   still advance every agent while allocating nothing and skipping path
   processing.
+- The unit movement test uses a separate passability field so the shortest
+  route can cross a passable zero-cost tile. The precheck test shares a
+  runtime between the plain and movement ticks to check class binding.
+  Scoped retry coverage holds a failed goal across unrelated goal changes,
+  then opens a route with a world-dirty pass.

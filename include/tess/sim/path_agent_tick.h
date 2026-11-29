@@ -613,17 +613,19 @@ inline void observe_path_agent_flow_tick(PathAgentTickState& state,
       any ? now - oldest : 0;
 }
 
-// Scans agents ahead of a tick's path processing. NeedsPath agents request
-// processing with no manual dirty mark. Blocked agents consume one retry per
-// following tick. A retained Found route waits without path processing for
-// occupancy/reservations; invalid routes request a re-search. Exhausted agents
-// stop path processing at exhaustion; the configured policy decides whether
-// they remain honestly Blocked or become terminally Unreachable.
-/// Advances retry accounting and reports whether any agent needs planning.
-inline auto prepare_path_agent_processing(
+namespace detail {
+
+// NeedsPath agents request processing without a dirty mark. A blocked agent
+// with a retained Found route spends its wait retry in this scan. A blocked
+// agent without a usable route requests a search while its budget permits.
+// CountSearchRetries charges that retry here for the standalone helper.
+// The retained-route tick drivers instead charge it when applying the result.
+// The exhaustion policy decides whether agents stay Blocked or terminalize.
+template <bool CountSearchRetries>
+auto prepare_path_agents_for_batch(
     std::span<PathAgentState> agents, PathAgentTickOptions options,
-    PathAgentTickStats& stats,
-    diagnostics::FlowAccounting* accounting = nullptr) noexcept -> bool {
+    PathAgentTickStats& stats, diagnostics::FlowAccounting* accounting) noexcept
+    -> bool {
   bool needs_processing = false;
   for (auto& agent : agents) {
     if (!agent.has_goal) {
@@ -642,9 +644,13 @@ inline auto prepare_path_agent_processing(
       continue;
     }
     if (agent.blocked_retries < options.max_blocked_retries) {
-      ++agent.blocked_retries;
-      if (agent.last_result != PathStatus::Found) {
-        ++stats.repaths_requested;
+      if (agent.last_result == PathStatus::Found) {
+        ++agent.blocked_retries;
+      } else {
+        if constexpr (CountSearchRetries) {
+          ++agent.blocked_retries;
+          ++stats.repaths_requested;
+        }
         needs_processing = true;
       }
     } else if (options.blocked_exhaustion_policy ==
@@ -663,6 +669,88 @@ inline auto prepare_path_agent_processing(
   return needs_processing;
 }
 
+template <typename Solve>
+void process_tick_path_agents(PathAgentTickState& state,
+                              std::span<PathAgentState> agents,
+                              PathRequestRuntime& runtime,
+                              PathAgentTickOptions options,
+                              PathAgentTickStats& stats, Solve solve) {
+  const bool repath_needed = prepare_path_agents_for_batch<false>(
+      agents, options, stats, state.flow_accounting);
+  state.routes.ensure_size(agents.size());
+  if (!state.pathing_dirty && !repath_needed) {
+    return;
+  }
+
+  const auto retry_limit =
+      options.max_steps == 0 ? 0 : options.max_blocked_retries;
+  const bool scoped = !state.pathing_dirty;
+  const auto retry_due = [retry_limit](const PathAgentState& agent) {
+    return agent.phase == PathAgentPhase::Blocked &&
+           agent.last_result != PathStatus::Found &&
+           agent.blocked_retries < retry_limit;
+  };
+  const auto skip = [&](const PathAgentState& agent) {
+    return scoped &&
+           (agent.phase == PathAgentPhase::Following ||
+            (agent.phase == PathAgentPhase::Blocked && !retry_due(agent)));
+  };
+  // Both passes select from the same retry count. Charge the retry when its
+  // result is applied so the final budgeted attempt remains eligible.
+  stats.pathing =
+      submit_path_agent_batch(agents, runtime, skip, state.flow_accounting);
+  solve();
+  add_path_agent_stats(stats.pathing, apply_path_agent_batch(
+                                          agents, runtime, skip, &state.routes,
+                                          [&](PathAgentState& agent) {
+                                            if (retry_due(agent)) {
+                                              ++agent.blocked_retries;
+                                              ++stats.repaths_requested;
+                                            }
+                                          }));
+  stats.pathing.precheck_ruled_out = runtime.stats().precheck_ruled_out;
+  stats.processed_paths = true;
+  state.pathing_dirty = false;
+}
+
+template <typename World, typename ClassOrTag, typename... Provider>
+void process_unit_tick_paths(
+    PathAgentTickState& state, const World& world,
+    std::span<PathAgentState> agents, PathRequestRuntime& runtime,
+    PathAgentTickOptions options, PathAgentTickStats& stats,
+    const RegionGraphT<typename World::residency_type>* graph,
+    const Provider&... provider) {
+  process_tick_path_agents(state, agents, runtime, options, stats, [&] {
+    (void)runtime.template process_unit_cached<World, ClassOrTag>(
+        world, options.cache_policy, graph, provider...);
+  });
+}
+
+template <typename World, typename Class, std::uint32_t MaxCost,
+          typename... Provider>
+void process_weighted_tick_paths(
+    PathAgentTickState& state, const World& world,
+    std::span<PathAgentState> agents, PathRequestRuntime& runtime,
+    PathAgentTickOptions options, PathAgentTickStats& stats,
+    const RegionGraphT<typename World::residency_type>* graph,
+    const Provider&... provider) {
+  process_tick_path_agents(state, agents, runtime, options, stats, [&] {
+    (void)runtime.template process_weighted_batch<World, Class, MaxCost>(
+        world, options.cache_policy, graph, provider...);
+  });
+}
+
+}  // namespace detail
+
+/// Advances retry accounting and reports whether any agent needs planning.
+inline auto prepare_path_agent_processing(
+    std::span<PathAgentState> agents, PathAgentTickOptions options,
+    PathAgentTickStats& stats,
+    diagnostics::FlowAccounting* accounting = nullptr) noexcept -> bool {
+  return detail::prepare_path_agents_for_batch<true>(agents, options, stats,
+                                                     accounting);
+}
+
 /// Advances one unit-cost path-agent tick without world movement validation.
 template <typename World, typename ClassOrTag>
 [[nodiscard]] auto tick_unit_path_agents(
@@ -674,18 +762,8 @@ template <typename World, typename ClassOrTag>
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_unit_path_agents<World, ClassOrTag>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_unit_tick_paths<World, ClassOrTag>(
+      state, world, agents, runtime, options, stats, graph);
 
   stats.movement = advance_path_agents(agents, state.routes, options.max_steps,
                                        state.flow_accounting);
@@ -703,18 +781,8 @@ template <typename World, typename ClassOrTag, typename Provider>
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_unit_path_agents<World, ClassOrTag>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, provider, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_unit_tick_paths<World, ClassOrTag>(
+      state, world, agents, runtime, options, stats, graph, provider);
 
   stats.movement = advance_path_agents(agents, state.routes, options.max_steps,
                                        state.flow_accounting);
@@ -723,37 +791,28 @@ template <typename World, typename ClassOrTag, typename Provider>
 
 template <typename World, typename ClassOrTag, typename OccupancyTag,
           typename ReservationTag>
-/// Advances one unit-cost tick using validated occupancy movement commits.
+/// Advances a unit tick, ignoring the class cost expression in both phases.
 [[nodiscard]] auto tick_unit_path_agents_with_movement(
     PathAgentTickState& state, World& world, std::span<PathAgentState> agents,
     PathRequestRuntime& runtime, PathAgentTickOptions options = {},
     const RegionGraphT<typename World::residency_type>* graph = nullptr)
     -> PathAgentTickStats {
+  using UnitMovement = movement::detail::UnitMovementClass<ClassOrTag>;
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_unit_path_agents<World, ClassOrTag>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_unit_tick_paths<World, ClassOrTag>(
+      state, world, agents, runtime, options, stats, graph);
 
   stats.movement = advance_path_agents_with_movement<
-      World, ClassOrTag, OccupancyTag, ReservationTag>(
+      World, UnitMovement, OccupancyTag, ReservationTag>(
       world, agents, state.routes,
       PathAgentAdvanceOptions{options.max_steps, options.movement_dirty_mask},
       state.flow_accounting);
   return stats;
 }
 
-/// Advances a provider-composed unit tick through validated movement commits.
+/// Advances a provider-composed unit tick with the same unit costs at commit.
 template <typename World, typename ClassOrTag, typename OccupancyTag,
           typename ReservationTag, typename Provider>
 [[nodiscard]] auto tick_unit_path_agents_with_movement(
@@ -761,24 +820,15 @@ template <typename World, typename ClassOrTag, typename OccupancyTag,
     PathRequestRuntime& runtime, PathAgentTickOptions options,
     const RegionGraphT<typename World::residency_type>* graph,
     const Provider& provider) -> PathAgentTickStats {
+  using UnitMovement = movement::detail::UnitMovementClass<ClassOrTag>;
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_unit_path_agents<World, ClassOrTag>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, provider, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_unit_tick_paths<World, ClassOrTag>(
+      state, world, agents, runtime, options, stats, graph, provider);
 
   stats.movement = advance_path_agents_with_movement<
-      World, ClassOrTag, OccupancyTag, ReservationTag>(
+      World, UnitMovement, OccupancyTag, ReservationTag>(
       world, agents, state.routes,
       PathAgentAdvanceOptions{options.max_steps, options.movement_dirty_mask},
       provider, state.flow_accounting);
@@ -798,18 +848,8 @@ template <typename World, typename Class, std::uint32_t MaxCost>
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_weighted_path_agents<World, Class, MaxCost>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_weighted_tick_paths<World, Class, MaxCost>(
+      state, world, agents, runtime, options, stats, graph);
 
   stats.movement = advance_path_agents(agents, state.routes, options.max_steps,
                                        state.flow_accounting);
@@ -828,18 +868,8 @@ template <typename World, typename Class, std::uint32_t MaxCost,
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_weighted_path_agents<World, Class, MaxCost>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, provider, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_weighted_tick_paths<World, Class, MaxCost>(
+      state, world, agents, runtime, options, stats, graph, provider);
 
   stats.movement = advance_path_agents(agents, state.routes, options.max_steps,
                                        state.flow_accounting);
@@ -857,18 +887,8 @@ template <typename World, typename Class, std::uint32_t MaxCost,
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_weighted_path_agents<World, Class, MaxCost>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_weighted_tick_paths<World, Class, MaxCost>(
+      state, world, agents, runtime, options, stats, graph);
 
   stats.movement = advance_path_agents_with_movement<World, Class, OccupancyTag,
                                                      ReservationTag>(
@@ -889,18 +909,8 @@ template <typename World, typename Class, std::uint32_t MaxCost,
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_weighted_path_agents<World, Class, MaxCost>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, provider, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_weighted_tick_paths<World, Class, MaxCost>(
+      state, world, agents, runtime, options, stats, graph, provider);
 
   stats.movement = advance_path_agents_with_movement<World, Class, OccupancyTag,
                                                      ReservationTag>(

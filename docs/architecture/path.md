@@ -367,17 +367,22 @@ flowchart TB
   replan only those agents -- `Following` agents keep walking routes
   retained in `state.routes` (`PathAgentRoutes`; index-paired with the
   agents span, so reordering or removing agents requires a
-  `mark_pathing_dirty` -- see the struct comment). In the class forms ONE
-  movement class drives pathing, the precheck, and (for the
-  `_with_movement` variants) commit validation, so plan and commit provably
-  agree per class. Goals assigned through either `set_path_agent_goal`
+  `mark_pathing_dirty` -- see the struct comment). The combined unit tick
+  uses the supplied class's passability predicate and step policy, with unit
+  entry costs for both planning and commit. A passable tile with zero entry
+  cost in the supplied class is traversable. Use a weighted tick when zero
+  entry cost must block traversal. The runtime binds its caches and matches
+  a supplied region graph against the original class. For a manually
+  composed unit plan and commit, pass a class with the intended predicate
+  and step policy and `movement::UnitCost` to both calls. Goals assigned
+  through either `set_path_agent_goal`
   overload are picked up on the next tick. `Blocked` agents consume one retry
   per following movement-enabled tick until `options.max_blocked_retries` runs
-  out. The default `RemainBlocked` exhaustion policy then sleeps without
-  inventing `NoPath`; `MarkUnreachable` explicitly selects the historical
-  terminal transition. Occupied/reserved destinations retry the retained step
-  without processing because occupancy is intentionally absent from planning
-  passability; other transient failures request a re-search. Ticks with
+  out. The default `RemainBlocked` policy preserves the goal and last result
+  and skips exhausted retries on scoped passes. `MarkUnreachable` explicitly
+  selects the terminal transition. Occupied or reserved destinations retry
+  the retained step because planning excludes occupancy. Other transient
+  failures request a re-search. Ticks with
   `max_steps == 0` pause the retry budget without attempting movement.
   Successful movement resets the consecutive-block count.
   `mark_pathing_dirty(state)` remains the hook -- and the only correct one --

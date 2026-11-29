@@ -545,18 +545,8 @@ template <typename World, typename Class, std::uint32_t MaxCost,
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_weighted_path_agents<World, Class, MaxCost>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_weighted_tick_paths<World, Class, MaxCost>(
+      state, world, agents, runtime, options, stats, graph);
 
   auto joint = advance_path_agents_with_joint_movement<
       World, Class, OccupancyTag, ReservationTag>(

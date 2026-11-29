@@ -195,11 +195,11 @@ template <typename World>
   }
 }
 
-// `ClassOrTag` is the mover's movement class OR a raw passable tag (normalized
-// exactly as in astar_path), so plan and commit share one vocabulary: every
-// step A* accepted for a class passes validation for that same class. The
-// from- and to-tiles may live on different pages; each is resolved and the
-// class predicate evaluated on its own page.
+// `ClassOrTag` is a movement class or a raw passable tag. Weighted planning
+// and commit should use the same class and provider. To compose unit planning
+// and commit, use a class with the intended predicate and step policy and
+// `movement::UnitCost` for both calls. Each endpoint's predicate is evaluated
+// on its own resolved page.
 
 namespace detail {
 
@@ -261,7 +261,7 @@ template <typename World, typename ClassOrTag, typename OccupancyTag,
   if (!Class::passable(to_page, resolved_to->local_tile_id)) {
     return fail(MovementStatus::ImpassableTo);
   }
-  // Exact search rejects a zero-entry-cost goal before enumerating either
+  // Weighted search rejects a zero-entry-cost goal before enumerating either
   // regular or provider transitions. The source was a valid search endpoint
   // when the route was planned; commit checks its passability above while a
   // zero-cost destination must invalidate this planned step.

@@ -47,14 +47,14 @@ deltas.
   that order, without mutating the world. Regular transitions come from the
   world's lattice and the movement class's step policy, so diagonal and
   axial-hex classes are not restricted to six-axis Manhattan adjacency. The
-  second template argument is a movement class OR a raw passable tag,
-  normalized exactly as in `astar_path`, so plan and commit share one
-  vocabulary: every step A* accepted for a class validates for that same
-  class. Validation checks both endpoints' passability predicates and rejects
-  a zero-entry-cost destination before classifying either a regular or
-  provider edge. This mirrors exact search's endpoint precheck: a cost field
-  dropping to zero after planning blocks the already-planned step as
-  `ImpassableTo`, so the agent can re-plan against the changed world.
+  second template argument is a movement class or a raw passable tag.
+  Validation checks both endpoints' passability predicates and rejects a
+  zero-entry-cost destination before classifying a regular or provider edge.
+  When composing weighted planning with commit, pass the same movement
+  class and provider to both. A destination cost that drops to zero after
+  planning reports `ImpassableTo`. When composing unit planning with
+  commit, pass a class with the intended predicate and step policy and
+  `movement::UnitCost` to both calls.
   A blocked diagonal-clearance or provider transition reports `Blocked`
   because the destination tile itself remains passable. Missing provider
   topology reports `StaleTopology`, not a content-version failure.
@@ -163,10 +163,11 @@ span, or make their tile impassable to the movement class, which is the
   ReservationTag>(world, agents, routes, priorities, scratch, rank,
   options, dirty_mask)` decides one step per agent and applies the decided
   configuration with the joint commit's semantics: sources clear before
-  destinations set, reservations clear on entry, a move off the retained
-  route drops it and clears `last_result` so scoped resubmission replans, and
-  observer
+  destinations set, reservations clear on entry, and observer
   callbacks (overload) fire only after the whole configuration is applied.
+  A move off the retained route clears `last_result` so a scoped pass can
+  replan. Reaching the next retained waypoint restores `Found` and resumes
+  following the route, including for overlays and other movement tiers.
   Edge conflicts follow the shared `SwapPolicy` from `JointMoveOptions`;
   vertex conflicts backtrack. The advance is dense-only (like the
   distance-field product family) and reuses `JointMoveScratch`.
@@ -352,11 +353,12 @@ stateDiagram-v2
   `dirty_bounds` across mask owners only widens boxes (conservative).
 - `collect_baseline(collector, world, dirty_mask)` is the full-scope
   resync: one box record covering every chunk (dense) or resident chunk
-  (sparse), pending Dirty records dropped as superseded, the mask's
-  dirty bits plainly cleared, and the pending frame marked baseline
-  (which also drops pending entity records at publish). Scoped baselines
-  deliberately do not exist -- a partial baseline that adopts the frame
-  version would permanently lose out-of-scope invalidations from a gap.
+  (sparse), with the union of the supplied mask and pending collected
+  masks on every record. The baseline supersedes pending tile records,
+  clears dirty bits for the combined mask, and marks the pending frame
+  as a baseline (which also drops pending entity records at publish).
+  A resync must cover every chunk because adopting a partial baseline's
+  frame version would permanently lose invalidations outside its scope.
 - `collect_path_overlays(collector, runtime, agents, handles[,
   selection])` stages current runtime results. Its tickets must belong to the
   runtime's current generation, as they do immediately after an `All`-scope
@@ -416,13 +418,16 @@ stateDiagram-v2
 - `submit_path_agents(agents, runtime)` starts a new runtime request set and
   submits one request per agent with an active goal, skipping `Unreachable`
   agents and clearing agents that already stand on their goal (counted as
-  arrived).
+  arrived). Direct callers using `PathSubmitScope::NeedsOnly` with retained
+  routes skip `Following` agents and blocked agents retaining `Found`.
 - `apply_path_agent_results(agents, runtime)` copies ticketed results back:
   `Found` enters `Following`. It resets the retry count for a new route, but
   preserves the count when re-planning an already `Blocked` agent because an
   occupancy-blind planner may return the same contested step; movement
   progress is what resets that consecutive-block budget. Planner failures
-  enter `Blocked` so the tick driver's retry budget governs them.
+  enter `Blocked` so the tick driver's retry budget governs them. The public
+  `submit_path_agents` and `apply_path_agent_results` pair selects the same
+  agents for `NeedsOnly` regardless of the retry budget or movement pause.
 - `advance_path_agents(agents, runtime, max_steps)` walks agents with a
   `Found` result up to `max_steps` nodes along runtime-owned paths without
   touching world fields.
@@ -439,10 +444,10 @@ stateDiagram-v2
   `max_steps == 0` pauses the budget. A structural failure is terminal
   `Unreachable`. Arrival clears the goal and counts an arrival. An observer
   overload appends `on_commit(agent_index, from, to)`, invoked once per
-  successful commit (after position/occupancy update, before arrival handling)
-  and never on a failed validation, so external tile-to-entity mirrors updated
-  inside the callback stay synchronized with the occupancy field by
-  construction (the ECS adapter's hook point).
+  successful commit after updating position and occupancy and settling any
+  arrival, including flow accounting. Callback exceptions propagate after
+  commit, with the movement and arrival already applied. Failed validations
+  leave the observer uncalled.
 - `process_unit_path_agents<World, ClassOrTag>(...)` and
   `process_weighted_path_agents<World, Class, MaxCost>(...)`
   run submit, runtime processing (cached unit or weighted batch), and result
@@ -473,10 +478,10 @@ stateDiagram-v2
   with the agents span). `mark_pathing_dirty(state)` requests a full replan
   of every agent on the next tick (required after world edits); the
   three-argument `set_path_agent_goal(state, agent, goal)` arms a goal as
-  agent-scoped dirt -- only that agent replans (the drivers submit with
-  `PathSubmitScope::NeedsOnly`), everyone else keeps their retained route
+  agent-scoped dirt. A scoped pass submits the newly armed agent and any
+  due search retries. Other agents keep their retained routes
   (per-agent pathing dirt; pre-split, one re-arm replanned the whole batch
-  every tick). A NeedsOnly processing pass invalidates runtime tickets for
+  every tick). A scoped processing pass invalidates runtime tickets for
   agents it skips, so callers that need those agents' paths must use the
   tick-driver retained routes rather than reading old runtime tickets.
 - `PathAgentTickOptions` carries `max_steps` and `movement_dirty_mask` per tick,
@@ -486,19 +491,23 @@ stateDiagram-v2
   elapsed retries do not prove `NoPath`; `MarkUnreachable` selects terminal
   exhaustion explicitly and clears the last result.
 - `PathAgentTickStats` reports the tick value, whether paths were processed,
-  separate pathing and movement `PathAgentFrameStats`, and the
-  `repaths_requested` count for actual searches plus `repath_exhausted` for
-  every exhausted blocked lifecycle (the historical field name also covers
-  retained-step waits).
+  separate pathing and movement `PathAgentFrameStats`, and retry counts. The
+  retained-route drivers increment `repaths_requested` when they apply a
+  result for a route-invalidating retry. `repath_exhausted` counts lifecycles
+  terminalized by the exhaustion policy, including retained-step waits.
 - `prepare_path_agent_processing(agents, options, stats)` scans agents ahead
   of path processing: `NeedsPath` agents request processing with no manual
   dirty mark. `Blocked` agents consume one retry on each following tick.
   Occupied/reserved destinations retain `PathStatus::Found` and retry the
   retained step without a search; route-invalidating transient failures clear
   the obsolete result and request processing. At exhaustion the default
-  leaves the agent `Blocked` without further automatic path processing;
-  `MarkUnreachable` instead terminalizes it and clears the optional last
-  result.
+  leaves the agent `Blocked`. `MarkUnreachable` terminalizes it and clears
+  the optional last result. The retained-route tick drivers skip exhausted
+  or paused search retries on scoped passes, even when a different agent
+  requests a route. An explicit world-dirty pass can still replan active
+  goals. The standalone preparation helper reports whether processing is
+  needed and updates retry accounting. It leaves public submission
+  eligibility to the selected `PathSubmitScope`.
 - `BlockedAgentRecoverySchedule` selects a deterministic, caller-bounded subset
   of persistently blocked agents for expensive recovery checks. Exponential
   delay with deterministic equal jitter spreads repeated checks across the full
@@ -514,12 +523,14 @@ stateDiagram-v2
   ReservationTag>(...)`, and `tick_weighted_path_agents_with_movement<...>`
   advance the clock, re-process paths when `pathing_dirty` is set or any
   agent requested processing, then advance agents — either freely or
-  through movement commits with the supplied `movement_dirty_mask`. In the
-  class forms one movement class drives pathing, the precheck, and commit
-  validation, so plan and commit provably agree per class. Each
-  accepts an optional trailing `const RegionGraphT<World::residency_type>*`
-  (default `nullptr`) forwarded to the runtime precheck gate, so a caller that
-  maintains a region graph can skip A* for goals proven unreachable.
+  through movement commits with the supplied `movement_dirty_mask`. The
+  combined unit tick and `tick_ecs_unit_path_agents` use the class predicate
+  and step policy with unit entry costs for planning and commit. A tile
+  with zero entry cost remains traversable if the predicate admits it. Use
+  the weighted drivers to make zero entry costs block traversal. Planning
+  uses the supplied class identity for the optional region graph precheck
+  and runtime cache binding, so a matching graph can rule out an unreachable
+  goal before A*.
 
 ### Schedule
 
@@ -618,6 +629,9 @@ flowchart TB
   coalesced wakeup; an OnEvent task drains the separate stream according to
   application policy. Reserve and flow-accounting attachment are setup-only on
   an empty stream; assignment cannot overwrite attached outstanding inventory.
+  Destroying a stream leaves unread events outstanding in its accountant.
+  Call `discard_all()` while the accountant is alive to retire unread
+  events as dropped, or `consume_all()` to retire events already read.
 - `ResumableWorkTask<T>` maps `ScheduleTaskContext::budget_items` to a
   `ResumableWorkQueue<T>` and maps remaining pending tickets back to
   `more_work`, retaining deterministic cooperative jobs across ticks. When
@@ -640,7 +654,9 @@ flowchart TB
   stats). Cadences therefore count FIXED TICKS, never frames: an EveryN
   task at 4x fires four times as often in real time and exactly as often in
   sim time, and a backlogged frame advances every cadence through each
-  granted tick.
+  granted tick. If a task throws, the attempted tick still advances the
+  clock. The frame driver returns the unattempted grant to the accumulator
+  for subsequent frames and propagates the exception.
 
 ### Auto-Exec
 

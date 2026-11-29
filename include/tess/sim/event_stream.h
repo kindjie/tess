@@ -98,9 +98,10 @@ class EventStream {
   /**
    * Attaches caller-owned flow accounting; null detaches.
    *
-   * Attach or detach only on an empty batch; the accountant must
-   * outlive the attachment. Events are retained inventory: publication
-   * admits, and `consume_all`/`discard_all`/`clear` terminalize.
+   * Attach or detach only on an empty batch. Keep the accountant alive for
+   * calls that use the attachment. Destruction leaves unread events
+   * outstanding in the accountant. Call `discard_all()` before destruction
+   * to count them dropped, or `consume_all()` for events already read.
    */
   void set_flow_accounting(diagnostics::FlowAccounting* accounting) noexcept {
     if (!events_.empty()) {

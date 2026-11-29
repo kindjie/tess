@@ -90,6 +90,37 @@ TEST(TessQueuedResults, PlanRejectionsDeliverReasonsNotValues) {
   EXPECT_EQ(visited, 1u);
 }
 
+#if TESS_HAS_EXCEPTIONS
+TEST(TessQueuedResults, ThrowingMutableDrainOverloadLeavesSlotRetryable) {
+  World world;
+  tess::OperationBatch ops;
+  const auto report = plan_one_good_one_rejected(world, ops);
+  tess::ResultChannel<Ack> channel;
+  ASSERT_EQ(tess::record_plan_completions(report, channel), 1u);
+
+  struct Visitor {
+    bool visited_const = false;
+    int mutable_calls = 0;
+
+    void operator()(tess::OpHandle, const tess::OpCompletion&,
+                    const Ack*) noexcept {
+      visited_const = true;
+    }
+
+    void operator()(tess::OpHandle, tess::OpCompletion&, Ack*) {
+      if (++mutable_calls == 1) {
+        throw std::runtime_error{"visitor failure"};
+      }
+    }
+  } visitor;
+  EXPECT_THROW(channel.drain_results(visitor), std::runtime_error);
+  EXPECT_EQ(channel.drain_results(visitor), 1u);
+  EXPECT_EQ(channel.drain_results(visitor), 0u);
+  EXPECT_FALSE(visitor.visited_const);
+  EXPECT_EQ(visitor.mutable_calls, 2);
+}
+#endif
+
 TEST(TessQueuedResults, DrainVisitsHandleOrderExactlyOnce) {
   World world;
   tess::OperationBatch ops;

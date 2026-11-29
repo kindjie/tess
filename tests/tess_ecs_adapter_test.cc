@@ -431,6 +431,38 @@ TEST(TessEcsAdapter, TickPipelineDrivesAgentsToArrivalWithSyncedIndex) {
   EXPECT_EQ(index.size(), 3u);
 }
 
+TEST(TessEcsAdapter, UnitTickCrossesPassableZeroEntryCost) {
+  World world;
+  fill_world(world);
+  world.field<CostTag>(tess::Coord3{1, 0, 0}) = 0;
+
+  tess::TileOccupancyIndex index;
+  FakeStore store;
+  tess::PathAgentBatch batch;
+  const auto handle = tess::EntityHandle{50};
+  const auto goal = tess::Coord3{3, 0, 0};
+  store.spawn(0, handle, tess::Coord3{0, 0, 0});
+  install_agent(world, index, handle, store.entries[0].agent.position);
+  store.set_goal(0, goal);
+
+  tess::PathRequestRuntime runtime;
+  tess::PathAgentTickState state;
+  const auto stats =
+      tess::tick_ecs_unit_path_agents<World, WeightedMovement, OccupancyTag,
+                                      ReservationTag>(
+          state, world, store, store, batch, runtime, index,
+          tess::PathAgentTickOptions{.max_steps = 3});
+
+  EXPECT_EQ(stats.pathing.found, 1u);
+  EXPECT_EQ(stats.movement.movement_failures.impassable, 0u);
+  EXPECT_EQ(stats.movement.advanced, 3u);
+  EXPECT_EQ(stats.movement.arrived, 1u);
+  const auto& agent = store.entries[0].agent;
+  EXPECT_EQ(agent.position, goal);
+  EXPECT_FALSE(agent.has_goal);
+  expect_agent_synced(world, index, handle, agent);
+}
+
 TEST(TessEcsAdapter, TickPipelineReprocessesOnlyOnRearmOrRepath) {
   World world;
   fill_world(world);

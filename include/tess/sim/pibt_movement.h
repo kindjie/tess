@@ -246,8 +246,9 @@ struct PibtPrioritiesAccess {
 //      semantics: sources clear before destinations set, reservations clear
 //      on entry, dirty marks match `commit_movement_intent`, and observer
 //      callbacks fire only after the whole configuration is applied. A move
-//      off the retained route drops the route (`NoPath`) so scoped
-//      resubmission replans; an agent that wanted to move and could not
+//      off the retained route clears its result so scoped resubmission can
+//      replan. Reaching the next retained waypoint restores `Found`. An agent
+//      that wanted to move and could not
 //      records an `Occupied` block (or `ImpassableFrom` for an impassable
 //      source) with the usual retry semantics.
 /// Advances agents one step with PIBT decisions and joint-commit application.
@@ -579,11 +580,11 @@ auto advance_path_agents_with_pibt(
       agent.position = to;
       if (on_route) {
         ++agent.path_index;
+        agent.last_result = PathStatus::Found;
         detail::resume_path_agent(agent);
       } else {
-        // Off the retained route: drop it so scoped resubmission replans from
-        // the new position. A Blocked agent with no last result is the state
-        // the tick drivers already treat as "needs planning".
+        // Keep the retained route available for reattachment, but request a
+        // replan if the agent is still off-route at the end of the tick.
         agent.last_result.reset();
         agent.phase = PathAgentPhase::Blocked;
         agent.blocked_retries = 0;
@@ -653,18 +654,8 @@ template <typename World, typename Class, std::uint32_t MaxCost,
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_weighted_path_agents<World, Class, MaxCost>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_weighted_tick_paths<World, Class, MaxCost>(
+      state, world, agents, runtime, options, stats, graph);
 
   auto moved =
       advance_path_agents_with_pibt<World, Class, OccupancyTag, ReservationTag>(

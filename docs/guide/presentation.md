@@ -44,6 +44,9 @@ if cleared: its next frame is truncated so your consumer resyncs rather
 than silently accepting an empty one. Reuse it by assigning a fresh
 collector, or by `clear()` and a baseline.
 
+When a baseline supersedes pending tile deltas, each baseline chunk record
+carries the combined mask of the baseline and the pending collections.
+
 That matters most for the branch this page recommends. "Different
 cadence, thread, or process" describes the *consumer*, not the frame: a
 `DeltaCollector` is externally synchronized like every other tess

@@ -8,3 +8,5 @@
   clock. Explicitly `noexcept` tasks retain the no-throw erased signature.
   Registered resumable task adapters are non-copyable and non-movable so the
   scheduler never retains an address invalidated by relocation.
+- The frame refund test covers both a capped grant with carry and an exact
+  grant whose refunded seconds could otherwise round below a whole tick.

@@ -431,7 +431,8 @@ template <typename World, typename ClassOrTag, typename OccupancyTag,
     state.pathing_dirty = false;
   }
 
-  stats.movement = advance_path_agents_with_index<World, ClassOrTag,
+  using UnitMovement = movement::detail::UnitMovementClass<ClassOrTag>;
+  stats.movement = advance_path_agents_with_index<World, UnitMovement,
                                                   OccupancyTag, ReservationTag>(
       world, batch, runtime, index,
       PathAgentAdvanceOptions{options.max_steps, options.movement_dirty_mask},
