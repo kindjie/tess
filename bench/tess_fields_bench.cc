@@ -1,6 +1,7 @@
 #include <benchmark/benchmark.h>
 #include <tess/tess.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -391,7 +392,8 @@ void BM_fields_cache_eviction(benchmark::State& state) {
 template <std::size_t Entries>
 void BM_fields_cache_scan_at(benchmark::State& state) {
   static auto* world = make_world();
-  // One more key than the cache can hold, so every store evicts.
+  // One more key than the cache can hold, so every lookup misses and,
+  // once the cache is full, every store must evict.
   constexpr auto kKeys = Entries + 1;
   constexpr auto kGoalsPerKey = std::size_t{8};
   std::vector<tess::GoalSet> goals(kKeys);
@@ -436,17 +438,27 @@ void BM_fields_cache_scan_at(benchmark::State& state) {
           (cache.store<FieldWorld, PassableTag>(std::move(product))));
     }
   }
-  // The cache must FILL before it can evict, so the guard has to clear
-  // the fill threshold, not a fixed count. Checking at 8 iterations
-  // aborted the 128-entry variant, which needs 129 stores before its
-  // first eviction.
-  if (state.iterations() > static_cast<std::int64_t>(Entries) * 2) {
-    fields_bench_check(cache.stats().evictions > 0,
-                       "entry-count cycling never evicted");
-    fields_bench_check(cache.stats().hits == 0,
-                       "every lookup must miss for this to stay on the "
-                       "store-and-evict path");
-  }
+  // Totals, checked after the timed loop: every lookup missed, the cache
+  // ends with min(iterations, Entries) residents within the sized
+  // budget, and the eviction count equals the stores past the fill.
+  // These are run totals, not a per-store trace: they cannot exclude one
+  // store evicting twice while another made room without evicting. The
+  // cache starts empty, so the first `Entries` timed iterations store
+  // into a partly filled cache and only later ones can scan a full one;
+  // this measures the fill plus the steady state, weighted by the
+  // iteration count Google Benchmark chooses.
+  const auto iterations = static_cast<std::size_t>(state.iterations());
+  const auto stats = cache.stats();
+  fields_bench_check(stats.hits == 0 && stats.misses == iterations,
+                     "every lookup must miss for this to stay on the "
+                     "store-and-evict path");
+  fields_bench_check(stats.entries == std::min(iterations, Entries),
+                     "cache did not hold the requested entry count");
+  fields_bench_check(
+      stats.evictions == (iterations > Entries ? iterations - Entries : 0),
+      "evictions did not equal the stores past the fill");
+  fields_bench_check(stats.bytes <= product_bytes * Entries,
+                     "resident bytes exceed the sized budget");
 }
 
 #if TESS_DIAGNOSTICS_ENABLED

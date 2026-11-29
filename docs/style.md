@@ -63,4 +63,7 @@ list to edit. Document a new namespace-scope symbol when you add it: the gate re
 every namespace-scope public type and free function in an installed header to
 carry a Doxygen comment. It does not validate members, and it accepts an
 undocumented declaration when another declaration with the same normalized
-signature is documented, so it is a floor rather than full API coverage.
+signature (including any trailing `requires` clause) in the same namespace is
+documented, so it is a floor rather than full API coverage. It rejects inline
+namespaces and a header included from more than one namespace as unsupported
+constructs rather than guessing their keys.

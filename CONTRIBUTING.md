@@ -148,7 +148,17 @@ and artifact. Shadow means informational — it never blocks a merge; the
 calibrated threshold gates remain authoritative. A suspected regression
 can be confirmed between two explicit commits with the "Paired sentinel
 confirmation" dispatch workflow, which does fail on a confirmed
-regression.
+regression. Without suspects it compares the sentinels that
+`bench/sentinels.json` declares for the chosen binary. A run whose
+expected sentinels could not all be compared, or whose rounds are too
+few, ends `inconclusive` and also fails: `n` rounds support a
+distribution-free interval at level `1 - alpha` only when
+`n >= 1 + log2(1/alpha)`, where `alpha` is the per-comparison level after
+the Bonferroni adjustment. The default ten rounds cover at most 25
+comparisons, so a dispatched list of 26 to 64 suspects is inconclusive;
+confirm such a list locally with `--repetitions 12`. The
+`allow_unregistered` input accepts intentional registration drift
+between historical revisions.
 
 **Counter goldens** (also shadow mode): the ctest fixture pair
 `TessCounterGoldenProbe`/`TessCounterGoldenCheck` compares deterministic
@@ -387,12 +397,19 @@ Benchmark thresholds enforce calibrated per-benchmark time ceilings
 benchmark is missing. Most suites gate CPU time because shared-runner
 wall time is noisy; wall time is gated where CPU time understates the
 work (the parallel pool suite and manually timed benchmarks).
-Recalibrate from CI baseline artifacts after intentional performance
-changes; summarize downloaded artifacts with:
+Each gate requires the configured number of successful repetitions and
+judges the median recomputed from them. Recalibrate from CI baseline
+artifacts after intentional performance changes; summarize downloaded
+artifacts under the recorded calibration policy with:
 
 ```sh
-tools/benchmark_baseline_summary.py path/to/*.json
+tools/benchmark_baseline_summary.py --thresholds-dir bench/thresholds \
+  --headroom 1.0 --floor-ns 25 path/to/*.json
 ```
+
+Each CSV row names its `metric` (the one the manifest gates), the
+`samples`, `median_ns`, `max_ns` and `cv` behind it, the `policy`, and the
+`suggested_max_ns`.
 
 ### Trend snapshot regeneration
 

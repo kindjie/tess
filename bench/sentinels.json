@@ -4,50 +4,105 @@
   "sentinels": {
     "path/cached_astar_batch_100_mixed_repeated_room_portals_512x512": {
       "metric": "cpu_time",
-      "confirmed_catch": "2026-07-23"
+      "confirmed_catch": "2026-07-23",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "path/field_product_cache_hit_replay_room_portals_512x512": {
       "metric": "cpu_time",
-      "confirmed_catch": "2026-07-23"
+      "confirmed_catch": "2026-07-23",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "path/nearest_target_product_100_starts_room_portals_512x512": {
       "metric": "cpu_time",
-      "confirmed_catch": "2026-07-23"
+      "confirmed_catch": "2026-07-23",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "path/weighted_batch_planner_100_neargoal_open_512x512": {
       "metric": "cpu_time",
-      "confirmed_catch": "2026-07-23"
+      "confirmed_catch": "2026-07-23",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "topology/area_index_build_256_areas_512x512": {
-      "metric": "cpu_time"
+      "metric": "cpu_time",
+      "binaries": [
+        "tess_bench"
+      ]
     },
     "ecs/tick_raw_span_10k": {
-      "metric": "cpu_time"
+      "metric": "cpu_time",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "parallel/chunk_compute_pool_w4": {
-      "metric": "real_time"
+      "metric": "real_time",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "fields/goalset_build_256": {
-      "metric": "cpu_time"
+      "metric": "cpu_time",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "spatial/local_coordination_1000x4": {
-      "metric": "cpu_time"
+      "metric": "cpu_time",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "storage/world_dirty_chunks_iteration_16k": {
-      "metric": "cpu_time"
+      "metric": "cpu_time",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "query/radius/per_tile": {
-      "metric": "cpu_time"
+      "metric": "cpu_time",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "persistence/save_dense_512x512_2_fields": {
-      "metric": "cpu_time"
+      "metric": "cpu_time",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "fields/cache_scan_entries_128": {
-      "metric": "cpu_time"
+      "metric": "cpu_time",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     },
     "queued/plan_frame_dense_64": {
       "metric": "cpu_time",
-      "confirmed_catch": "2026-08-08"
+      "confirmed_catch": "2026-08-08",
+      "binaries": [
+        "tess_bench",
+        "tess_bench_diagnostics"
+      ]
     }
   },
   "source_map": {

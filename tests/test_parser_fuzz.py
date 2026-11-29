@@ -31,30 +31,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import benchmark_thresholds  # noqa: E402
 import paired_bench  # noqa: E402
 
-# Exceptions that mean "the parser rejected this input on purpose".
-# ToolError carries a message naming the file and the problem;
-# SystemExit is argparse refusing a command line; the JSON and value
-# errors are the standard library reporting malformed text, which the
-# callers wrap.
-DECLARED = (
-  benchmark_thresholds.ToolError,
-  paired_bench.ToolError,
-  SystemExit,
-  json.JSONDecodeError,
-  ValueError,
-  KeyError,
-  TypeError,
-)
-
-# Exceptions that indicate the parser lost track of its own state
-# rather than judging the input.
-UNDECLARED = (
-  AttributeError,
-  IndexError,
-  UnboundLocalError,
-  ZeroDivisionError,
-  RecursionError,
-)
+# The one refusal each parser's command line reports cleanly: each
+# tool's `main` catches only its own ToolError, so anything else --
+# including a raw KeyError, TypeError or ValueError from the standard
+# library -- reaches the operator as a traceback naming no file.
+THRESHOLDS_REFUSAL = benchmark_thresholds.ToolError
+PAIRED_REFUSAL = paired_bench.ToolError
 
 SEEDS = 200
 
@@ -161,19 +143,49 @@ def random_value(rng: random.Random, depth: int) -> Any:
 
 
 def assert_diagnosable(
-  call: Callable[[], Any], seed: int, payload: str, what: str
-) -> None:
-  """A parser must succeed or fail in a way that names the problem."""
+  call: Callable[[], Any],
+  seed: int,
+  payload: str,
+  what: str,
+  refusal: type[Exception],
+  names: str,
+) -> bool:
+  """A parser must succeed or refuse in a way that names the problem.
+
+  `refusal` is the parser's documented refusal type and `names` the
+  text its diagnostic must contain (the file, or the input it parses).
+  Returns whether the input was accepted.
+  """
   try:
     call()
-  except UNDECLARED as error:  # pragma: no cover - the failure path
+  except refusal as error:
+    message = str(error)
+    if names not in message or len(message) <= len(names):
+      pytest.fail(
+        f"{what} refused seed {seed} without naming {names!r} and the "
+        f"problem.\nReproduce with input: {payload!r}\nError: {message!r}"
+      )
+    return False
+  except Exception as error:  # noqa: BLE001 - any other type is the bug
     pytest.fail(
       f"{what} raised {type(error).__name__} on seed {seed}, which tells "
       f"an operator nothing about what to fix.\n"
       f"Reproduce with input: {payload!r}\nError: {error}"
     )
-  except DECLARED:
-    return
+  return True
+
+
+def threshold_load(path: Path) -> Callable[[], Any]:
+  return lambda: benchmark_thresholds.load_json(path)
+
+
+def paired_parse(payload: str) -> Callable[[], Any]:
+  metrics = {"a": "real_time", "b": "cpu_time"}
+  return lambda: paired_bench.parse_results(payload, metrics)
+
+
+def paired_config(path: Path) -> Callable[[], Any]:
+  return lambda: paired_bench.load_config(path)
 
 
 @pytest.mark.parametrize("seed", range(1, SEEDS + 1))
@@ -186,10 +198,12 @@ def test_threshold_json_loading_is_diagnosable(
   path = tmp_path / "bench.json"
   path.write_text(payload, encoding="utf-8")
   assert_diagnosable(
-    lambda: benchmark_thresholds.load_json(path),
+    threshold_load(path),
     seed,
     payload,
     "benchmark_thresholds.load_json",
+    THRESHOLDS_REFUSAL,
+    str(path),
   )
 
 
@@ -198,12 +212,36 @@ def test_paired_bench_result_parsing_is_diagnosable(seed: int) -> None:
   """Benchmark output parsing reports unparseable payloads as such."""
   rng = random.Random(seed)
   payload = random_json_text(rng)
-  metrics = {"a": "real_time", "b": "cpu_time"}
   assert_diagnosable(
-    lambda: paired_bench.parse_results(payload, metrics),
+    paired_parse(payload),
     seed,
     payload,
     "paired_bench.parse_results",
+    PAIRED_REFUSAL,
+    "benchmark output",
+  )
+
+
+# Hand-written payloads the random generator does not reach: a timing
+# too large for a float, and rows a reporter marks as non-measurements.
+PAIRED_EDGE_PAYLOADS = (
+  '{"benchmarks": [{"name": "a", "real_time": 1' + "0" * 350 + '}]}',
+  '{"benchmarks": [{"name": "a", "real_time": 1.0},'
+  ' {"name": "a", "real_time": 2.0}]}',
+  '{"benchmarks": [{"name": "a", "real_time": 1.0,'
+  ' "error_occurred": true, "error_message": "x"}]}',
+  '{"benchmarks": [{"name": "a", "real_time": 1.0,'
+  ' "skipped": true, "skip_message": "x"}]}',
+  '{"benchmarks": [{"name": "a", "real_time": true}]}',
+)
+
+
+@pytest.mark.parametrize("payload", PAIRED_EDGE_PAYLOADS)
+def test_paired_bench_refuses_edge_payloads_by_name(payload: str) -> None:
+  call = lambda: paired_bench.parse_results(payload, {"a": "real_time"})
+  assert not assert_diagnosable(
+    call, 0, payload, "paired_bench.parse_results", PAIRED_REFUSAL,
+    "benchmark output",
   )
 
 
@@ -217,10 +255,12 @@ def test_paired_bench_config_loading_is_diagnosable(
   path = tmp_path / "sentinels.json"
   path.write_text(payload, encoding="utf-8")
   assert_diagnosable(
-    lambda: paired_bench.load_config(path),
+    paired_config(path),
     seed,
     payload,
     "paired_bench.load_config",
+    PAIRED_REFUSAL,
+    str(path),
   )
 
 
@@ -233,20 +273,46 @@ def test_the_fuzzer_can_actually_fail() -> None:
   to eliminate.
   """
 
-  def undeclared() -> None:
-    raise IndexError("list index out of range")
+  def raising(error: BaseException) -> Callable[[], None]:
+    def call() -> None:
+      raise error
 
-  # pytest.fail raises Failed, which derives from BaseException,
-  # not Exception -- catching Exception here would silently miss it.
-  with pytest.raises(BaseException) as excinfo:
-    assert_diagnosable(undeclared, 1, "payload", "probe")
-  assert "tells an operator nothing" in str(excinfo.value)
+    return call
 
-  # And a declared refusal must pass, or every parser would look broken.
-  def declared() -> None:
-    raise paired_bench.ToolError("sentinel file defines no sentinels")
+  # Raw standard-library errors are exactly what the CLIs would print
+  # as tracebacks, so each must fail the harness, as must the other
+  # parser's refusal type. pytest.fail raises Failed, which derives
+  # from BaseException, not Exception -- catching Exception here would
+  # silently miss it.
+  for error in (
+    IndexError("list index out of range"),
+    KeyError("repetitions"),
+    TypeError("'NoneType' object is not subscriptable"),
+    ValueError("could not convert string to float: 'slow'"),
+    benchmark_thresholds.ToolError("sentinels.json: wrong tool"),
+  ):
+    with pytest.raises(BaseException) as excinfo:
+      assert_diagnosable(
+        raising(error), 1, "payload", "probe", PAIRED_REFUSAL,
+        "sentinels.json",
+      )
+    assert "tells an operator nothing" in str(excinfo.value), error
 
-  assert_diagnosable(declared, 1, "payload", "probe")
+  # A refusal of the right type must still name its input and problem.
+  for message in ("defines no sentinels", "sentinels.json"):
+    with pytest.raises(BaseException) as excinfo:
+      assert_diagnosable(
+        raising(paired_bench.ToolError(message)), 1, "payload", "probe",
+        PAIRED_REFUSAL, "sentinels.json",
+      )
+    assert "without naming" in str(excinfo.value), message
+
+  # And a documented refusal must pass, or every parser would look
+  # broken.
+  assert not assert_diagnosable(
+    raising(paired_bench.ToolError("sentinels.json defines no sentinels")),
+    1, "payload", "probe", PAIRED_REFUSAL, "sentinels.json",
+  )
 
 
 def test_every_parser_reaches_a_success_path(tmp_path: Path) -> None:
@@ -258,32 +324,26 @@ def test_every_parser_reaches_a_success_path(tmp_path: Path) -> None:
   one of the 200 seeds was rejected while this assertion passed. A
   parser that rejected literally everything would have satisfied it.
   """
-  metrics = {"a": "real_time", "b": "cpu_time"}
-  thresholds_ok = paired_results_ok = paired_config_ok = 0
-  rejected = 0
+  accepted = {"load_json": 0, "parse_results": 0, "load_config": 0}
+  refused = dict.fromkeys(accepted, 0)
 
   for seed in range(1, SEEDS + 1):
     payload = random_json_text(random.Random(seed))
     path = tmp_path / f"payload-{seed}.json"
     path.write_text(payload, encoding="utf-8")
+    for name, call, refusal, names in (
+      ("load_json", threshold_load(path), THRESHOLDS_REFUSAL, str(path)),
+      ("parse_results", paired_parse(payload), PAIRED_REFUSAL,
+       "benchmark output"),
+      ("load_config", paired_config(path), PAIRED_REFUSAL, str(path)),
+    ):
+      if assert_diagnosable(call, seed, payload, name, refusal, names):
+        accepted[name] += 1
+      else:
+        refused[name] += 1
 
-    try:
-      benchmark_thresholds.load_json(path)
-      thresholds_ok += 1
-    except DECLARED:
-      rejected += 1
-    try:
-      paired_bench.parse_results(payload, metrics)
-      paired_results_ok += 1
-    except DECLARED:
-      pass
-    try:
-      paired_bench.load_config(path)
-      paired_config_ok += 1
-    except DECLARED:
-      pass
-
-  assert thresholds_ok > 0, "load_json accepted no seed"
-  assert paired_results_ok > 0, "parse_results accepted no seed"
-  assert paired_config_ok > 0, "load_config accepted no seed"
-  assert rejected > 0, "no seed was rejected, so the refusal paths never ran"
+  # Both paths, per parser: one that accepts everything satisfies the
+  # diagnosability property as vacuously as one that refuses everything.
+  for name in accepted:
+    assert accepted[name] > 0, f"{name} accepted no seed"
+    assert refused[name] > 0, f"{name} refused no seed"

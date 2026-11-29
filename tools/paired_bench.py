@@ -7,19 +7,22 @@ machine, and a sentinel flags only when the bootstrap confidence
 interval on its median ratio clears a practical-effect threshold and
 an absolute materiality floor. Flagged sentinels are re-run once;
 only a confirmed flag is a regression. Shadow mode reports without
-gating; confirm mode exits nonzero on a confirmed regression.
+gating; confirm mode exits nonzero on a confirmed regression and on an
+inconclusive run (a configured sentinel that could not be compared, unless
+--allow-unregistered declares the registration difference intentional).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import statistics
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +30,7 @@ from benchmark_thresholds import ToolError as _ThresholdsError
 from benchmark_thresholds import (
   load_threshold_metrics as _load_threshold_metrics,
 )
+from benchmark_thresholds import row_status_problem as _row_status_problem
 
 
 class ToolError(RuntimeError):
@@ -35,9 +39,14 @@ class ToolError(RuntimeError):
 
 @dataclass(frozen=True)
 class Sentinel:
-  """One sentinel benchmark and the metric it is judged on."""
+  """One sentinel benchmark, its metric, and the binaries building it.
+
+  An empty `binaries` set means the definition declares no membership,
+  so the sentinel is expected in whichever binary a run compares.
+  """
 
   metric: str
+  binaries: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -64,6 +73,8 @@ class SentinelResult:
   ci_low: float
   ci_high: float
   flagged: bool
+  base_samples: tuple[float, ...] = ()
+  head_samples: tuple[float, ...] = ()
 
 
 def load_config(path: Path) -> Config:
@@ -80,15 +91,23 @@ def load_config(path: Path) -> Config:
   raw_sentinels = data.get("sentinels")
   if not isinstance(raw_sentinels, dict):
     raise ToolError(f"{path}: 'sentinels' must be an object")
+  sentinels = {}
   for name, entry in raw_sentinels.items():
     if not isinstance(entry, dict) or "metric" not in entry:
       raise ToolError(f"{path}: sentinel '{name}' needs a 'metric' field")
-  sentinels = {
-    name: Sentinel(metric=entry["metric"])
-    for name, entry in raw_sentinels.items()
-  }
+    binaries = entry.get("binaries", [])
+    if not isinstance(binaries, list) or not all(
+      isinstance(binary, str) and binary for binary in binaries
+    ):
+      raise ToolError(
+        f"{path}: sentinel '{name}' 'binaries' must be a list of binary "
+        "names"
+      )
+    sentinels[name] = Sentinel(
+      metric=entry["metric"], binaries=frozenset(binaries)
+    )
   if not sentinels:
-    raise ToolError("sentinel file defines no sentinels")
+    raise ToolError(f"{path}: sentinel file defines no sentinels")
   parameters = data.get("parameters")
   if not isinstance(parameters, dict):
     raise ToolError(f"{path}: 'parameters' must be an object")
@@ -107,7 +126,7 @@ def load_config(path: Path) -> Config:
         f"{path}: parameter '{key}' is not a number: {parameters[key]!r}"
       ) from error
 
-  return Config(
+  config = Config(
     sentinels=sentinels,
     source_map=data.get("source_map", {}),
     repetitions=number("repetitions", int),
@@ -116,6 +135,24 @@ def load_config(path: Path) -> Config:
     resamples=number("bootstrap_resamples", int),
     confidence=number("confidence", float),
   )
+  if not (math.isfinite(config.confidence) and 0.0 < config.confidence < 1.0):
+    raise ToolError(
+      f"{path}: parameter 'confidence' must be finite and strictly "
+      f"between 0 and 1, not {config.confidence!r}"
+    )
+  if config.repetitions < 1 or config.resamples < 1:
+    raise ToolError(
+      f"{path}: 'repetitions' and 'bootstrap_resamples' must be at least 1"
+    )
+  for key, value in (
+    ("effect_floor_relative", config.effect_floor),
+    ("materiality_floor_ns", config.materiality_ns),
+  ):
+    if not (math.isfinite(value) and value >= 0.0):
+      raise ToolError(
+        f"{path}: parameter '{key}' must be finite and non-negative"
+      )
+  return config
 
 
 def benchmark_filter(names: Sequence[str]) -> str:
@@ -127,20 +164,41 @@ def parse_results(
   payload: str,
   metrics: Mapping[str, str],
 ) -> dict[str, float]:
-  """Extract each sentinel's configured metric from benchmark JSON."""
+  """Extract each sentinel's configured metric from benchmark JSON.
+
+  Each sentinel must appear as exactly one iteration row with measurement
+  status (no error or skip marker in either reporter form) and a finite
+  positive time; a duplicate row is refused rather than letting the last
+  one win. Aggregate rows are not readings and are ignored.
+  """
   unit_to_ns = {"ns": 1.0, "us": 1_000.0, "ms": 1_000_000.0, "s": 1e9}
   try:
     data = json.loads(payload)
     values = {}
     for benchmark in data.get("benchmarks", []):
       name = benchmark["name"]
-      if name in metrics:
-        scale = unit_to_ns[benchmark.get("time_unit", "ns")]
-        values[name] = float(benchmark[metrics[name]]) * scale
+      if name not in metrics or benchmark.get("run_type") == "aggregate":
+        continue
+      if name in values:
+        raise ToolError(f"benchmark output repeats sentinel {name}")
+      problem = _row_status_problem(benchmark)
+      if problem is not None:
+        raise ToolError(f"benchmark output: sentinel {name} {problem}")
+      raw = benchmark[metrics[name]]
+      if isinstance(raw, bool):
+        raise TypeError(f"{name}: {metrics[name]} is a Boolean")
+      value = float(raw) * unit_to_ns[benchmark.get("time_unit", "ns")]
+      if not (math.isfinite(value) and value > 0.0):
+        raise ToolError(
+          f"benchmark output: sentinel {name} has a non-finite or nonpositive "
+          f"{metrics[name]}: {raw!r}"
+        )
+      values[name] = value
   except (
     AttributeError,
     json.JSONDecodeError,
     KeyError,
+    OverflowError,
     TypeError,
     ValueError,
   ) as error:
@@ -181,8 +239,8 @@ def comparable_sentinels(
   """Split sentinels into comparable and skipped-with-reason.
 
   A sentinel renamed or removed on one side cannot be compared; it is
-  reported rather than silently dropped, and an empty comparable set
-  fails the run.
+  reported rather than silently dropped. The caller decides what an
+  empty comparable set means.
   """
   comparable = {}
   skipped = {}
@@ -193,9 +251,26 @@ def comparable_sentinels(
       skipped[name] = "not registered in the head binary"
     else:
       comparable[name] = sentinel
-  if not comparable:
-    raise ToolError("no sentinel is registered in both binaries")
   return comparable, skipped
+
+
+def binary_scope(
+  sentinels: Mapping[str, Sentinel], binary: str
+) -> tuple[dict[str, Sentinel], list[str]]:
+  """Split the default set into members of `binary` and the rest.
+
+  A sentinel declared for other binaries only is not expected in this
+  one; a declared member that is missing stays a skipped, inconclusive
+  comparison.
+  """
+  members = {
+    name: sentinel
+    for name, sentinel in sentinels.items()
+    if not sentinel.binaries or binary in sentinel.binaries
+  }
+  if not members:
+    raise ToolError(f"no sentinel declares membership in {binary}")
+  return members, sorted(set(sentinels) - set(members))
 
 
 def round_sides(round_index: int) -> tuple[str, str]:
@@ -253,6 +328,27 @@ def adjusted_confidence(confidence: float, comparisons: int) -> float:
   if comparisons <= 1:
     return confidence
   return 1.0 - (1.0 - confidence) / comparisons
+
+
+def minimum_rounds(alpha: float) -> int:
+  """The fewest independent rounds whose sample range covers the median.
+
+  For n independent rounds from a continuous distribution, the interval
+  between the smallest and largest round covers the population median
+  with probability 1 - 2**(1 - n), so n >= 1 + log2(1/alpha) is needed
+  for any distribution-free interval at two-sided level 1 - alpha. The
+  percentile bootstrap reported here lies inside that range and is a
+  heuristic estimate; the floor only rules out round counts at which no
+  interval of the stated level exists.
+  """
+  if not (math.isfinite(alpha) and 0.0 < alpha < 1.0):
+    raise ToolError(f"alpha must be strictly between 0 and 1, not {alpha!r}")
+  rounds = 1
+  # The tolerance keeps an exact power of two from costing a round to
+  # floating-point round-off in the caller's alpha.
+  while 2.0 ** (1 - rounds) > alpha * (1.0 + 1e-12):
+    rounds += 1
+  return rounds
 
 
 def _paired_bootstrap_ci(
@@ -319,6 +415,8 @@ def evaluate_sentinel(
     ci_low=ci_low,
     ci_high=ci_high,
     flagged=flagged,
+    base_samples=tuple(base),
+    head_samples=tuple(head),
   )
 
 
@@ -366,11 +464,19 @@ def sentinel_verdict(
   return "regression" if confirmed else "advisory"
 
 
-def run_verdict(verdicts: Sequence[str]) -> str:
-  """The run's verdict is its worst sentinel verdict."""
-  for level in ("regression", "advisory"):
-    if level in verdicts:
-      return level
+def run_verdict(verdicts: Sequence[str], *, incomplete: bool = False) -> str:
+  """The run's verdict is its worst sentinel verdict.
+
+  An incomplete comparison (a configured sentinel was never compared)
+  cannot pass: only a confirmed regression among the compared sentinels
+  outranks it.
+  """
+  if "regression" in verdicts:
+    return "regression"
+  if incomplete:
+    return "inconclusive"
+  if "advisory" in verdicts:
+    return "advisory"
   return "pass"
 
 
@@ -381,6 +487,9 @@ def render_markdown(
   mode: str,
   confidence: float = 0.95,
   skipped: Mapping[str, str] | None = None,
+  binary: str = "tess_bench",
+  not_in_binary: Sequence[str] = (),
+  reason: str | None = None,
 ) -> str:
   """Render the step-summary table."""
   level = f"{confidence * 100.0:.4f}".rstrip("0").rstrip(".") + "%"
@@ -399,8 +508,26 @@ def render_markdown(
       f"| [{result.ci_low:+.1%}, {result.ci_high:+.1%}] "
       f"| {verdict} |"
     )
-  for name, reason in sorted((skipped or {}).items()):
-    lines.append(f"| {name} | — | — | — | — | skipped: {reason} |")
+  for name, why in sorted((skipped or {}).items()):
+    lines.append(f"| {name} | — | — | — | — | skipped: {why} |")
+  if not_in_binary:
+    lines.append("")
+    lines.append(
+      f"Not built into `{binary}`, so not expected: "
+      + ", ".join(f"`{name}`" for name in not_in_binary)
+      + "."
+    )
+  if reason is not None:
+    lines.append("")
+    lines.append(f"Inconclusive: {reason}.")
+  elif overall == "inconclusive":
+    lines.append("")
+    lines.append(
+      "Inconclusive: configured sentinels were not compared, so the "
+      "surviving comparisons cannot stand for the whole set. When the "
+      "registration difference between the revisions is intentional, "
+      "rerun with `--allow-unregistered`."
+    )
   if mode == "shadow":
     lines.append("")
     lines.append(
@@ -421,14 +548,15 @@ def render_markdown(
   ]
   if flagged:
     lines.append("")
-    lines.append("Local reproduction command (both binaries built per")
-    lines.append("the protocol; diagnostics-family suspects use the")
-    lines.append("`tess_bench_diagnostics` binaries instead):")
+    lines.append("Local reproduction command (both revisions built per")
+    lines.append(f"the protocol; this run compared `{binary}`):")
     lines.append("")
     lines.append("```sh")
     lines.append("python3 tools/paired_bench.py --mode confirm \\")
-    lines.append("  --base-binary <base>/build/bench-only/bench/tess_bench \\")
-    lines.append("  --head-binary build/bench-only/bench/tess_bench \\")
+    lines.append(
+      f"  --base-binary <base>/build/bench-only/bench/{binary} \\"
+    )
+    lines.append(f"  --head-binary build/bench-only/bench/{binary} \\")
     lines.append(
       "  --sentinels bench/sentinels.json --thresholds-dir bench/thresholds \\"
     )
@@ -480,6 +608,61 @@ def suspect_sentinels(
   }
 
 
+def report_header(
+  config: Config,
+  verdict: str,
+  *,
+  args: argparse.Namespace,
+  binary: str,
+  skipped: Mapping[str, str],
+  not_in_binary: Sequence[str],
+  minimum_rounds: int,
+) -> dict[str, Any]:
+  """The fields every report carries, whatever its verdict."""
+  return {
+    "mode": args.mode,
+    "verdict": verdict,
+    "binary": binary,
+    "repetitions": config.repetitions,
+    "minimum_rounds": minimum_rounds,
+    "confidence": config.confidence,
+    "resamples": config.resamples,
+    "skipped": dict(skipped),
+    "not_in_binary": list(not_in_binary),
+    "allow_unregistered": args.allow_unregistered,
+  }
+
+
+def write_inconclusive(
+  config: Config, reason: str, level: float, **context: Any
+) -> None:
+  """Write an inconclusive report for a run that compared nothing."""
+  args = context["args"]
+  report = {
+    **report_header(replace(config, confidence=level), "inconclusive",
+                    **context),
+    "reason": reason,
+    "sentinels": {},
+  }
+  if args.json_out:
+    args.json_out.write_text(
+      json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+  summary = render_markdown(
+    [],
+    "inconclusive",
+    mode=args.mode,
+    confidence=level,
+    skipped=context["skipped"],
+    binary=context["binary"],
+    not_in_binary=context["not_in_binary"],
+    reason=reason,
+  )
+  if args.summary:
+    args.summary.write_text(summary, encoding="utf-8")
+  print(summary)
+
+
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--base-binary", required=True, type=Path)
@@ -501,6 +684,20 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
   parser.add_argument("--json", dest="json_out", type=Path)
   parser.add_argument("--seed", type=int, default=20260729)
   parser.add_argument("--repetitions", type=int)
+  parser.add_argument(
+    "--binary",
+    help="name of the benchmark target being compared, which selects "
+    "the sentinels declaring membership in it (default: the head "
+    "binary's file name)",
+  )
+  parser.add_argument(
+    "--allow-unregistered",
+    action="store_true",
+    help="report sentinels missing from either binary as skipped without "
+    "making the run inconclusive (for historical revisions whose "
+    "registrations intentionally differ); requested suspects must "
+    "still all be comparable",
+  )
   return parser.parse_args(argv)
 
 
@@ -537,45 +734,69 @@ def main(argv: Sequence[str] | None = None) -> int:
       if not Path(binary).is_file():
         raise ToolError(f"benchmark binary not found: {binary}")
 
+    binary = args.binary or Path(args.head_binary).name
+    not_in_binary: list[str] = []
+    if not args.suspects:
+      members, not_in_binary = binary_scope(config.sentinels, binary)
+      config = replace(config, sentinels=members)
+
     base_names = list_benchmarks(args.base_binary)
     head_names = list_benchmarks(args.head_binary)
     comparable, skipped = comparable_sentinels(config, base_names, head_names)
-    config = Config(
-      sentinels=comparable,
-      source_map=config.source_map,
-      repetitions=config.repetitions,
-      effect_floor=config.effect_floor,
-      materiality_ns=config.materiality_ns,
-      resamples=config.resamples,
-      confidence=config.confidence,
-    )
+    config = replace(config, sentinels=comparable)
     for name, reason in sorted(skipped.items()):
       print(f"skipping {name}: {reason}", flush=True)
-    if args.suspects and skipped:
-      # A requested suspect that cannot be compared must fail the
-      # confirmation outright: the remaining suspects passing would
-      # otherwise read as a refutation the run never performed.
-      raise ToolError(
-        "requested suspects unavailable for comparison: "
-        + ", ".join(sorted(skipped))
+
+    # Confirm mode fails on one confirmed regression, so it controls the
+    # family-wise error across the compared set; shadow mode reports
+    # each comparison at the configured level.
+    comparisons = max(len(config.sentinels), 1)
+    level = (
+      adjusted_confidence(config.confidence, comparisons)
+      if args.mode == "confirm"
+      else config.confidence
+    )
+    floor = minimum_rounds(1.0 - level)
+    context = {
+      "args": args,
+      "binary": binary,
+      "skipped": skipped,
+      "not_in_binary": not_in_binary,
+      "minimum_rounds": floor,
+    }
+    reason = None
+    if not config.sentinels:
+      reason = "no expected sentinel is registered in both binaries"
+    elif args.suspects and skipped:
+      # A requested suspect that cannot be compared fails the
+      # confirmation: the remaining suspects passing would otherwise
+      # read as a refutation the run never performed.
+      reason = "requested suspects unavailable for comparison: " + ", ".join(
+        sorted(skipped)
       )
+    if reason is not None:
+      print(f"error: {reason}", file=sys.stderr)
+      write_inconclusive(config, reason, level, **context)
+      return 1
+    if config.repetitions < floor:
+      reason = (
+        f"{config.repetitions} round(s) cannot support a {level:.6%} "
+        f"interval over {len(config.sentinels)} comparison(s); a "
+        f"distribution-free interval at that level needs at least {floor} "
+        "rounds"
+      )
+      print(f"error: {reason}", file=sys.stderr)
+      write_inconclusive(config, reason, level, **context)
+      return 1 if args.mode == "confirm" else 0
 
     if args.mode == "confirm":
-      # One confirmed regression fails the run, so control the
-      # family-wise error across the sentinel set — and give the
-      # narrower tails enough bootstrap resolution to be stable.
-      confirm_confidence = adjusted_confidence(
-        config.confidence, len(config.sentinels)
-      )
-      tail = (1.0 - confirm_confidence) / 2.0
-      config = Config(
-        sentinels=config.sentinels,
-        source_map=config.source_map,
-        repetitions=config.repetitions,
-        effect_floor=config.effect_floor,
-        materiality_ns=config.materiality_ns,
+      # More resamples only steady the percentile estimate of the
+      # narrower tails; the rounds are the evidence.
+      tail = (1.0 - level) / 2.0
+      config = replace(
+        config,
         resamples=max(config.resamples, int(100.0 / max(tail, 1e-6))),
-        confidence=confirm_confidence,
+        confidence=level,
       )
 
     samples = collect(args.base_binary, args.head_binary, config)
@@ -607,15 +828,13 @@ def main(argv: Sequence[str] | None = None) -> int:
       )
       for result in first_pass
     ]
-    overall = run_verdict([verdict for _, verdict in judged])
+    overall = run_verdict(
+      [verdict for _, verdict in judged],
+      incomplete=bool(skipped) and not args.allow_unregistered,
+    )
 
     report = {
-      "mode": args.mode,
-      "verdict": overall,
-      "repetitions": config.repetitions,
-      "confidence": config.confidence,
-      "resamples": config.resamples,
-      "skipped": skipped,
+      **report_header(config, overall, **context),
       "sentinels": {
         result.name: {
           "base_median_ns": result.base_median,
@@ -624,6 +843,8 @@ def main(argv: Sequence[str] | None = None) -> int:
           "ci_low": result.ci_low,
           "ci_high": result.ci_high,
           "verdict": verdict,
+          "base_samples_ns": list(result.base_samples),
+          "head_samples_ns": list(result.head_samples),
           **(
             {
               "confirmation": {
@@ -633,6 +854,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "ci_low": rerun[result.name].ci_low,
                 "ci_high": rerun[result.name].ci_high,
                 "flagged": rerun[result.name].flagged,
+                "base_samples_ns": list(rerun[result.name].base_samples),
+                "head_samples_ns": list(rerun[result.name].head_samples),
               }
             }
             if result.name in rerun
@@ -652,6 +875,8 @@ def main(argv: Sequence[str] | None = None) -> int:
       mode=args.mode,
       confidence=config.confidence,
       skipped=skipped,
+      binary=binary,
+      not_in_binary=not_in_binary,
     )
     if args.summary:
       args.summary.write_text(summary, encoding="utf-8")
@@ -660,7 +885,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"error: {error}", file=sys.stderr)
     return 1
 
-  if args.mode == "confirm" and overall == "regression":
+  if args.mode == "confirm" and overall in ("regression", "inconclusive"):
     return 1
   return 0
 

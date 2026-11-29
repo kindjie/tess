@@ -524,6 +524,7 @@ jobs:
         run: >-
           pytest
           tests/test_git_hooks.py
+          tests/test_git_hooks_patterns.py
           tests/test_git_hook_install.py
           tests/test_git_hook_inventory.py
           tests/test_pre_push_ranges.py
@@ -1942,6 +1943,7 @@ jobs:
         run: |
           python3 tools/benchmark_changepoint.py \
             --artifacts trailing \
+            --current-run-id "$GITHUB_RUN_ID" \
             --report change-point.md \
             --json change-point.json
           cat change-point.md >> "$GITHUB_STEP_SUMMARY"
@@ -1958,6 +1960,11 @@ jobs:
             partial)
               echo "::warning::change-point verdict is partial; see summary"
               exit 0
+              ;;
+            current-missing)
+              echo "::error::change-point: run $GITHUB_RUN_ID left no" \
+                "usable baseline artifact; this push was not analysed"
+              exit 1
               ;;
             clean|insufficient-history|no-data|series-break|newest-unusable)
               echo "verdict: $verdict — no issue action"

@@ -39,6 +39,14 @@ on:
           binary that registers them)
         required: false
         default: ""
+      allow_unregistered:
+        description: >-
+          Report sentinels missing from either revision as skipped
+          instead of inconclusive (for historical revisions whose
+          registrations intentionally differ). Requested suspects must
+          still all be comparable.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -143,6 +151,7 @@ jobs:
         env:
           SUSPECTS: ${{ inputs.suspects }}
           BENCH_BINARY: ${{ inputs.binary }}
+          ALLOW_UNREGISTERED: ${{ inputs.allow_unregistered }}
         run: |
           status=0
           args=(
@@ -157,6 +166,9 @@ jobs:
           )
           if [ -n "$SUSPECTS" ]; then
             args+=("--suspects=$SUSPECTS")
+          fi
+          if [ "$ALLOW_UNREGISTERED" = "true" ]; then
+            args+=(--allow-unregistered)
           fi
           python3 tools/paired_bench.py "${args[@]}" || status=$?
           [ -f paired-summary.md ] && \

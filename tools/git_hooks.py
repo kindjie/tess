@@ -64,6 +64,73 @@ PRIVATE_PATTERNS = (
 )
 
 
+# Network addresses and further token families. Kept apart from
+# PRIVATE_PATTERNS so each table has its own fixture list; both are in
+# the default deny set. A pattern is admitted here only when the tracked
+# tree has no match for it, which tests/test_git_hooks_patterns.py
+# enforces.
+#
+# Coverage limits, stated rather than implied:
+# - IPv4 octets are validated. 192.168/16 and 172.16/12 match anywhere;
+#   10/8 matches only with a port, a CIDR length, or after `//` or `@`,
+#   because a bare four-part `10.x.y.z` is as often a version number.
+# - IPv6 literals (including fc00::/7 and fe80::/10) are not covered.
+# - Hostname suffixes must end the name: `host.local.example.com` is a
+#   public name, not a `.local` host. A bare `.local` (C++ member
+#   access) and `.internal` (the documented cloud metadata host) are
+#   not covered, nor are `/tmp/` paths, which build recipes use.
+# - `file:` matches only a URI with a path, not a mention of the scheme.
+_OCTET = rb"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_IP_START = rb"(?<![\d.])"
+_IP_END = rb"(?!\.?\d)"
+_HOST_END = rb"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
+_TEN_NET = (
+  rb"1" + rb"0\." + _OCTET + rb"\." + _OCTET + rb"\." + _OCTET
+)
+LEAK_PATTERNS = (
+  re.compile(
+    _IP_START + rb"19" + rb"2\.168\." + _OCTET + rb"\." + _OCTET + _IP_END
+  ),
+  re.compile(
+    _IP_START + _TEN_NET + rb"(?=:\d|/\d)|(?:(?<=//)|(?<=@))"
+    + _TEN_NET + _IP_END
+  ),
+  re.compile(
+    _IP_START + rb"17" + rb"2\.(?:1[6-9]|2\d|3[01])\." + _OCTET + rb"\."
+    + _OCTET + _IP_END
+  ),
+  re.compile(rb"\b[A-Za-z0-9-]+\.la" + rb"n" + _HOST_END, re.IGNORECASE),
+  re.compile(
+    rb"\b[A-Za-z0-9-]+\.home\.ar" + rb"pa" + _HOST_END, re.IGNORECASE
+  ),
+  re.compile(
+    rb"\b[A-Za-z0-9-]+\.ts\.ne" + rb"t" + _HOST_END, re.IGNORECASE
+  ),
+  re.compile(
+    rb"(?:(?<=//)|(?<=@))[A-Za-z0-9.-]+\.loc" + rb"al" + _HOST_END,
+    re.IGNORECASE,
+  ),
+  re.compile(rb"\bAI" + rb"za[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])"),
+  re.compile(
+    rb"\bey" + rb"J[A-Za-z0-9_-]{10,}\.ey" + rb"J[A-Za-z0-9_-]{10,}"
+    rb"\.[A-Za-z0-9_-]{10,}"
+  ),
+  re.compile(
+    rb"hooks\.sl" + rb"ack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/"
+    rb"[A-Za-z0-9]+"
+  ),
+  re.compile(
+    rb"discord(?:app)?\.com/api/(?:v\d+/)?web" + rb"hooks/\d+/"
+    rb"[A-Za-z0-9_-]+"
+  ),
+  re.compile(rb"\bnp" + rb"m_[A-Za-z0-9]{36}(?![A-Za-z0-9])"),
+  re.compile(rb"\bpy" + rb"pi-AgE[A-Za-z0-9_-]{20,}"),
+  re.compile(rb"\b(?:Account|SharedAccess)" + rb"Key=[A-Za-z0-9+/]{20,}"),
+  re.compile(rb"/var/fol" + rb"ders/"),
+  re.compile(rb"\bfi" + rb"le://(?:localhost)?/[^\s'\"`<>()\[\]]+"),
+)
+
+
 def repository_common_git_path(
   name: str,
   *,
@@ -101,7 +168,7 @@ def load_private_patterns(
   path: Path = LOCAL_PRIVATE_PATTERNS,
 ) -> tuple[re.Pattern[bytes], ...]:
   """Return generic deny patterns plus optional repository-local patterns."""
-  patterns = list(PRIVATE_PATTERNS)
+  patterns = list(PRIVATE_PATTERNS + LEAK_PATTERNS)
   try:
     lines = path.read_bytes().splitlines()
   except FileNotFoundError:

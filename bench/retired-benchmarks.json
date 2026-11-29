@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "comment": "Benchmarks deliberately removed or renamed. The change-point detector expects every name its baseline window observed; list a retired name here, with a reason, so its absence is not reported as a coverage gap. Remove an entry once no trailing baseline artifact carries the name.",
+  "retired": {}
+}

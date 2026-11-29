@@ -10,6 +10,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import benchmark_artifact_metadata  # noqa: E402
@@ -40,18 +42,38 @@ def entry(
     aggregate_name: str | None = None,
     run_name: str | None = None,
     real_time: float | None = None,
+    repetitions: int = 1,
+    repetition_index: int = 0,
 ) -> dict:
+  """One row with the pinned Google Benchmark JSON reporter's fields."""
   benchmark = {
       "name": name,
       "run_name": run_name if run_name is not None else name,
       "run_type": run_type,
+      "repetitions": repetitions,
       "real_time": cpu_time if real_time is None else real_time,
       "cpu_time": cpu_time,
       "time_unit": time_unit,
   }
-  if aggregate_name is not None:
+  if run_type == "aggregate":
     benchmark["aggregate_name"] = aggregate_name
+    benchmark["aggregate_unit"] = "time"
+  else:
+    benchmark["repetition_index"] = repetition_index
   return benchmark
+
+
+def aggregate(
+    name: str, aggregate_name: str, value: float, repetitions: int
+) -> dict:
+  return entry(
+      f"{name}_{aggregate_name}",
+      value,
+      run_type="aggregate",
+      aggregate_name=aggregate_name,
+      run_name=name,
+      repetitions=repetitions,
+  )
 
 
 def write_json(path: Path, data: dict) -> Path:
@@ -64,6 +86,8 @@ def run_thresholds(
     benchmarks: list[dict],
     thresholds: dict,
     extra_args: tuple[str, ...] = (),
+    *,
+    repetitions: int = 1,
 ) -> int:
   results_path = write_json(
       tmp_path / "results.json", {"benchmarks": benchmarks}
@@ -75,9 +99,26 @@ def run_thresholds(
           str(results_path),
           "--thresholds",
           str(thresholds_path),
+          "--repetitions",
+          str(repetitions),
           *extra_args,
       ]
   )
+
+
+def repeated(
+    name: str, readings: list[float], median: float, **raw_fields
+) -> list[dict]:
+  """Raw repetition rows plus the median aggregate Google Benchmark adds."""
+  rows = []
+  for index, reading in enumerate(readings):
+    row = entry(
+        name, reading, repetitions=len(readings), repetition_index=index
+    )
+    row.update(raw_fields)
+    rows.append(row)
+  rows.append(aggregate(name, "median", median, len(readings)))
+  return rows
 
 
 def limits(max_cpu_time_ns: float | None) -> dict:
@@ -96,57 +137,32 @@ def test_duplicate_benchmark_names_are_rejected(tmp_path, capsys):
 
 def test_repetition_aggregates_prefer_median(tmp_path):
   benchmarks = [
-      entry("key/rep", 100.0, run_name="key/rep"),
-      entry("key/rep", 200.0, run_name="key/rep"),
-      entry("key/rep", 900.0, run_name="key/rep"),
-      entry(
-          "key/rep_mean",
-          400.0,
-          run_type="aggregate",
-          aggregate_name="mean",
-          run_name="key/rep",
-      ),
-      entry(
-          "key/rep_median",
-          200.0,
-          run_type="aggregate",
-          aggregate_name="median",
-          run_name="key/rep",
-      ),
-      entry(
-          "key/rep_stddev",
-          350.0,
-          run_type="aggregate",
-          aggregate_name="stddev",
-          run_name="key/rep",
-      ),
+      *repeated("key/rep", [100.0, 200.0, 900.0], 200.0),
+      aggregate("key/rep", "mean", 400.0, 3),
+      aggregate("key/rep", "stddev", 350.0, 3),
   ]
   thresholds = {"benchmarks": {"key/rep": limits(250.0)}}
 
-  assert run_thresholds(tmp_path, benchmarks, thresholds) == 0
+  assert run_thresholds(
+      tmp_path, benchmarks, thresholds, repetitions=3
+  ) == 0
 
 
 def test_aggregate_flag_selects_other_aggregate(tmp_path, capsys):
+  # The median (200) passes the ceiling; the mean (400) does not.
   benchmarks = [
-      entry(
-          "key/rep_mean",
-          400.0,
-          run_type="aggregate",
-          aggregate_name="mean",
-          run_name="key/rep",
-      ),
-      entry(
-          "key/rep_median",
-          200.0,
-          run_type="aggregate",
-          aggregate_name="median",
-          run_name="key/rep",
-      ),
+      *repeated("key/rep", [100.0, 200.0, 900.0], 200.0),
+      aggregate("key/rep", "mean", 400.0, 3),
   ]
   thresholds = {"benchmarks": {"key/rep": limits(250.0)}}
+  assert run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3) == 0
 
   code = run_thresholds(
-      tmp_path, benchmarks, thresholds, extra_args=("--aggregate", "mean")
+      tmp_path,
+      benchmarks,
+      thresholds,
+      extra_args=("--aggregate", "mean"),
+      repetitions=3,
   )
 
   assert code == 1
@@ -155,18 +171,17 @@ def test_aggregate_flag_selects_other_aggregate(tmp_path, capsys):
 
 def test_missing_requested_aggregate_is_an_error(tmp_path, capsys):
   benchmarks = [
-      entry(
-          "key/rep_mean",
-          400.0,
-          run_type="aggregate",
-          aggregate_name="mean",
-          run_name="key/rep",
-      ),
+      *repeated("key/rep", [300.0, 500.0], 400.0)[:2],
+      aggregate("key/rep", "mean", 400.0, 2),
   ]
   thresholds = {"benchmarks": {"key/rep": limits(500.0)}}
 
   code = run_thresholds(
-      tmp_path, benchmarks, thresholds, extra_args=("--aggregate", "median")
+      tmp_path,
+      benchmarks,
+      thresholds,
+      extra_args=("--aggregate", "median"),
+      repetitions=2,
   )
 
   assert code == 1
@@ -463,7 +478,14 @@ def test_malformed_results_file_reports_clear_error(tmp_path, capsys):
   )
 
   code = benchmark_thresholds.main(
-      ["--results", str(results_path), "--thresholds", str(thresholds_path)]
+      [
+          "--results",
+          str(results_path),
+          "--thresholds",
+          str(thresholds_path),
+          "--repetitions",
+          "1",
+      ]
   )
 
   assert code == 1
@@ -483,6 +505,8 @@ def test_missing_results_file_reports_clear_error(tmp_path, capsys):
           str(tmp_path / "does-not-exist.json"),
           "--thresholds",
           str(thresholds_path),
+          "--repetitions",
+          "1",
       ]
   )
 
@@ -490,7 +514,209 @@ def test_missing_results_file_reports_clear_error(tmp_path, capsys):
   assert "does-not-exist.json" in capsys.readouterr().err
 
 
-def run_summary(tmp_path, benchmarks: list[dict]) -> tuple[int, str, str]:
+# --- Reading validation: errors, zero times, and repetition counts ---
+
+
+def test_errored_repetition_fails_despite_a_passing_median(tmp_path, capsys):
+  benchmarks = repeated("key/rep", [100.0, 100.0, 100.0], 100.0)
+  # SkipWithError, as the pinned reporter writes it.
+  benchmarks[0].update(
+      {"error_occurred": True, "error_message": "check failed"}
+  )
+  thresholds = {"benchmarks": {"key/rep": limits(500.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  err = capsys.readouterr().err
+  assert "key/rep: repetition reported an error: check failed" in err
+
+
+def test_skipped_repetition_is_not_a_reading(tmp_path, capsys):
+  benchmarks = repeated("key/rep", [100.0, 100.0, 100.0], 100.0)
+  # SkipWithMessage, as the pinned reporter writes it, with a positive
+  # time so only the status markers can reject it.
+  benchmarks[0].update({"skipped": True, "skip_message": "not supported"})
+  thresholds = {"benchmarks": {"key/rep": limits(500.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  assert "key/rep: repetition was skipped: not supported" in (
+      capsys.readouterr().err
+  )
+
+
+def test_duplicated_repetition_indices_are_not_three_readings(
+    tmp_path, capsys
+):
+  benchmarks = repeated("key/rep", [100.0, 100.0, 100.0], 100.0)
+  for row in benchmarks[:3]:
+    row["repetition_index"] = 0
+  thresholds = {"benchmarks": {"key/rep": limits(500.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  assert "are not the distinct values 0 to 2" in capsys.readouterr().err
+
+
+def test_rows_must_declare_the_requested_repetition_count(tmp_path, capsys):
+  benchmarks = repeated("key/rep", [100.0, 100.0, 100.0], 100.0)
+  for row in benchmarks:
+    row["repetitions"] = 5
+  thresholds = {"benchmarks": {"key/rep": limits(500.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  assert "declares repetitions 5, expected 3" in capsys.readouterr().err
+
+
+def test_the_gate_judges_the_rows_not_a_fabricated_median(tmp_path, capsys):
+  benchmarks = repeated("key/rep", [100.0, 100.0, 100.0], 1.0)
+  thresholds = {"benchmarks": {"key/rep": limits(10.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  assert "disagrees with its repetitions' 100.000 ns" in (
+      capsys.readouterr().err
+  )
+
+
+def test_a_boolean_median_is_not_a_time(tmp_path, capsys):
+  benchmarks = repeated("key/rep", [1.0, 1.0, 1.0], 1.0)
+  benchmarks[-1]["cpu_time"] = True
+  thresholds = {"benchmarks": {"key/rep": limits(10.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  assert "reported median cpu_time is not a positive time" in (
+      capsys.readouterr().err
+  )
+
+
+def test_the_gated_median_is_recomputed_from_the_rows(tmp_path, capsys):
+  # Without an aggregate row (one repetition) and with one, the value
+  # compared is the median of the validated rows.
+  benchmarks = repeated("key/rep", [100.0, 300.0, 200.0], 200.0)
+  thresholds = {"benchmarks": {"key/rep": limits(199.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  assert "cpu_time 200.000 ns exceeds 199.0 ns" in capsys.readouterr().err
+
+
+def test_errored_single_reading_with_zero_time_fails(tmp_path, capsys):
+  failed = entry("key/zero", 0.0)
+  failed["error_occurred"] = True
+  thresholds = {"benchmarks": {"key/zero": limits(500.0)}}
+
+  code = run_thresholds(tmp_path, [failed], thresholds)
+
+  assert code == 1
+  assert "key/zero: repetition reported an error" in capsys.readouterr().err
+
+
+def test_zero_time_is_not_a_measurement(tmp_path, capsys):
+  thresholds = {"benchmarks": {"key/zero": limits(500.0)}}
+
+  code = run_thresholds(tmp_path, [entry("key/zero", 0.0)], thresholds)
+
+  assert code == 1
+  assert "key/zero: cpu_time must be a finite positive number" in (
+      capsys.readouterr().err
+  )
+
+
+def test_a_single_reading_fails_when_three_were_requested(tmp_path, capsys):
+  thresholds = {"benchmarks": {"key/one": limits(500.0)}}
+
+  code = run_thresholds(
+      tmp_path, [entry("key/one", 100.0)], thresholds, repetitions=3
+  )
+
+  assert code == 1
+  assert "key/one: 1 successful repetition(s), expected 3" in (
+      capsys.readouterr().err
+  )
+
+
+def test_a_median_without_its_repetitions_fails(tmp_path, capsys):
+  benchmarks = repeated("key/rep", [], 100.0)
+  thresholds = {"benchmarks": {"key/rep": limits(500.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  assert "key/rep: 0 successful repetition(s), expected 3" in (
+      capsys.readouterr().err
+  )
+
+
+def test_repetitions_must_share_the_aggregate_time_unit(tmp_path, capsys):
+  benchmarks = repeated("key/rep", [100.0, 100.0, 100.0], 100.0)
+  benchmarks[0].update({"cpu_time": 0.1, "real_time": 0.1, "time_unit": "us"})
+  thresholds = {"benchmarks": {"key/rep": limits(500.0)}}
+
+  code = run_thresholds(tmp_path, benchmarks, thresholds, repetitions=3)
+
+  assert code == 1
+  assert "key/rep: repetitions mix time units" in capsys.readouterr().err
+
+
+def test_informational_entries_still_need_successful_readings(
+    tmp_path, capsys
+):
+  failed = entry("key/free", 0.0)
+  failed["error_occurred"] = True
+  entry_limits = limits(None)
+  entry_limits["gating"] = False
+
+  code = run_thresholds(
+      tmp_path, [failed], {"benchmarks": {"key/free": entry_limits}}
+  )
+
+  assert code == 1
+  assert "key/free: repetition reported an error" in capsys.readouterr().err
+
+
+def test_the_repetition_count_is_required_and_positive(tmp_path):
+  results = write_json(
+      tmp_path / "r.json", {"benchmarks": [entry("key/a", 1.0)]}
+  )
+  thresholds = write_json(
+      tmp_path / "t.json", {"benchmarks": {"key/a": limits(5.0)}}
+  )
+  base = ["--results", str(results), "--thresholds", str(thresholds)]
+
+  with pytest.raises(SystemExit):
+    benchmark_thresholds.main(base)
+  assert benchmark_thresholds.main([*base, "--repetitions", "0"]) == 1
+
+
+def test_every_gate_target_passes_the_requested_repetition_count():
+  root = Path(__file__).resolve().parents[1]
+  cmake = (root / "bench" / "CMakeLists.txt").read_text(encoding="utf-8")
+  checks = cmake.count("tools/benchmark_thresholds.py")
+  passed = len(
+      re.findall(
+          r"benchmark_thresholds\.py\"\s+--results \S+\s+--repetitions "
+          r"\$\{TESS_BENCHMARK_GATE_REPETITIONS\}",
+          cmake,
+      )
+  )
+
+  assert checks > 0
+  assert passed == checks
+
+
+def run_summary(
+    tmp_path, benchmarks: list[dict], extra: tuple[str, ...] = ()
+) -> tuple[int, str, str]:
   results_path = write_json(
       tmp_path / "baseline.json", {"benchmarks": benchmarks}
   )
@@ -499,10 +725,23 @@ def run_summary(tmp_path, benchmarks: list[dict]) -> tuple[int, str, str]:
   old_out, old_err = sys.stdout, sys.stderr
   sys.stdout, sys.stderr = stdout, stderr
   try:
-    code = benchmark_baseline_summary.main([str(results_path)])
+    code = benchmark_baseline_summary.main([str(results_path), *extra])
   finally:
     sys.stdout, sys.stderr = old_out, old_err
   return code, stdout.getvalue(), stderr.getvalue()
+
+
+@pytest.mark.parametrize(
+    "option",
+    [("--floor-ns", "inf"), ("--floor-ns", "-1"), ("--floor-ns", "nan"),
+     ("--headroom", "inf"), ("--headroom", "-0.5"), ("--headroom", "nan")],
+)
+def test_summary_rejects_unusable_numeric_options(tmp_path, option):
+  code, out, err = run_summary(tmp_path, [entry("key/a", 10.0)], option)
+
+  assert code == 1
+  assert out == ""  # refused before the header is written
+  assert option[0] in err
 
 
 def test_summary_filters_aggregates_by_run_type(tmp_path):
@@ -524,7 +763,8 @@ def test_summary_filters_aggregates_by_run_type(tmp_path):
   rows = list(csv.reader(io.StringIO(out)))
   names = [row[0] for row in rows[1:]]
   assert names == ["key/base"]
-  assert rows[1][1] == "2"
+  assert rows[0][2] == "samples"
+  assert rows[1][2] == "2"
 
 
 def test_summary_quotes_names_containing_commas(tmp_path):
@@ -912,3 +1152,111 @@ def test_trends_reports_an_empty_manifest_set_without_a_traceback(
 
   assert code == 1
   assert "no benchmark thresholds" in capsys.readouterr().err
+
+
+def _trend_run(index, value, fingerprint="aaaa"):
+  values = {} if value is None else {"path/sample": value}
+  return benchmark_trends.Run(
+    f"run {index}", None, str(index), None, values, fingerprint
+  )
+
+
+def test_trend_lines_break_at_missing_readings():
+  runs = [_trend_run(0, 10.0), _trend_run(1, None), _trend_run(2, 12.0),
+          _trend_run(3, 13.0)]
+
+  assert benchmark_trends.trend_segments(runs, "path/sample") == [
+    [0], [2, 3]
+  ]
+  svg = benchmark_trends.render_svg(runs, ("path/sample",), compact=True)
+  assert svg.count("<polyline") == 1
+
+
+def test_trend_lines_break_and_mark_fingerprint_boundaries():
+  runs = [_trend_run(0, 10.0, "aaaa"), _trend_run(1, 11.0, "aaaa"),
+          _trend_run(2, 30.0, "bbbb"), _trend_run(3, 31.0, "bbbb")]
+
+  assert benchmark_trends.trend_segments(runs, "path/sample") == [
+    [0, 1], [2, 3]
+  ]
+  svg = benchmark_trends.render_svg(runs, ("path/sample",), compact=True)
+  assert svg.count("<polyline") == 2
+  assert svg.count('class="fingerprint-boundary"') == 1
+
+
+def test_trend_lines_never_connect_runs_of_unknown_provenance():
+  runs = [_trend_run(0, 10.0, None), _trend_run(1, 11.0, None),
+          _trend_run(2, 12.0, "aaaa"), _trend_run(3, 13.0, "aaaa")]
+
+  assert benchmark_trends.trend_segments(runs, "path/sample") == [
+    [0], [1], [2, 3]
+  ]
+  svg = benchmark_trends.render_svg(runs, ("path/sample",), compact=True)
+  assert svg.count("<polyline") == 1
+  assert svg.count('class="fingerprint-boundary"') == 1
+
+
+def test_trend_run_reads_the_fingerprint_key(tmp_path):
+  directory = tmp_path / "artifact"
+  directory.mkdir()
+  (directory / "metadata.json").write_text(
+    json.dumps({"run_id": "7", "fingerprint": {"usable": True,
+                                               "key": "abcd"}}),
+    encoding="utf-8",
+  )
+  (directory / "path.json").write_text(
+    json.dumps({"benchmarks": [{"name": "path/sample", "run_type":
+                                "iteration", "real_time": 1.0,
+                                "cpu_time": 1.0, "time_unit": "ns"}]}),
+    encoding="utf-8",
+  )
+
+  run = benchmark_trends.load_run(directory, ("path/sample",), None, None)
+
+  assert run.fingerprint == "abcd"
+
+
+def test_summary_reports_its_metric_and_policy(tmp_path):
+  code, out, _ = run_summary(tmp_path, [entry("key/base", 10.0)])
+
+  assert code == 0
+  rows = list(csv.DictReader(io.StringIO(out)))
+  assert rows[0]["metric"] == "cpu_time"
+  assert rows[0]["policy"] == "max x 1.50, floor 0 ns"
+  assert rows[0]["suggested_max_ns"] == "15"
+
+
+def test_summary_reproduces_the_recorded_calibration_policy(tmp_path):
+  benchmarks = [entry("key/base", 10.0), entry("key/slow", 400.0)]
+
+  code, out, _ = run_summary(
+      tmp_path, benchmarks, ("--headroom", "1.0", "--floor-ns", "25")
+  )
+
+  assert code == 0
+  rows = {row["benchmark"]: row for row in csv.DictReader(io.StringIO(out))}
+  assert rows["key/base"]["suggested_max_ns"] == "25"
+  assert rows["key/slow"]["suggested_max_ns"] == "800"
+  assert rows["key/base"]["policy"] == "max x 2.00, floor 25 ns"
+
+
+def test_summary_uses_each_benchmark_s_gated_metric(tmp_path):
+  thresholds = tmp_path / "thresholds"
+  thresholds.mkdir()
+  write_json(thresholds / "mixed.json", {"benchmarks": {
+      "key/base": {"max_cpu_time_ns": 100},
+      "parallel/pool": {"max_cpu_time_ns": None, "max_real_time_ns": 900},
+  }})
+  wall = entry("parallel/pool", 1.0)
+  wall["real_time"] = 600.0
+
+  code, out, _ = run_summary(
+      tmp_path, [entry("key/base", 10.0), wall],
+      ("--thresholds-dir", str(thresholds)),
+  )
+
+  assert code == 0
+  rows = {row["benchmark"]: row for row in csv.DictReader(io.StringIO(out))}
+  assert rows["key/base"]["metric"] == "cpu_time"
+  assert rows["parallel/pool"]["metric"] == "real_time"
+  assert rows["parallel/pool"]["max_ns"] == "600.000"

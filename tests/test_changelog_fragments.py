@@ -741,3 +741,143 @@ def test_require_released_rejects_duplicate_version_sections(
 
   assert ac.main(["--require-released", "1.0.0-rc.1"]) == 1
   assert "2 released sections" in capsys.readouterr().err
+
+
+# --- Assembly consumes exactly what it rendered ---
+
+
+def _release_tree(tmp_path, monkeypatch):
+  release_dir = tmp_path / "changelog.d"
+  release_dir.mkdir()
+  decision_dir = tmp_path / "decisions.d"
+  decision_dir.mkdir()
+  changelog = tmp_path / "CHANGELOG.md"
+  changelog.write_text(
+    "# Changelog\n\n## [Unreleased]\n\n## [0.12.0] - 2026-08-05\n\n- Old.\n",
+    encoding="utf-8",
+  )
+  decisions = tmp_path / "decisions.md"
+  decisions.write_text(
+    "# Design Changelog\n\n## 2026-08-01 - Earlier\n\n- Old.\n",
+    encoding="utf-8",
+  )
+  monkeypatch.setattr(ac, "RELEASE_FRAGMENTS", release_dir)
+  monkeypatch.setattr(ac, "DECISION_FRAGMENTS", decision_dir)
+  monkeypatch.setattr(ac, "RELEASE_CHANGELOG", changelog)
+  monkeypatch.setattr(ac, "DECISION_CHANGELOG", decisions)
+  _write(release_dir, "a.fixed.md", "- A fix.\n")
+  _write(
+    decision_dir, "2026-08-07-why.md",
+    "## 2026-08-07 - Why\n\n- Because.\n",
+  )
+  return release_dir, decision_dir, changelog, decisions
+
+
+def _after_render(monkeypatch, action):
+  """Run `action` once rendering is done and before any write."""
+  original = ac.merge_dated_document
+
+  def wrapped(document, body):
+    action()
+    return original(document, body)
+
+  monkeypatch.setattr(ac, "merge_dated_document", wrapped)
+
+
+def test_a_fragment_added_during_assembly_stays_pending(
+  tmp_path, monkeypatch, capsys
+):
+  release_dir, _, changelog, _ = _release_tree(tmp_path, monkeypatch)
+  _after_render(
+    monkeypatch, lambda: _write(release_dir, "late.added.md", "- Late.\n")
+  )
+
+  assert ac.release("0.13.0", "2026-09-01", dry_run=False) == 0
+
+  assert "- Late." not in changelog.read_text(encoding="utf-8")
+  assert [path.name for path in ac._fragment_files(release_dir)] == [
+    "late.added.md"
+  ]
+  assert "late.added.md" in capsys.readouterr().out
+
+
+def test_a_fragment_edited_during_assembly_is_kept_and_fails(
+  tmp_path, monkeypatch, capsys
+):
+  release_dir, _, changelog, _ = _release_tree(tmp_path, monkeypatch)
+  _after_render(
+    monkeypatch,
+    lambda: _write(release_dir, "a.fixed.md", "- A fix, revised.\n"),
+  )
+
+  assert ac.release("0.13.0", "2026-09-01", dry_run=False) == 1
+
+  assert "- A fix.\n" in changelog.read_text(encoding="utf-8")
+  assert (release_dir / "a.fixed.md").read_text(encoding="utf-8") == (
+    "- A fix, revised.\n"
+  )
+  assert "edited after the snapshot" in capsys.readouterr().err
+
+
+def test_a_line_ending_edit_counts_as_an_edit(tmp_path, monkeypatch):
+  release_dir, _, _, _ = _release_tree(tmp_path, monkeypatch)
+  _after_render(
+    monkeypatch,
+    lambda: (release_dir / "a.fixed.md").write_bytes(b"- A fix.\r\n"),
+  )
+
+  assert ac.release("0.13.0", "2026-09-01", dry_run=False) == 1
+  assert (release_dir / "a.fixed.md").read_bytes() == b"- A fix.\r\n"
+
+
+def test_a_failed_second_write_names_the_first_and_removes_nothing(
+  tmp_path, monkeypatch, capsys
+):
+  release_dir, decision_dir, changelog, decisions = _release_tree(
+    tmp_path, monkeypatch
+  )
+  original_decisions = decisions.read_bytes()
+  calls = []
+  original = ac.os.replace
+
+  def fail_on_second(source, target):
+    calls.append(Path(target))
+    if len(calls) == 2:
+      raise OSError("simulated failure")
+    original(source, target)
+
+  monkeypatch.setattr(ac.os, "replace", fail_on_second)
+
+  assert ac.release("0.13.0", "2026-09-01", dry_run=False) == 1
+
+  err = capsys.readouterr().err
+  assert "CHANGELOG.md" in err and "git" in err and "rerun" in err
+  # The first output was installed whole; the second is untouched.
+  assert "## [0.13.0] - 2026-09-01" in changelog.read_text(encoding="utf-8")
+  assert decisions.read_bytes() == original_decisions
+  assert [path.name for path in ac._fragment_files(release_dir)] == [
+    "a.fixed.md"
+  ]
+  assert [path.name for path in ac._fragment_files(decision_dir)] == [
+    "2026-08-07-why.md"
+  ]
+  # No temporary or state file is left in the tree.
+  assert sorted(path.name for path in tmp_path.iterdir()) == [
+    "CHANGELOG.md", "changelog.d", "decisions.d", "decisions.md"
+  ]
+
+
+def test_a_completed_release_leaves_no_state(tmp_path, monkeypatch):
+  release_dir, decision_dir, changelog, decisions = _release_tree(
+    tmp_path, monkeypatch
+  )
+
+  assert ac.release("0.13.0", "2026-09-01", dry_run=False) == 0
+
+  assert changelog.read_text(encoding="utf-8").count("- A fix.") == 1
+  assert decisions.read_text(encoding="utf-8").count("## 2026-08-07") == 1
+  assert ac._fragment_files(release_dir) == []
+  assert ac._fragment_files(decision_dir) == []
+  assert sorted(path.name for path in tmp_path.iterdir()) == [
+    "CHANGELOG.md", "changelog.d", "decisions.d", "decisions.md"
+  ]

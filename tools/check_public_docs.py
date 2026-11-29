@@ -20,9 +20,31 @@ DEFAULT_HEADERS = tuple(
 )
 
 
+class UnsupportedConstruct(ValueError):
+    """A construct the namespace-keyed parser cannot key correctly."""
+
+
+# Both spellings: `inline namespace v1 {` and C++20 `namespace a::inline v1`.
+INLINE_NAMESPACE_RE = re.compile(
+    r"^\s*inline\s+namespace\b|\bnamespace\s+[\w:]*::\s*inline\s+\w"
+)
+
+# Where a header's text lands: the enclosing namespace path, and whether
+# that point is outside public namespace scope (a detail namespace, or
+# inside a class or function body).
+Context = tuple[str, bool]
+TOP_LEVEL: Context = ("", False)
+
+
 @dataclass(frozen=True)
 class PublicDeclaration:
-    """One namespace-scope declaration and its normalized overload key."""
+    """One namespace-scope declaration and its normalized overload key.
+
+    The key carries the enclosing namespace path, so equal signatures in
+    different namespaces are different symbols, while a redeclaration in
+    a reopened (or nested-spelled) namespace shares its documentation.
+    Macros are keyed unqualified: the preprocessor has no namespaces.
+    """
 
     name: str
     signature: str
@@ -206,11 +228,38 @@ def _function_signature(
     parameters = _normalize(
         _strip_default_arguments(suffix[opening : closing + 1])
     )
-    return _normalize(f"function {template} {name}{parameters}")
+    signature = f"function {template} {name}{parameters}"
+    # A trailing requires-clause is part of the overload's identity: two
+    # constrained templates may share every parameter type.
+    tail = re.split(r"[;{]", suffix[closing + 1 :], maxsplit=1)[0]
+    requires = re.search(r"\brequires\b", tail)
+    if requires is not None:
+        signature += " " + tail[requires.start() :]
+    return _normalize(signature)
 
 
-def extract_public_declarations(text: str) -> list[PublicDeclaration]:
-    """Return public declarations with overload-aware normalized keys."""
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"](tess/[^>"]+)[>"]')
+
+
+def extract_public_declarations(
+    text: str,
+    *,
+    base: Context = TOP_LEVEL,
+    include_contexts: dict[str, set[Context]] | None = None,
+) -> list[PublicDeclaration]:
+    """Return public declarations with overload-aware normalized keys.
+
+    `base` is the context the text is included into: the namespace path
+    and whether that point is outside public scope. A fragment included
+    inside `tess::detail` therefore declares nothing public. When
+    `include_contexts` is given, it receives the context at each
+    `#include <tess/...>` line, keyed by the included header's
+    repository path.
+
+    Raises UnsupportedConstruct for an inline namespace in either
+    spelling, which the namespace key cannot represent.
+    """
+    base_scope, base_skipped = base
     raw_lines = text.splitlines()
     clean_lines: list[str] = []
     in_block_comment = False
@@ -222,6 +271,8 @@ def extract_public_declarations(text: str) -> list[PublicDeclaration]:
 
     declarations: list[PublicDeclaration] = []
     stack: list[tuple[str, bool]] = []
+    # Parallel to `stack`: the namespace path each entry opened, if any.
+    namespace_names: list[str | None] = []
     continuation = False
     for index, line in enumerate(clean_lines):
         stripped = line.strip()
@@ -229,6 +280,21 @@ def extract_public_declarations(text: str) -> list[PublicDeclaration]:
             continuation = stripped.endswith("\\")
             continue
         if stripped.startswith("#"):
+            include = INCLUDE_RE.match(line)
+            if include is not None and include_contexts is not None:
+                scope = "::".join(
+                    part
+                    for part in [base_scope, *namespace_names]
+                    if part
+                )
+                outside = (
+                    base_skipped
+                    or not public_surface._is_namespace_scope(stack)
+                    or public_surface._is_skipped_scope(stack)
+                )
+                include_contexts.setdefault(
+                    f"include/{include.group(1)}", set()
+                ).add((scope, outside))
             candidate = _declaration_kind_and_name(line)
             if candidate is not None:
                 kind, name = candidate
@@ -244,15 +310,24 @@ def extract_public_declarations(text: str) -> list[PublicDeclaration]:
             continuation = stripped.endswith("\\")
             continue
 
-        eligible = public_surface._is_namespace_scope(
-            stack
-        ) and not public_surface._is_skipped_scope(stack)
+        if INLINE_NAMESPACE_RE.search(line):
+            raise UnsupportedConstruct(
+                f"{index + 1}: unsupported construct: inline namespace "
+                "(the namespace key cannot represent it)"
+            )
+        eligible = (
+            not base_skipped
+            and public_surface._is_namespace_scope(stack)
+            and not public_surface._is_skipped_scope(stack)
+        )
         opened: str | None = None
         opened_skipped = False
+        opened_name: str | None = None
         namespace_match = public_surface.NAMESPACE_RE.match(line)
         candidate = _declaration_kind_and_name(line)
         if namespace_match is not None:
             opened = "namespace"
+            opened_name = namespace_match.group(1)
             parts = set(namespace_match.group(1).split("::"))
             opened_skipped = bool(
                 parts & public_surface.SKIPPED_NAMESPACE_PARTS
@@ -266,6 +341,11 @@ def extract_public_declarations(text: str) -> list[PublicDeclaration]:
                     if kind == "function"
                     else f"{kind} {name}"
                 )
+                scope = "::".join(
+                    part for part in [base_scope, *namespace_names] if part
+                )
+                if scope:
+                    signature = f"{scope} {signature}"
                 declarations.append(
                     PublicDeclaration(
                         name,
@@ -284,12 +364,16 @@ def extract_public_declarations(text: str) -> list[PublicDeclaration]:
             if char == "{":
                 if opened is not None:
                     stack.append((opened, opened_skipped))
+                    namespace_names.append(opened_name)
                     opened = None
                     opened_skipped = False
+                    opened_name = None
                 else:
                     stack.append(("other", False))
+                    namespace_names.append(None)
             elif char == "}" and stack:
                 stack.pop()
+                namespace_names.pop()
     return declarations
 
 
@@ -302,6 +386,50 @@ def extract_doxygen_symbols(text: str) -> set[str]:
     }
 
 
+def _resolve_contexts(
+    texts: dict[str, str],
+) -> tuple[dict[str, Context], list[str]]:
+    """Find the one context each covered header is included into.
+
+    A header nothing includes is read at top level. Contexts propagate
+    through fragment includes transitively, so iteration runs until no
+    header's context set changes. A header reached from more than one
+    context cannot be keyed once and is reported as unsupported.
+    """
+    contexts: dict[str, set[Context]] = {}
+    failures: list[str] = []
+    for _ in range(len(texts) + 1):
+        found: dict[str, set[Context]] = {}
+        for header, text in texts.items():
+            for base in sorted(contexts.get(header) or {TOP_LEVEL}):
+                try:
+                    extract_public_declarations(
+                        text, base=base, include_contexts=found
+                    )
+                except UnsupportedConstruct:
+                    break  # reported by the main pass
+        found = {header: found[header] for header in found if header in texts}
+        if found == contexts:
+            break
+        contexts = found
+    resolved: dict[str, Context] = {}
+    for header in texts:
+        reached = contexts.get(header) or {TOP_LEVEL}
+        if len(reached) > 1:
+            places = ", ".join(
+                f"'{scope or '<global>'}'"
+                + (" (non-public)" if skipped else "")
+                for scope, skipped in sorted(reached)
+            )
+            failures.append(
+                f"{header}: unsupported construct: included from more than "
+                f"one namespace context ({places})"
+            )
+            continue
+        resolved[header] = next(iter(reached))
+    return resolved, failures
+
+
 def check_headers(
     repo_root: Path, headers: list[str] | tuple[str, ...]
 ) -> list[str]:
@@ -310,6 +438,7 @@ def check_headers(
     by_signature: dict[
         str, list[tuple[str, PublicDeclaration]]
     ] = {}
+    texts: dict[str, str] = {}
     for header in headers:
         source = public_surface.GENERATED_HEADER_SOURCES.get(header, header)
         path = repo_root / source
@@ -318,12 +447,25 @@ def check_headers(
                 f"{header}: documentation-covered header not found"
             )
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        declarations = extract_public_declarations(text)
+        texts[header] = path.read_text(encoding="utf-8", errors="ignore")
+
+    contexts, context_failures = _resolve_contexts(texts)
+    failures.extend(context_failures)
+    for header, text in texts.items():
+        if header not in contexts:
+            continue
+        base = contexts[header]
+        try:
+            declarations = extract_public_declarations(text, base=base)
+        except UnsupportedConstruct as error:
+            failures.append(f"{header}:{error}")
+            continue
         for declaration in declarations:
             by_signature.setdefault(declaration.signature, []).append(
                 (header, declaration)
             )
+        if base[1]:
+            continue  # included where nothing it declares is public
         parsed_names = {declaration.name for declaration in declarations}
         for name in sorted(
             public_surface.extract_public_symbols(text) - parsed_names

@@ -360,6 +360,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/key-conversions.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_KEY_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running key conversion benchmark threshold checks"
@@ -378,6 +379,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/storage.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_STORAGE_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running storage benchmark threshold checks"
@@ -396,6 +398,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/block.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_BLOCK_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running block benchmark threshold checks"
@@ -414,6 +417,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/block-pipeline.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_BLOCK_PIPELINE_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running block-pipeline benchmark threshold checks"
@@ -432,6 +436,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/queued.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_QUEUED_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running queued benchmark threshold checks"
@@ -450,6 +455,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/path.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_PATH_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running path benchmark threshold checks"
@@ -468,6 +474,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/topology.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_TOPOLOGY_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running topology benchmark threshold checks"
@@ -486,6 +493,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/scheduler.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_SCHEDULER_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running scheduler benchmark threshold checks"
@@ -504,6 +512,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/residency.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_RESIDENCY_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running residency benchmark threshold checks"
@@ -522,6 +531,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/maintenance.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_MAINTENANCE_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running maintenance benchmark threshold checks"
@@ -540,6 +550,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/persistence.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_PERSISTENCE_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running persistence benchmark threshold checks"
@@ -558,6 +569,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/query.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_QUERY_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running query benchmark threshold checks"
@@ -576,6 +588,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/spatial.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_SPATIAL_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running spatial benchmark threshold checks"
@@ -641,6 +654,7 @@ if(Python3_Interpreter_FOUND)
         "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
         --results ${CMAKE_CURRENT_BINARY_DIR}/ecs.json
+        --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
         --thresholds ${TESS_ECS_BENCHMARK_THRESHOLDS}
         ${tess_ecs_optional_missing_args}
       DEPENDS tess_bench_diagnostics
@@ -661,6 +675,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/fields.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_FIELDS_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench_diagnostics
     COMMENT "Running fields benchmark threshold checks"
@@ -681,6 +696,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/render-delta.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_RENDER_DELTA_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench_diagnostics
     COMMENT "Running render_delta benchmark threshold checks"
@@ -699,6 +715,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/parallel.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_PARALLEL_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench
     COMMENT "Running parallel benchmark threshold checks"
@@ -717,6 +734,7 @@ if(Python3_Interpreter_FOUND)
       "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/benchmark_thresholds.py"
       --results ${CMAKE_CURRENT_BINARY_DIR}/diagnostics.json
+      --repetitions ${TESS_BENCHMARK_GATE_REPETITIONS}
       --thresholds ${TESS_DIAGNOSTICS_BENCHMARK_THRESHOLDS}
     DEPENDS tess_bench_diagnostics
     COMMENT "Running diagnostics benchmark threshold checks"

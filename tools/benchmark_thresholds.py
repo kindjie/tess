@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
-"""Check Google Benchmark JSON output against optional thresholds."""
+"""Check Google Benchmark JSON output against optional thresholds.
+
+Before any limit is compared, every benchmark in the results must carry
+exactly the requested number of successful repetitions: one iteration
+row per repetition index from 0 to N-1, each declaring N repetitions, a
+finite positive time, and neither error nor skip status. The gated value
+is the requested aggregate recomputed from those rows; a reported
+aggregate that disagrees with them fails the check, so an aggregate
+cannot stand in for readings that never succeeded.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import statistics
 import sys
 from pathlib import Path
 from typing import Any
@@ -19,6 +29,14 @@ class ToolError(Exception):
 # plus the annotation keys used across bench/thresholds/*.json. A typo in
 # a limit key (for example `max_cpu_tim_ns`) must fail loudly instead of
 # silently disabling the gate.
+# Aggregates a ceiling can be judged on, recomputed from the raw rows.
+AGGREGATES = {"median": statistics.median, "mean": statistics.fmean}
+
+# Relative disagreement tolerated between a reported aggregate and the
+# same aggregate recomputed from its rows. The pinned reporter prints
+# full double precision, so this only absorbs rescaling round-off.
+AGGREGATE_TOLERANCE = 1e-9
+
 ALLOWED_LIMIT_KEYS = frozenset(
     {
         "max_real_time_ns",
@@ -38,9 +56,19 @@ def main(argv: list[str] | None = None) -> int:
   parser.add_argument(
       "--aggregate",
       default="median",
+      choices=sorted(AGGREGATES),
       help=(
           "Aggregate to gate on when --benchmark_repetitions output is "
           "present (default: median)."
+      ),
+  )
+  parser.add_argument(
+      "--repetitions",
+      required=True,
+      type=int,
+      help=(
+          "Successful repetitions each benchmark must report (the "
+          "--benchmark_repetitions value the results were produced with)."
       ),
   )
   parser.add_argument(
@@ -55,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
   args = parser.parse_args(argv)
 
   try:
+    if args.repetitions < 1:
+      raise ToolError("--repetitions must be at least 1")
     results = load_json(args.results)
     thresholds = load_json(args.thresholds)
     result_entries = results.get("benchmarks")
@@ -65,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     threshold_by_name = thresholds.get("benchmarks")
     if not isinstance(threshold_by_name, dict):
       raise ToolError("thresholds 'benchmarks' must be a JSON object")
+    grouped = group_benchmarks(result_entries)
     result_by_name = select_benchmarks(result_entries, args.aggregate)
   except ToolError as error:
     print(f"benchmark_thresholds: {error}", file=sys.stderr)
@@ -102,11 +133,27 @@ def main(argv: list[str] | None = None) -> int:
     limits = threshold_by_name[name]
     if name not in valid_thresholds:
       continue
-    if limits.get("gating") is False:
+    gated_fields = [
+        field
+        for field in ("real_time", "cpu_time")
+        if limits.get(f"max_{field}_ns") is not None
+    ]
+    # An informational entry still has to have run successfully; wall
+    # time is the field every successful reading carries.
+    fields = gated_fields or ["real_time"]
+    reading_failures, readings = validate_readings(
+        name, grouped[name], args.repetitions, fields
+    )
+    if not reading_failures:
+      reading_failures = check_reported_aggregate(
+          name, result_by_name[name], readings, args.aggregate
+      )
+    failures.extend(reading_failures)
+    if reading_failures or limits.get("gating") is False:
       continue
-    benchmark = result_by_name[name]
-    failures.extend(check_limit(name, benchmark, limits, "real_time"))
-    failures.extend(check_limit(name, benchmark, limits, "cpu_time"))
+    for field in gated_fields:
+      gated = AGGREGATES[args.aggregate](readings[field])
+      failures.extend(check_limit(name, gated, limits, field))
 
   if failures:
     print("\n".join(failures), file=sys.stderr)
@@ -176,12 +223,136 @@ def base_name(benchmark: dict[str, Any]) -> str:
   return name
 
 
+def group_benchmarks(
+    benchmarks: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+  grouped: dict[str, list[dict[str, Any]]] = {}
+  for benchmark in benchmarks:
+    if not isinstance(benchmark, dict):
+      raise ToolError("results 'benchmarks' entries must be JSON objects")
+    grouped.setdefault(base_name(benchmark), []).append(benchmark)
+  return grouped
+
+
+def row_status_problem(benchmark: dict[str, Any]) -> str | None:
+  """Why a row is not a measurement, or None when it is one.
+
+  The pinned Google Benchmark JSON reporter writes a SkipWithError row
+  as `error_occurred: true` with `error_message`, and a SkipWithMessage
+  row as `skipped: true` with `skip_message`. Either marker, in either
+  form, disqualifies the row, whatever time it carries.
+  """
+  if benchmark.get("error_occurred") not in (None, False) or (
+      "error_message" in benchmark
+  ):
+    message = benchmark.get("error_message")
+    return f"reported an error: {message if message else 'no message'}"
+  if benchmark.get("skipped") not in (None, False) or (
+      "skip_message" in benchmark
+  ):
+    message = benchmark.get("skip_message")
+    return f"was skipped: {message if message else 'no message'}"
+  return None
+
+
+def validate_readings(
+    name: str,
+    entries: list[dict[str, Any]],
+    repetitions: int,
+    fields: list[str],
+) -> tuple[list[str], dict[str, list[float]]]:
+  """Validate the raw rows; return failures and per-field readings in ns.
+
+  Google Benchmark computes an aggregate over whichever repetitions
+  succeeded, so the raw rows are checked themselves. Every row must have
+  measurement status. The iteration rows must declare `repetitions`
+  repetitions, carry the distinct indices 0 to `repetitions`-1, share one
+  supported time unit, and hold a finite positive value for every judged
+  field.
+  """
+  for benchmark in entries:
+    problem = row_status_problem(benchmark)
+    if problem is not None:
+      return [f"{name}: repetition {problem}"], {}
+  raw = [entry for entry in entries if entry.get("run_type") != "aggregate"]
+  if len(raw) != repetitions:
+    return [
+        f"{name}: {len(raw)} successful repetition(s), expected {repetitions}"
+    ], {}
+  for entry in entries:
+    declared = entry.get("repetitions")
+    if isinstance(declared, bool) or declared != repetitions:
+      return [
+          f"{name}: row declares repetitions {declared!r}, expected "
+          f"{repetitions}"
+      ], {}
+  if any(entry.get("run_type") != "iteration" for entry in raw):
+    return [f"{name}: repetition rows must have run_type 'iteration'"], {}
+  indices = [entry.get("repetition_index") for entry in raw]
+  if any(
+      isinstance(index, bool) or not isinstance(index, int)
+      for index in indices
+  ) or sorted(indices) != list(range(repetitions)):
+    return [
+        f"{name}: repetition indices {indices!r} are not the distinct "
+        f"values 0 to {repetitions - 1}"
+    ], {}
+  units = {str(entry.get("time_unit")) for entry in entries}
+  if len(units) != 1:
+    return [f"{name}: repetitions mix time units {sorted(units)}"], {}
+  unit = units.pop()
+  try:
+    to_nanoseconds(1.0, unit)
+  except ValueError:
+    return [f"{name}: unsupported time_unit {unit!r}"], {}
+  readings: dict[str, list[float]] = {field: [] for field in fields}
+  for entry in raw:
+    for field in fields:
+      if not is_positive_time(entry.get(field)):
+        return [f"{name}: {field} must be a finite positive number"], {}
+      readings[field].append(to_nanoseconds(float(entry[field]), unit))
+  return [], readings
+
+
+def check_reported_aggregate(
+    name: str,
+    selected: dict[str, Any],
+    readings: dict[str, list[float]],
+    aggregate: str,
+) -> list[str]:
+  """Fail when a reported aggregate disagrees with its own rows."""
+  if selected.get("run_type") != "aggregate":
+    return []
+  for field, values in readings.items():
+    reported = selected.get(field)
+    if not is_positive_time(reported):
+      return [f"{name}: reported {aggregate} {field} is not a positive time"]
+    reported_ns = to_nanoseconds(float(reported), str(selected["time_unit"]))
+    computed = AGGREGATES[aggregate](values)
+    if not math.isclose(
+        reported_ns, computed, rel_tol=AGGREGATE_TOLERANCE, abs_tol=0.0
+    ):
+      return [
+          f"{name}: reported {aggregate} {field} {reported_ns:.3f} ns "
+          f"disagrees with its repetitions' {computed:.3f} ns"
+      ]
+  return []
+
+
+def is_positive_time(value: Any) -> bool:
+  if isinstance(value, bool):
+    return False
+  try:
+    number = float(value)
+  except (OverflowError, TypeError, ValueError):
+    return False
+  return math.isfinite(number) and number > 0
+
+
 def select_benchmarks(
     benchmarks: list[dict[str, Any]], aggregate: str
 ) -> dict[str, dict[str, Any]]:
-  grouped: dict[str, list[dict[str, Any]]] = {}
-  for benchmark in benchmarks:
-    grouped.setdefault(base_name(benchmark), []).append(benchmark)
+  grouped = group_benchmarks(benchmarks)
 
   selected: dict[str, dict[str, Any]] = {}
   for name, entries in grouped.items():
@@ -250,32 +421,22 @@ def validate_limit_entry(
 
 def check_limit(
     name: str,
-    benchmark: dict[str, Any],
+    value_ns: float,
     limits: dict[str, Any],
     field: str,
 ) -> list[str]:
+  """Compare a validated reading in nanoseconds with its ceiling."""
   limit = limits.get(f"max_{field}_ns")
   if limit is None:
     return []
-
-  value = benchmark.get(field)
-  unit = benchmark.get("time_unit")
-  if value is None or unit is None:
-    return [f"{name}: missing {field} or time_unit"]
-
+  if isinstance(limit, bool):
+    return [f"{name}: max_{field}_ns must be numeric"]
   try:
-    value_number = float(value)
     limit_number = float(limit)
   except (OverflowError, TypeError, ValueError):
-    return [f"{name}: {field} and max_{field}_ns must be numeric"]
-  if not math.isfinite(value_number) or value_number < 0:
-    return [f"{name}: {field} must be a finite non-negative number"]
+    return [f"{name}: max_{field}_ns must be numeric"]
   if not math.isfinite(limit_number) or limit_number < 0:
     return [f"{name}: max_{field}_ns must be a finite non-negative number"]
-  try:
-    value_ns = to_nanoseconds(value_number, str(unit))
-  except ValueError:
-    return [f"{name}: unsupported time_unit {unit!r}"]
   if value_ns <= limit_number:
     return []
   return [f"{name}: {field} {value_ns:.3f} ns exceeds {limit} ns"]
