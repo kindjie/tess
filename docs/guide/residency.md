@@ -22,9 +22,9 @@ is a type alias change plus handling for the sparse-only states below.
 The Tess-owned inline page-storage cost is a compile-time constant — print or
 `static_assert` `World::storage_byte_size` before deciding. It excludes any
 dynamic storage or referenced objects managed by field values. For the sparse
-branch, capacity is `byte_budget / page_byte_size` chunks: size
-the budget from the number of *simultaneously hot* chunks, not the world
-size, or the LRU will thrash.
+branch, capacity is `byte_budget / page_byte_size` chunks, clamped between
+one and the world's chunk count. Size the budget for the number of
+*simultaneously hot* chunks to avoid LRU thrashing.
 
 ## What it looks like
 

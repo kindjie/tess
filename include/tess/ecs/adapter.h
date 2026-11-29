@@ -1,6 +1,7 @@
 #pragma once
 
 #include <tess/core/assert.h>
+#include <tess/core/fail_fast.h>
 #include <tess/ecs/entity_handle.h>
 #include <tess/sim/delta_frame.h>
 #include <tess/sim/path_agent.h>
@@ -262,19 +263,21 @@ class TileOccupancyIndex {
     return erased;
   }
 
-  // erase(from) + insert(to, entity) as the movement-commit hot path,
-  // with debug asserts that `from` held `entity` and `to` was empty.
-  // Never rehashes: the net size is unchanged.
+  /** Moves a mapped entity without allocating or rehashing.
+   *  Fails fast in every build if `from` lacks the expected non-null entity.
+   *  With `TESS_ENABLE_ASSERTS`, checks that `to` is non-negative and that a
+   *  destination distinct from `from` is empty. Moving to `from` keeps its
+   *  mapping.
+   */
   void move(Coord3 from, Coord3 to, EntityHandle entity) noexcept {
-    // Same pinned domain as insert(): move() is the second write path
-    // into the table, and probe_start's fast lane combine relies on it.
+    // As in insert(), probe_start's lane combine relies on non-negative
+    // world coordinates.
     TESS_ASSERT_MSG(to.x >= 0 && to.y >= 0 && to.z >= 0,
-                    "TileOccupancyIndex stores world tiles, which are "
-                    "non-negative");
+                    "TileOccupancyIndex::move negative destination");
     const auto erased = erase(from);
-    TESS_ASSERT_MSG(erased == entity,
-                    "TileOccupancyIndex::move source held another entity");
-    static_cast<void>(erased);
+    if (erased != entity || erased.is_null()) {
+      detail::fail_fast("TileOccupancyIndex::move invalid source");
+    }
     TESS_ASSERT_MSG(entity_at(to).is_null(),
                     "TileOccupancyIndex::move destination already mapped");
     auto index = probe_start(to);

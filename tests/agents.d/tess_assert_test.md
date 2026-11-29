@@ -14,6 +14,9 @@
   content/topology/residency version exhaustion. The
   same source also proves over-budget async progress settles `Failed` rather
   than asserting.
+  Occupancy moves require a fail-fast diagnostic for invalid sources,
+  including when the index has no storage. Destination checks exercise
+  the configured assertion policy.
   `ResultChannel::value_for` is hardened the same way but is NOT covered
   here: it is a private producer hook reachable only from the friended
   execute wrappers, so no test can call it without becoming a friend.

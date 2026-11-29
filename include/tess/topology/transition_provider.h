@@ -20,27 +20,21 @@ struct SpecialTransitionCandidate {
 // A transition provider contributes EXTRA directed tile-to-tile transitions
 // to the region graph, beyond the built-in six-axis face adjacency (stairs,
 // ladders, and similar special movement for a class). The graph builders
-// enumerate a provider once per chunk and append one directed RegionPortal
+// enumerate a provider by chunk and append one directed RegionPortal
 // per transition whose endpoints both resolve to labeled regions.
 //
 // Contract:
 // - `for_each_transition(world, chunk, sink)` invokes `sink(from, to)` once
 //   per directed transition ORIGINATING in `chunk` (`from` must lie in that
 //   chunk). Bidirectional passages emit both directions, each from its own
-//   chunk's enumeration. A transition whose `from` lies outside `chunk` is
-//   SILENTLY DROPPED, in every build. Dropped rather than honored because
-//   incremental removal keys on the source's chunk, so keeping one would
-//   grow the portal set without bound and make incremental output diverge
-//   from a full rebuild; silent rather than reported because a counter for
-//   a caller bug would be public diagnostics surface. If a provider's edges
-//   go missing and routes come back unexpectedly `Unreachable`, check this
-//   first: enumerate the provider directly and confirm every `from`
-//   resolves to the chunk it was asked about.
-// - `to` must lie in the same chunk or a regular-step neighbor chunk (the six
-//   orthogonal faces, plus the two diagonal seams of an axial-hex lattice).
-//   Incremental updates re-derive portals only for dirty chunks and those
-//   neighbors, so a longer-range transition would survive, stale, past an
-//   edit to its landing chunk (asserted in debug builds).
+//   chunk's enumeration. Graph builders silently drop transitions whose
+//   `from` lies outside `chunk`, in every build.
+// - `to` must lie inside the world, in the same chunk or in a regular-step
+//   neighbor chunk (the orthogonal faces, plus the two diagonal seams of
+//   an axial-hex lattice). Graph builders silently drop other landings in
+//   every build, including in sparse missing-topology accounting.
+//   Incremental updates re-derive portals for dirty chunks and their
+//   regular-step neighbors.
 // - Enumeration must be deterministic for identical world content: the
 //   incremental-equals-full-rebuild invariant compares portal order.
 // - Transitions whose endpoints are not passable for the graph's movement
@@ -48,6 +42,20 @@ struct SpecialTransitionCandidate {
 //   world a transition landing in a NON-RESIDENT chunk marks the origin
 //   region as reaching missing topology, so reachability degrades to
 //   Indeterminate rather than a wrong Unreachable.
+//
+// Dropping both locality violations preserves incremental rebuilds. Removal
+// keys on the source chunk, so a misowned edge could accumulate on repeated
+// updates and a longer-range edge could outlive an edit to its landing chunk.
+// Silent dropping avoids adding a public diagnostics counter for provider
+// contract violations.
+//
+// If a provider edge is missing and reachability returns Unreachable,
+// enumerate the provider directly. Check that each `from` lies in the
+// enumerated chunk and that each `to` is in bounds and in that chunk or a
+// regular-step neighbor. Per-coordinate search uses `for_each_forward` and
+// `for_each_reverse` without the graph's locality filter, so the region graph
+// and `precheck_path` can report Unreachable even when tile search can use
+// the edge.
 //
 // The provider type, live object identity, and revision are stamped on the
 // graph at build time (mirroring the movement-class stamp). Empty providers

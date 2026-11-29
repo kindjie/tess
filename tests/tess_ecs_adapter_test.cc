@@ -204,6 +204,17 @@ TEST(TessEcsAdapter, OccupancyIndexInsertEraseMoveBasics) {
   EXPECT_EQ(index.entity_at(tess::Coord3{4, 0, 0}), b);
 }
 
+TEST(TessEcsAdapter, OccupancyIndexMoveToSourceKeepsMapping) {
+  tess::TileOccupancyIndex index;
+  constexpr auto tile = tess::Coord3{1, 2, 3};
+  constexpr auto entity = tess::EntityHandle{1};
+  ASSERT_TRUE(index.insert(tile, entity));
+
+  index.move(tile, tile, entity);
+  EXPECT_EQ(index.entity_at(tile), entity);
+  EXPECT_EQ(index.size(), 1u);
+}
+
 TEST(TessEcsAdapter, OccupancyIndexRejectsNullWithoutMutation) {
   tess::TileOccupancyIndex index;
 

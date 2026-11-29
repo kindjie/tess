@@ -81,7 +81,7 @@ world storage. It lives in `include/tess/block/block.h` and is exported by
   the policy is runtime but the callback type is compile-time, callbacks passed
   to this overload must accept the selected policy view type; selecting an
   invalid runtime policy value or incompatible callback/policy pair is a
-  programmer error and fails fast. Prefer
+  programmer error and fails fast with a diagnostic in every build. Prefer
   `for_each_chunk<Policy>(world, domain, fn)` or `BlockCtx<World, Policy>`
   when the policy is already known.
 - Parallel-ready ownership validation currently lives above the raw block API

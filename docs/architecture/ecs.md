@@ -65,8 +65,10 @@ lifecycle.
   already mapped to a different entity or a null entity -- uniqueness is
   structural),
   `erase(tile)` (returns the erased handle; backward-shift deletion, no
-  tombstones), `move(from, to, entity)` (the movement-commit hot path,
-  debug-asserted, never rehashes), `entity_at(tile)`, `size`, and
+  tombstones), `move(from, to, entity)` (the movement-commit hot path, which
+  never rehashes and fails fast if the source lacks the expected non-null
+  entity; destination preconditions are checked with `TESS_ENABLE_ASSERTS`),
+  `entity_at(tile)`, `size`, and
   `clear`. Steady state performs no allocation; growth beyond the
   reserved capacity rehashes as a setup-time event. Box/radius queries
   and per-chunk buckets are outside this index's scope: an

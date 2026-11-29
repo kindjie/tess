@@ -153,7 +153,8 @@ out-of-bounds input.
 subset of a bounded shape, so a world spanning trillions of chunks costs only
 its residency budget rather than `chunk_count` pages. It is constructed with a
 `tess::ResidencyConfig{byte_budget}`; the resident capacity is
-`byte_budget / page_byte_size` (at least one chunk). These byte counts cover
+`byte_budget / page_byte_size`, clamped between one page and the world's
+chunk count. These byte counts cover
 Tess-owned inline page storage, not dynamic storage or referenced objects a
 field value manages. Construction allocates the fixed slot pool and directory
 once and never reallocates them.

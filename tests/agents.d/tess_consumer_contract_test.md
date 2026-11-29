@@ -10,7 +10,8 @@
   then compares tess's own identity facilities (`tag_identity`,
   `planned_world_stamp`) across translation units — a per-unit static
   would corrupt anything using them as cache keys and is invisible to
-  a single-unit test. Companion build-only targets:
+  a single-unit test. A distinct tag must have a different token.
+  Companion build-only targets:
   `tess_verify_interface_header_sets` (every public header compiled
   standalone; implementation fragments excluded because they `#error`
   outside their owning header) and `tess_contract_cells` (the

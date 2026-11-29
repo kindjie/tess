@@ -6,6 +6,8 @@
   are enabled, so only this cell distinguishes them; it is where those
   tests actually have teeth. The `TESS_ENABLE_ASSERTS` half of the file
   compiles out here.
+- The occupancy move source test exercises unconditional failure with
+  assertions disabled.
 - It also owns the only observable half of `IntentPayloadView::as<T>`'s
   release contract. The `#else` branch asserts that a wrong-type or
   unbound read falls back to an empty span rather than reinterpreting the

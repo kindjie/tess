@@ -120,6 +120,36 @@ TEST(TessAssertDeathTest, TileKeyRejectsCoordinateOutsideShape) {
 // back to an assert-gated check fails here rather than passing quietly.
 using TessFailFastDeathTest = ::testing::Test;
 
+TEST(TessFailFastDeathTest, OccupancyMoveRejectsInvalidSource) {
+  tess::TileOccupancyIndex index;
+  constexpr auto from = tess::Coord3{0, 0, 0};
+  constexpr auto to = tess::Coord3{1, 0, 0};
+  constexpr auto entity = tess::EntityHandle{1};
+  constexpr auto message = "tess: TileOccupancyIndex::move invalid source";
+  EXPECT_DEATH(index.move(from, to, entity), message);
+  EXPECT_DEATH(index.move(from, to, tess::kNullEntityHandle), message);
+  ASSERT_TRUE(index.insert(from, tess::EntityHandle{2}));
+  EXPECT_DEATH(index.move(from, to, entity), message);
+}
+
+#if TESS_ENABLE_ASSERTS
+TEST(TessFailFastDeathTest, OccupancyMoveRejectsInvalidDestination) {
+  tess::TileOccupancyIndex index;
+  constexpr auto from = tess::Coord3{0, 0, 0};
+  constexpr auto to = tess::Coord3{1, 0, 0};
+  constexpr auto entity = tess::EntityHandle{1};
+  ASSERT_TRUE(index.insert(from, entity));
+  ASSERT_TRUE(index.insert(to, tess::EntityHandle{2}));
+  EXPECT_DEATH(index.move(from, to, entity),
+               "tess assertion failed: TileOccupancyIndex::move destination "
+               "already mapped");
+  constexpr auto negative = tess::Coord3{-1, 0, 0};
+  EXPECT_DEATH(index.move(from, negative, entity),
+               "tess assertion failed: TileOccupancyIndex::move negative "
+               "destination");
+}
+#endif  // TESS_ENABLE_ASSERTS
+
 TEST(TessFailFastDeathTest, ScheduleTaskStatsRejectsUnknownId) {
   tess::Schedule schedule;
   // Empty schedule: id 0 names no task. The old form returned a

@@ -1357,7 +1357,7 @@ add_executable(tess_assert_test tess_assert_test.cc)
 target_link_libraries(tess_assert_test PRIVATE tess::tess GTest::gtest_main)
 tess_apply_project_options(tess_assert_test)
 
-tess_discover_tests(tess_assert_test LABELS core path sim storage)
+tess_discover_tests(tess_assert_test LABELS core ecs path sim storage)
 
 # The same source with assertions compiled out. Three preconditions in this
 # file were TESS_ASSERT and are now unconditional fail_fast checks; with
@@ -1379,7 +1379,7 @@ tess_apply_project_options(tess_assert_ndebug_test)
 tess_discover_tests(
   tess_assert_ndebug_test
   PREFIX ndebug.
-  LABELS core path sim storage
+  LABELS core ecs path sim storage
 )
 
 add_executable(tess_diagnostics_default_test tess_diagnostics_default_test.cc)

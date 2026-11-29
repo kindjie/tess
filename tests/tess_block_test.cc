@@ -562,7 +562,7 @@ TEST(TessBlock, RuntimeInvalidWritePolicyFailsFast) {
             // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
             static_cast<tess::WritePolicy>(255), [](auto) {});
       },
-      ".*");
+      "tess: invalid WritePolicy");
 }
 
 TEST(TessBlock, RuntimeUniqueWritePoliciesDispatchMutableViews) {

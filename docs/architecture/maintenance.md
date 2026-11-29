@@ -187,6 +187,9 @@ explicit flush, and checked shutdown against only stable spellings.
 Queued backends allocate their pointer ring only during construction. A task
 must outlive its scheduler or a completed `flush()`. Destroying a scheduler
 with pending tasks drops the non-owning pointers without executing them.
+`has_pending()` includes queued tasks and the task claimed by a drain
+until it completes or throws. Claiming publishes the running state under
+the same lock that removes the task from the queue.
 Capacity exhaustion returns false; the authoritative dirty signal must remain
 set so the caller can retry. Tasks inspect content versions or dirty masks,
 clear only the state they actually rebuilt, and may schedule follow-up work
@@ -207,7 +210,9 @@ completes before publication or is rejected. Scheduling and draining are
 rejected before sealing, and post-seal registration is rejected. The registry
 stores non-owning pointers, so registered tasks must outlive the scheduler or
 a completed `flush()`. Destroying the scheduler drops pending bits without
-executing tasks. Allocation-sensitive callers must warm every producer and
+executing tasks. `has_pending()` includes outstanding tasks in a word
+claimed by the drain, including the one currently executing.
+Allocation-sensitive callers must warm every producer and
 drain thread with a successful schedule or task execution before entering the
 measured or allocation-prohibited region; `seal()` warms no thread. A thrown
 task consumes only its own claimed bit; other claimed or concurrently scheduled

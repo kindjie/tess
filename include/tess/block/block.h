@@ -628,11 +628,6 @@ constexpr void for_each_chunk_policy_view(World& world, ChunkDomain domain,
     // callback that only accepts ReadOnly, even though that callback is valid
     // whenever the runtime policy selects ReadOnly and this branch is not
     // reached.
-    //
-    // It was `assert(false)` plus a bare std::abort(). That honoured
-    // NDEBUG but not TESS_ENABLE_ASSERTS, so a consumer following
-    // docs/integration-policy.md got no check at all, and the abort
-    // carried no message. fail_fast always checks and always says why.
     fail_fast("callback cannot accept the selected block policy view");
   }
 }
@@ -640,10 +635,11 @@ constexpr void for_each_chunk_policy_view(World& world, ChunkDomain domain,
 }  // namespace detail
 
 template <typename World, typename Fn>
-/** Invokes a callback for every chunk using a runtime-selected policy. */
+/** Invokes a callback for every chunk using a runtime-selected policy.
+ *  Invalid policies and incompatible callbacks fail fast with a diagnostic.
+ */
 constexpr void for_each_chunk(World& world, ChunkDomain domain,
                               WritePolicy policy, Fn&& fn) {
-  assert(is_valid_write_policy(policy));
   switch (policy) {
     case WritePolicy::ReadOnly:
       detail::for_each_chunk_policy_view<WritePolicy::ReadOnly>(
@@ -662,7 +658,7 @@ constexpr void for_each_chunk(World& world, ChunkDomain domain,
           world, domain, std::forward<Fn>(fn));
       return;
   }
-  std::abort();
+  detail::fail_fast("invalid WritePolicy");
 }
 
 }  // namespace tess

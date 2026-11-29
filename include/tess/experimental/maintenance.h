@@ -108,6 +108,18 @@ class MaintenanceScheduler {
 
 namespace detail {
 
+template <typename Word>
+[[nodiscard]] constexpr auto maintenance_task_hash(Word value) noexcept
+    -> Word {
+  value >>= 3u;
+  value ^= value >> 17u;
+  if constexpr (sizeof(Word) >= sizeof(std::uint64_t)) {
+    return value * Word{0x9e3779b97f4a7c15ULL};
+  } else {
+    return value * Word{0x9e3779b9U};
+  }
+}
+
 class MetricsStore {
  public:
   void record_schedule() noexcept {
@@ -256,14 +268,8 @@ class PendingTaskIndex {
 
   [[nodiscard]] auto home(const MaintenanceTask& task) const noexcept
       -> std::size_t {
-    auto value = reinterpret_cast<std::uintptr_t>(&task);
-    value >>= 3u;
-    value ^= value >> 17u;
-    if constexpr (sizeof(value) >= sizeof(std::uint64_t)) {
-      value *= std::uintptr_t{0x9e3779b97f4a7c15ULL};
-    } else {
-      value *= std::uintptr_t{0x9e3779b9U};
-    }
+    const auto value =
+        maintenance_task_hash(reinterpret_cast<std::uintptr_t>(&task));
     return static_cast<std::size_t>(value) % buckets_.size();
   }
 
@@ -330,11 +336,7 @@ class QueuedScheduler : public MaintenanceScheduler {
       accounting_->counters.offered_work_units += budget.remaining();
     }
     while (budget.remaining() != 0) {
-      auto entry = detail::QueuedMaintenanceEntry{};
-      {
-        const auto queue_lock = std::scoped_lock{queue_mutex_};
-        entry = pop_pending();
-      }
+      const auto entry = claim_pending();
       if (entry.task == nullptr) {
         return true;
       }
@@ -351,11 +353,7 @@ class QueuedScheduler : public MaintenanceScheduler {
     // is not a meaningful workload measurement.
     auto budget = MaintenanceBudget{};
     for (;;) {
-      auto entry = detail::QueuedMaintenanceEntry{};
-      {
-        const auto queue_lock = std::scoped_lock{queue_mutex_};
-        entry = pop_pending();
-      }
+      const auto entry = claim_pending();
       if (entry.task == nullptr) {
         return true;
       }
@@ -414,18 +412,25 @@ class QueuedScheduler : public MaintenanceScheduler {
   }
 
  private:
-  [[nodiscard]] auto run_task(detail::QueuedMaintenanceEntry entry,
-                              MaintenanceBudget& budget) -> bool {
-    auto& task = *entry.task;
-    metrics_.record_execution();
-    const auto before = budget.remaining();
-    {
-      const auto lock = std::scoped_lock{queue_mutex_};
+  // Publish the in-flight task in the same critical section that removes
+  // it from the queue so pending and flow observations always account for it.
+  [[nodiscard]] auto claim_pending() -> QueuedMaintenanceEntry {
+    const auto lock = std::scoped_lock{queue_mutex_};
+    const auto entry = pop_pending();
+    if (entry.task != nullptr) {
       running_thread_ = std::this_thread::get_id();
       running_task_scheduled_ = false;
       running_active_ = true;
       running_admitted_tick_ = entry.admitted_tick;
     }
+    return entry;
+  }
+
+  [[nodiscard]] auto run_task(detail::QueuedMaintenanceEntry entry,
+                              MaintenanceBudget& budget) -> bool {
+    auto& task = *entry.task;
+    metrics_.record_execution();
+    const auto before = budget.remaining();
 #if TESS_HAS_EXCEPTIONS
     try {
       task.run(budget);
@@ -771,12 +776,18 @@ class DirtyBitScheduler final : public MaintenanceScheduler {
   }
 
   [[nodiscard]] auto has_pending() const noexcept -> bool override {
+    const auto generation = claim_generation_.load(std::memory_order_acquire);
+    if ((generation & 1u) != 0) {
+      return true;
+    }
     for (const auto& word : pending_) {
       if (word.load(std::memory_order_acquire) != 0) {
         return true;
       }
     }
-    return false;
+    // A claim can span the scan, including restoring work to a word
+    // already scanned. Any generation change witnesses work in flight.
+    return claim_generation_.load(std::memory_order_acquire) != generation;
   }
 
  private:
@@ -803,14 +814,8 @@ class DirtyBitScheduler final : public MaintenanceScheduler {
 
   [[nodiscard]] auto home(const MaintenanceTask& task) const noexcept
       -> std::size_t {
-    auto value = reinterpret_cast<std::uintptr_t>(&task);
-    value >>= 3u;
-    value ^= value >> 17u;
-    if constexpr (sizeof(value) >= sizeof(std::uint64_t)) {
-      value *= std::uintptr_t{0x9e3779b97f4a7c15ULL};
-    } else {
-      value *= std::uintptr_t{0x9e3779b9U};
-    }
+    const auto value =
+        detail::maintenance_task_hash(reinterpret_cast<std::uintptr_t>(&task));
     return static_cast<std::size_t>(value) % registrations_.size();
   }
 
@@ -838,43 +843,48 @@ class DirtyBitScheduler final : public MaintenanceScheduler {
   }
 
   [[nodiscard]] auto drain(MaintenanceBudget& budget) -> bool {
+    struct ClaimedWord {
+      std::atomic<std::uint64_t>& pending;
+      std::atomic<std::uint64_t>& generation;
+      std::uint64_t idle_generation;
+      std::uint64_t bits;
+
+      ~ClaimedWord() {
+        if (bits != 0) {
+          pending.fetch_or(bits, std::memory_order_release);
+        }
+        generation.store(idle_generation, std::memory_order_release);
+      }
+    };
+
+    // Only the serialized drain writes the generation. Odd values mark an
+    // active claim. If a pending query sees the word cleared by the
+    // exchange, its acquire load also sees this claim's publication.
+    auto idle_generation = claim_generation_.load(std::memory_order_relaxed);
     for (;;) {
       auto executed = false;
       for (std::size_t word_index = 0; word_index < pending_.size();
            ++word_index) {
-        auto word = pending_[word_index].exchange(0, std::memory_order_acquire);
-        while (word != 0) {
+        auto& pending = pending_[word_index];
+        if (pending.load(std::memory_order_relaxed) == 0) {
+          continue;
+        }
+        claim_generation_.store(idle_generation + 1, std::memory_order_relaxed);
+        idle_generation += 2;
+        auto word = ClaimedWord{pending, claim_generation_, idle_generation,
+                                pending.exchange(0, std::memory_order_acq_rel)};
+        while (word.bits != 0) {
           if (budget.remaining() == 0) {
-            pending_[word_index].fetch_or(word, std::memory_order_release);
             return true;
           }
-          const auto bit = static_cast<std::size_t>(std::countr_zero(word));
+          const auto bit =
+              static_cast<std::size_t>(std::countr_zero(word.bits));
           const auto index = word_index * 64u + bit;
-          const auto mask = std::uint64_t{1} << bit;
-          word &= ~mask;
+          word.bits &= word.bits - 1;
           executed = true;
-#if TESS_HAS_EXCEPTIONS
-          try {
-            if (!run_task(*tasks_[index], budget)) {
-              if (word != 0) {
-                pending_[word_index].fetch_or(word, std::memory_order_release);
-              }
-              return false;
-            }
-          } catch (...) {
-            if (word != 0) {
-              pending_[word_index].fetch_or(word, std::memory_order_release);
-            }
-            throw;
-          }
-#else
           if (!run_task(*tasks_[index], budget)) {
-            if (word != 0) {
-              pending_[word_index].fetch_or(word, std::memory_order_release);
-            }
             return false;
           }
-#endif
         }
       }
       if (!executed) {
@@ -906,6 +916,7 @@ class DirtyBitScheduler final : public MaintenanceScheduler {
   std::vector<MaintenanceTask*> tasks_;
   std::vector<Registration> registrations_;
   std::vector<std::atomic<std::uint64_t>> pending_;
+  std::atomic<std::uint64_t> claim_generation_ = 0;
   std::size_t registered_ = 0;
   std::atomic<bool> sealed_ = false;
   bool running_task_scheduled_ = false;

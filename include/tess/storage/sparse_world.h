@@ -189,8 +189,7 @@ class World<Shape, Schema, SparseResident> {
    * Allocates fixed-capacity storage from `config` without materializing
    * chunks.
    *
-   * Capacity is clamped to at least one page, even when the byte budget is
-   * smaller than `page_byte_size`.
+   * Capacity is clamped between one page and the world's chunk count.
    */
   explicit World(ResidencyConfig config)
       : byte_budget_(config.byte_budget),
@@ -789,9 +788,13 @@ class World<Shape, Schema, SparseResident> {
       std::size_t byte_budget) noexcept {
     if constexpr (page_byte_size == 0) {
       return 1;
+    } else {
+      const auto count = byte_budget / page_byte_size;
+      if (count > chunk_count) {
+        return static_cast<std::size_t>(chunk_count);
+      }
+      return count == 0 ? 1 : count;
     }
-    const auto count = byte_budget / page_byte_size;
-    return count < 1 ? 1 : count;
   }
 
   // Reads a dense 4-byte mask column by resident slot instead of streaming

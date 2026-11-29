@@ -352,15 +352,15 @@ six-axis face adjacency (stairs, ladders, and similar special movement).
 `build_region_graph` and `update_region_graph` take an optional trailing
 provider (default `AdjacentTransitions`, which contributes nothing and is
 byte-identical to the providerless build). The builders enumerate a provider
-once per chunk (`for_each_transition(world, chunk, sink)`, `from` inside the
+by chunk (`for_each_transition(world, chunk, sink)`, `from` inside the
 chunk) and append one directed `RegionPortal` per transition whose endpoints
 both resolve to labeled regions — so provider edges are automatically
 per-class, and a bidirectional passage emits each direction from its own
-chunk. The landing tile must lie in the same chunk or a regular-step neighbor
-chunk (asserted in debug builds): that means six face neighbors for orthogonal
-lattices and also the two diagonal chunk seams for axial hexes. Incremental
-updates re-derive portals over that same neighborhood, so a longer-range
-transition would survive, stale, past an edit to its landing chunk. The
+chunk. The landing tile must lie inside the world, in the same chunk or in
+a regular-step neighbor chunk. This includes the orthogonal faces and the
+two diagonal chunk seams for axial hexes. Graph builders silently drop
+transitions with a misowned source or an out-of-range landing in every
+build. Incremental updates re-derive portals over that same neighborhood. The
 provider type, live stateful object identity, and revision are stamped like the
 movement class (`matches_provider`). Empty providers use a null instance and
 revision zero. A stateful provider must remain at an address-stable location while the
@@ -369,9 +369,9 @@ graph can be reused, expose
 whenever its emitted edge set can change; `update_region_graph` falls back to
 a full rebuild when any provider stamp changes. Clear the graph before ending
 the provider's lifetime so placement-new address reuse cannot recreate the
-same instance/revision stamp. On a sparse world, a provider transition landing
-in a non-resident
-chunk marks its origin region as reaching missing topology, so reachability
+same instance/revision stamp. On a sparse world, an eligible provider
+transition landing in a non-resident chunk marks its origin region as
+reaching missing topology, so reachability
 degrades to `Indeterminate` rather than a wrong `Unreachable`; that
 reaches-missing pass re-enumerates every resident chunk's provider
 transitions after each build or incremental update (index flags are
@@ -382,7 +382,11 @@ Exact forward search additionally requires
 `ForwardTransitionProviderFor<P, World>` and allocation-free
 `for_each_forward(world, origin, sink)` enumeration. Reverse fields require
 `ReverseTransitionProviderFor<P, World>` and
-`for_each_reverse(world, target, sink)`. The resolved reverse model checks that
+`for_each_reverse(world, target, sink)`. The chunk-neighborhood rule is
+enforced by graph construction. A provider that violates it can get
+`Unreachable` from the region graph and `precheck_path` even when tile
+search can use the edge through per-coordinate enumeration. The resolved
+reverse model checks that
 the forward destination `target` is resident and passable before enumerating
 its predecessors, so direct external use has the same legality as forward
 enumeration instead of relying on a field builder's seed/frontier invariant.
@@ -432,7 +436,8 @@ paths instead of depending on speculative traits.
 
 This slice does not implement a dirty rebuild queue. The portal graph stores directed
 portals only; incremental updates require the caller to supply the dirty
-chunk set, and provider transitions must stay within face-neighbor range.
+chunk set, and provider transitions must stay within regular-step neighbor
+range.
 
 ### Field edits do not make a graph stale
 
