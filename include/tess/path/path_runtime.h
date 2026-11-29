@@ -184,9 +184,10 @@ struct PathRuntimeStats {
  * Bind one runtime to one world. Cache fingerprints describe world content,
  * not object identity, so sharing a runtime between worlds with matching
  * content-version counters can serve stale routes. Results and their
- * `PathView` data
- * are borrowed from runtime-owned buffers and are invalidated by the next
- * process call or `clear_requests()`.
+ * `PathView` data are borrowed from runtime-owned buffers and are invalidated
+ * by the next process call or `clear_requests()`. A `reserve_*()` call that
+ * grows those buffers also invalidates spans and results obtained earlier;
+ * the published batch itself stays valid and can be fetched again.
  *
  * Submission and processing may allocate unless the matching `reserve_*()`
  * methods have provisioned sufficient capacity. The runtime is not internally
@@ -196,7 +197,10 @@ struct PathRuntimeStats {
  */
 class PathRequestRuntime {
  public:
-  /** Reserves request/result batch storage to reduce later allocations. */
+  /**
+   * Reserves request/result batch storage to reduce later allocations.
+   * Growth invalidates spans borrowed from `requests()` and `results()`.
+   */
   void reserve_requests(std::size_t count) {
     requests_.reserve(count);
     results_.reserve(count);
@@ -212,9 +216,20 @@ class PathRequestRuntime {
     unit_field_goals_.reserve(1);
   }
 
-  /** Reserves result and cache path-node storage. */
+  /**
+   * Reserves result and cache path-node storage.
+   * Growth moves the published paths: results fetched afterwards view the
+   * new storage, while a `PathResult` copied earlier must be fetched again.
+   */
   void reserve_path_nodes(std::size_t count) {
-    paths_.reserve(count);
+    if (count > paths_.capacity()) {
+      paths_.reserve(count);
+      // Rebind before any later reserve can throw, so the published batch
+      // never views the released block.
+      if (results_published_) {
+        refresh_result_spans();
+      }
+    }
     unit_route_cache_.reserve_path_nodes(count);
     unit_field_scratch_.reserve_nodes(count);
     unit_field_product_.reserve_nodes(count);
@@ -303,14 +318,16 @@ class PathRequestRuntime {
   }
 
   /**
-   * Borrows submitted requests until the next submission or clear operation.
+   * Borrows submitted requests until the next submission, clear operation,
+   * or growing `reserve_requests()`.
    */
   [[nodiscard]] auto requests() const noexcept -> std::span<const PathRequest> {
     return requests_;
   }
 
   /**
-   * Borrows the current result array until the next process or clear operation.
+   * Borrows the current result array until the next process or clear
+   * operation, or a growing `reserve_requests()`.
    */
   [[nodiscard]] auto results() const noexcept -> std::span<const PathResult> {
     return results_published_ ? std::span<const PathResult>{results_}
@@ -425,8 +442,9 @@ class PathRequestRuntime {
    * movement class degrades to no pruning rather than rejecting a valid path.
    * The runtime binds its unit caches to `ClassOrTag`; changing class clears
    * those caches. The returned span and every result path are borrowed and are
-   * invalidated by the next process or clear operation. Processing may allocate
-   * unless all relevant runtime and cache capacities were reserved.
+   * invalidated by the next process or clear operation, or by a growing
+   * reserve as the class comment describes. Processing may allocate unless all
+   * relevant runtime and cache capacities were reserved.
    */
   template <typename World, typename ClassOrTag>
   [[nodiscard]] auto process_unit_cached(

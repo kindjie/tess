@@ -524,8 +524,10 @@ class UnitRouteCache {
     ++revalidations_;
     for (std::size_t i = 0; i < entry.dep_count; ++i) {
       const auto& dep = deps_[entry.dep_offset + i];
-      if (world.meta(ChunkKey{dep.key}).content_version !=
-          dep.content_version) {
+      // The checked lookup also retires an entry stored for another world
+      // whose keys this one does not contain.
+      const auto* meta = world.try_meta(ChunkKey{dep.key});
+      if (meta == nullptr || meta->content_version != dep.content_version) {
         retire(entry);
         return false;
       }

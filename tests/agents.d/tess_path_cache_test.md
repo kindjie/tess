@@ -6,3 +6,12 @@
   statistics for a safe retry. Route suffix lookup deliberately retains the
   pre-index first-stored-entry behavior; cap breaches invalidate the whole
   cache, but one oversized route is skipped without disturbing residents.
+- The search-scratch growth case lives here because this binary links the
+  allocation-failure injector. Its wall leaves one gap so the query skips the
+  straight-line fast paths and reaches the node arrays. Each failure ordinal
+  uses a fresh scratch and then retries on that same scratch.
+- The interrupted-build case also lives here for the injector. It reserves
+  the search scratch so that the later failure ordinals land in dependency
+  capture, and its route crosses four chunks so that capture grows its
+  storage more than once; a single-chunk route would leave an empty, already
+  invalid dependency set and hide a status published too early.

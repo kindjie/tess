@@ -619,10 +619,13 @@ template <typename World, typename Tag>
   const auto node_count = space.capacity_hint();
   if (scratch.state_.size() != node_count) {
     TESS_DIAG_EVENT(path_initialize);
+    // state_ is the readiness marker for all four arrays: empty it first and
+    // size it last, so a failed allocation leaves the scratch unready.
+    scratch.state_.clear();
     scratch.generation_.assign(node_count, 0);
-    scratch.state_.assign(node_count, unseen);
     scratch.g_.assign(node_count, infinite_cost);
     scratch.parent_.assign(node_count, no_parent);
+    scratch.state_.assign(node_count, unseen);
   }
 
   const auto start = detail::tile_index<Shape>(request.start);
@@ -1009,10 +1012,13 @@ template <typename World, typename Class, typename Provider>
   const auto node_count = space.capacity_hint();
   if (scratch.state_.size() != node_count) {
     TESS_DIAG_EVENT(path_initialize);
+    // state_ is the readiness marker for all four arrays: empty it first and
+    // size it last, so a failed allocation leaves the scratch unready.
+    scratch.state_.clear();
     scratch.generation_.assign(node_count, 0);
-    scratch.state_.assign(node_count, unseen);
     scratch.g_.assign(node_count, infinite_cost);
     scratch.parent_.assign(node_count, no_parent);
+    scratch.state_.assign(node_count, unseen);
   }
 
   const auto start_offset = space.offset(start);

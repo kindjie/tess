@@ -78,7 +78,6 @@ template <typename World, typename Class, std::uint32_t MaxCost>
 
   const auto goal_offset = space.offset(goal_index);
   scratch.goal_ = goal;
-  scratch.has_goal_ = true;
   scratch.template stamp_model<Model>();
   scratch.stamp_residency(world);
   scratch.distance_[goal_offset] = 0;
@@ -311,6 +310,7 @@ template <typename World, typename Class, typename Provider>
   if (!scratch.has_goal_ || scratch.goal_ != request.goal ||
       !scratch.template model_matches<Model>(
           model, detail::transition_provider_instance_identity(provider)) ||
+      !scratch.sized_for(world) ||
       (verify_residency && !scratch.residency_matches(world))) {
     return make_result(PathStatus::NotComputed, 0, 0, 0, scratch.path_);
   }
@@ -433,7 +433,8 @@ template <typename World, typename Class>
 /// Reconstructs a minimum-cost path through the last matching weighted field.
 ///
 /// The returned path borrows `scratch` until its next mutation. A mismatched
-/// goal or sparse residency snapshot returns `NotComputed`; an unreached start
+/// goal, model, node layout, node-array size, or sparse residency snapshot, or
+/// a build that did not finish, returns `NotComputed`; an unreached start
 /// preserves an indeterminate sparse build.
 template <typename World, typename Class>
 [[nodiscard]] auto weighted_distance_field_path(const World& world,

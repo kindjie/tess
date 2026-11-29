@@ -113,6 +113,33 @@ struct ThrowingDiagonalProvider {
   }
 };
 
+// Offers the start a direct edge to the goal at a high cost, then fails while
+// the reverse flood expands a tile on the cheaper regular route. The start
+// therefore holds a tentative, non-optimal label when the build is abandoned.
+struct InterruptingShortcutProvider {
+  static constexpr auto start = tess::Coord3{3, 0, 0};
+  static constexpr auto goal = tess::Coord3{0, 0, 0};
+  [[maybe_unused]] static constexpr std::uint32_t maximum_transition_cost = 50;
+
+  template <typename WorldType, typename Sink>
+  void for_each_forward(const WorldType&, tess::Coord3 from,
+                        Sink&& sink) const {
+    if (from == start) {
+      sink(tess::SpecialTransitionCandidate{.to = goal, .cost = 50});
+    }
+  }
+
+  template <typename WorldType, typename Sink>
+  void for_each_reverse(const WorldType&, tess::Coord3 to, Sink&& sink) const {
+    if (to == goal) {
+      sink(tess::SpecialTransitionCandidate{.to = start, .cost = 50});
+    }
+    if (to == tess::Coord3{1, 0, 0}) {
+      throw std::runtime_error("provider failed during the flood");
+    }
+  }
+};
+
 struct RevisionRestartProvider {
   bool enabled = false;
   std::uint64_t revision = 0;
@@ -358,6 +385,182 @@ TEST(TessPathMovementClass, ChangedWorldCannotPublishInconsistentFieldPaths) {
   EXPECT_TRUE(weighted.path.empty());
 }
 
+// A dense field's node arrays are sized and indexed by the shape that built
+// it. The first read of each pair stays inside the built arrays, so a reader
+// that skips the shape check fails that assertion instead of indexing past
+// them.
+TEST(TessPathMovementClass, DenseFieldScratchRejectsAnotherShape) {
+  using SmallShape =
+      tess::Shape<tess::Extent3{2, 1, 1}, tess::Extent3{2, 1, 1}>;
+  using LargeShape =
+      tess::Shape<tess::Extent3{4, 1, 1}, tess::Extent3{4, 1, 1}>;
+  using Small = tess::AlwaysResidentWorld<SmallShape, Schema>;
+  using Large = tess::AlwaysResidentWorld<LargeShape, Schema>;
+  Small small;
+  Large large;
+  const auto open = [](auto& world) {
+    auto& page = world.chunk(tess::ChunkKey{0});
+    std::ranges::fill(page.template field_span<PassableTag>(), true);
+    std::ranges::fill(page.template field_span<CostTag>(), 1u);
+  };
+  open(small);
+  open(large);
+  constexpr auto goal = tess::Coord3{0, 0, 0};
+  constexpr auto inside = tess::PathRequest{{1, 0, 0}, goal};
+  constexpr auto beyond = tess::PathRequest{{3, 0, 0}, goal};
+  tess::DistanceFieldScratch scratch;
+
+  ASSERT_EQ(
+      (tess::build_distance_field<Small, PassableTag>(small, goal, scratch))
+          .status,
+      tess::PathStatus::Found);
+  ASSERT_EQ(
+      (tess::distance_field_path<Large, PassableTag>(large, inside, scratch))
+          .status,
+      tess::PathStatus::NotComputed);
+  EXPECT_EQ(
+      (tess::distance_field_path<Large, PassableTag>(large, beyond, scratch))
+          .status,
+      tess::PathStatus::NotComputed);
+  EXPECT_EQ(
+      (tess::distance_field_path<Small, PassableTag>(small, inside, scratch))
+          .status,
+      tess::PathStatus::Found);
+
+  ASSERT_EQ((tess::build_weighted_distance_field<Small, DefaultClass>(
+                 small, goal, scratch))
+                .status,
+            tess::PathStatus::Found);
+  ASSERT_EQ((tess::weighted_distance_field_path<Large, DefaultClass>(
+                 large, inside, scratch))
+                .status,
+            tess::PathStatus::NotComputed);
+  EXPECT_EQ((tess::weighted_distance_field_path<Large, DefaultClass>(
+                 large, beyond, scratch))
+                .status,
+            tess::PathStatus::NotComputed);
+  EXPECT_EQ((tess::weighted_distance_field_path<Small, DefaultClass>(
+                 small, inside, scratch))
+                .status,
+            tess::PathStatus::Found);
+}
+
+template <typename SparseWorldType>
+void load_open_chunk(SparseWorldType& world, tess::ChunkCoord3 chunk) {
+  using Shape = typename SparseWorldType::shape_type;
+  const auto key = tess::chunk_key<Shape>(chunk);
+  ASSERT_TRUE(world.ensure_resident(key).generation.valid());
+  auto& page = world.chunk(key);
+  std::ranges::fill(page.template field_span<PassableTag>(), true);
+  std::ranges::fill(page.template field_span<CostTag>(), 1u);
+}
+
+// A sparse build sizes the node arrays by residency capacity, not by the
+// shape. A dense world of the same shape needs the whole tile count, so the
+// readers must compare sizes before indexing. The first read of each pair
+// names a tile whose dense index lies inside the one-page arrays, so a
+// reader without the check fails that assertion instead of reading past
+// them.
+TEST(TessPathMovementClass, SparseBuiltFieldScratchRejectsDenseWorld) {
+  using Shape = tess::Shape<tess::Extent3{16, 16, 1}, tess::Extent3{4, 4, 1}>;
+  using Sparse = tess::SparseResidentWorld<Shape, Schema>;
+  using Dense = tess::AlwaysResidentWorld<Shape, Schema>;
+  Sparse sparse{tess::ResidencyConfig{Sparse::page_byte_size}};
+  load_open_chunk(sparse, {0, 0, 0});
+  Dense dense;
+  for (auto& page : dense.chunks()) {
+    std::ranges::fill(page.template field_span<PassableTag>(), true);
+    std::ranges::fill(page.template field_span<CostTag>(), 1u);
+  }
+  constexpr auto goal = tess::Coord3{0, 0, 0};
+  constexpr auto inside = tess::PathRequest{{3, 3, 0}, goal};
+  constexpr auto beyond = tess::PathRequest{{15, 15, 0}, goal};
+  constexpr auto policy = tess::MissingChunkPolicy::AssumeImpassable;
+  tess::DistanceFieldScratch scratch;
+
+  ASSERT_EQ((tess::build_distance_field<Sparse, PassableTag>(sparse, goal,
+                                                             scratch, policy))
+                .status,
+            tess::PathStatus::Found);
+  ASSERT_EQ(
+      (tess::distance_field_path<Dense, PassableTag>(dense, inside, scratch))
+          .status,
+      tess::PathStatus::NotComputed);
+  EXPECT_EQ(
+      (tess::distance_field_path<Dense, PassableTag>(dense, beyond, scratch))
+          .status,
+      tess::PathStatus::NotComputed);
+  EXPECT_EQ(
+      (tess::distance_field_path<Sparse, PassableTag>(sparse, inside, scratch))
+          .status,
+      tess::PathStatus::Found);
+
+  ASSERT_EQ((tess::build_weighted_distance_field<Sparse, DefaultClass>(
+                 sparse, goal, scratch, policy))
+                .status,
+            tess::PathStatus::Found);
+  ASSERT_EQ((tess::weighted_distance_field_path<Dense, DefaultClass>(
+                 dense, inside, scratch))
+                .status,
+            tess::PathStatus::NotComputed);
+  EXPECT_EQ((tess::weighted_distance_field_path<Dense, DefaultClass>(
+                 dense, beyond, scratch))
+                .status,
+            tess::PathStatus::NotComputed);
+  EXPECT_EQ((tess::weighted_distance_field_path<Sparse, DefaultClass>(
+                 sparse, inside, scratch))
+                .status,
+            tess::PathStatus::Found);
+}
+
+// With every chunk resident the sparse and dense arrays have the same size,
+// but a sparse field is indexed by resident slot and a dense one by tile
+// key. Loading the chunks in reverse key order makes the two disagree, so a
+// dense read of the sparse field would walk labels that belong to other
+// tiles and stop short of the goal.
+TEST(TessPathMovementClass, FieldScratchIsBoundToItsResidencyLayout) {
+  using Shape = tess::Shape<tess::Extent3{8, 4, 1}, tess::Extent3{4, 4, 1}>;
+  using Sparse = tess::SparseResidentWorld<Shape, Schema>;
+  using Dense = tess::AlwaysResidentWorld<Shape, Schema>;
+  Sparse sparse{tess::ResidencyConfig{2 * Sparse::page_byte_size}};
+  load_open_chunk(sparse, {1, 0, 0});
+  load_open_chunk(sparse, {0, 0, 0});
+  Dense dense;
+  for (auto& page : dense.chunks()) {
+    std::ranges::fill(page.template field_span<PassableTag>(), true);
+    std::ranges::fill(page.template field_span<CostTag>(), 1u);
+  }
+  constexpr auto request = tess::PathRequest{{7, 0, 0}, {0, 0, 0}};
+  tess::DistanceFieldScratch scratch;
+
+  ASSERT_EQ((tess::build_distance_field<Sparse, PassableTag>(
+                 sparse, request.goal, scratch))
+                .status,
+            tess::PathStatus::Found);
+  EXPECT_EQ(
+      (tess::distance_field_path<Dense, PassableTag>(dense, request, scratch))
+          .status,
+      tess::PathStatus::NotComputed);
+  ASSERT_EQ((tess::build_weighted_distance_field<Sparse, DefaultClass>(
+                 sparse, request.goal, scratch))
+                .status,
+            tess::PathStatus::Found);
+  EXPECT_EQ((tess::weighted_distance_field_path<Dense, DefaultClass>(
+                 dense, request, scratch))
+                .status,
+            tess::PathStatus::NotComputed);
+
+  // The opposite direction: a dense field read against the sparse world.
+  ASSERT_EQ((tess::build_distance_field<Dense, PassableTag>(dense, request.goal,
+                                                            scratch))
+                .status,
+            tess::PathStatus::Found);
+  EXPECT_EQ(
+      (tess::distance_field_path<Sparse, PassableTag>(sparse, request, scratch))
+          .status,
+      tess::PathStatus::NotComputed);
+}
+
 TEST(TessPathMovementClass,
      InterruptedProviderFieldCannotPublishAnAuthoritativeFailure) {
   World world;
@@ -377,6 +580,37 @@ TEST(TessPathMovementClass,
       world, {start, goal}, scratch, provider);
   EXPECT_EQ(result.status, tess::PathStatus::NotComputed);
   EXPECT_TRUE(result.path.empty());
+}
+
+TEST(TessPathMovementClass, InterruptedFieldBuildLeavesNoReadableLabels) {
+  World world;
+  fill_open(world, 1);
+  const auto provider = InterruptingShortcutProvider{};
+  constexpr auto request = tess::PathRequest{
+      InterruptingShortcutProvider::start, InterruptingShortcutProvider::goal};
+  constexpr auto policy = tess::MissingChunkPolicy::AssumeImpassable;
+  tess::DistanceFieldScratch scratch;
+  const auto expect_unreadable = [&] {
+    const auto read = tess::weighted_distance_field_path<World, DefaultClass>(
+        world, request, scratch, provider);
+    EXPECT_EQ(read.status, tess::PathStatus::NotComputed);
+    EXPECT_TRUE(read.path.empty());
+  };
+
+  EXPECT_THROW((static_cast<void>(
+                   tess::build_weighted_distance_field<World, DefaultClass>(
+                       world, request.goal, scratch, policy, provider))),
+               std::runtime_error);
+  expect_unreadable();
+
+  constexpr auto whole_world =
+      tess::Box3{tess::Coord3{0, 0, 0}, tess::Extent3{8, 8, 1}};
+  EXPECT_THROW(
+      (static_cast<void>(
+          tess::build_weighted_distance_field_in_box<World, DefaultClass>(
+              world, request.goal, whole_world, scratch, policy, provider))),
+      std::runtime_error);
+  expect_unreadable();
 }
 
 TEST(TessPathMovementClass, AxialHexSearchUsesSixRegularNeighbors) {

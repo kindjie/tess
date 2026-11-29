@@ -203,24 +203,25 @@ template <typename World, typename Class>
       "AlwaysResidentWorld; use weighted_astar_path for sparse worlds.");
 
   product.clear();
+  product.template bind_build<World, Class>();
   product.request_ = request;
 
   if (const auto failure =
           detail::weighted_endpoint_failure<World, Class>(world, request)) {
-    product.status_ = *failure;
-    detail::capture_failure_dependencies<Shape>(world, request, product.status_,
+    detail::capture_failure_dependencies<Shape>(world, request, *failure,
                                                 product.dependencies_);
-    return PathResult{product.status_, 0, 0, 0, product.path_};
+    product.status_ = *failure;
+    return product.make_result(0, 0, 0);
   }
 
   const auto found_route = detail::select_chunk_portal_waypoints<World, Class>(
       world, request, product);
   if (!found_route) {
-    product.status_ = PathStatus::NoCandidate;
     // Failure results depend on world content the portal scans sampled;
     // depend on every chunk so any edit invalidates a replayed failure.
     product.dependencies_.capture_all(world);
-    return PathResult{product.status_, 0, 0, 0, product.path_};
+    product.status_ = PathStatus::NoCandidate;
+    return product.make_result(0, 0, 0);
   }
   product.waypoints_.assign(product.best_waypoints_.begin(),
                             product.best_waypoints_.end());
@@ -236,23 +237,23 @@ template <typename World, typename Class>
     total_reached += result.reached_nodes;
     if (result.status != PathStatus::Found) {
       product.path_.clear();
-      product.status_ = PathStatus::NoCandidate;
       product.expanded_nodes_ = total_expanded;
       product.reached_nodes_ = total_reached;
       // Same failure-dependency contract as build_weighted_route_product;
       // the failing segment's endpoints are the offending tiles.
       detail::capture_failure_dependencies<Shape>(
-          world, request, product.status_, product.dependencies_);
+          world, request, PathStatus::NoCandidate, product.dependencies_);
+      product.status_ = PathStatus::NoCandidate;
       return false;
     }
     total_cost += result.cost;
     if (total_cost >= std::numeric_limits<std::uint32_t>::max()) {
       product.path_.clear();
-      product.status_ = PathStatus::CostOverflow;
       product.expanded_nodes_ = total_expanded;
       product.reached_nodes_ = total_reached;
       detail::capture_failure_dependencies<Shape>(
-          world, request, product.status_, product.dependencies_);
+          world, request, PathStatus::CostOverflow, product.dependencies_);
+      product.status_ = PathStatus::CostOverflow;
       return false;
     }
     product.segment_.assign(result.path.begin(), result.path.end());
@@ -265,26 +266,22 @@ template <typename World, typename Class>
 
   for (const auto waypoint : product.waypoints_) {
     if (!append_segment(PathRequest{from, waypoint})) {
-      return PathResult{product.status_, 0, total_expanded, total_reached,
-                        product.path_};
+      return product.make_result(0, total_expanded, total_reached);
     }
     from = waypoint;
   }
   if (!append_segment(PathRequest{from, request.goal})) {
-    return PathResult{product.status_, 0, total_expanded, total_reached,
-                      product.path_};
+    return product.make_result(0, total_expanded, total_reached);
   }
 
-  product.status_ = PathStatus::Found;
   product.cost_ = static_cast<std::uint32_t>(total_cost);
   product.expanded_nodes_ = total_expanded;
   product.reached_nodes_ = total_reached;
-  for (const auto coord : product.path_) {
-    const auto key = tile_key<Shape>(coord);
-    product.dependencies_.add_chunk(world, chunk_key<Shape>(key));
-  }
-  return PathResult{product.status_, product.cost_, product.expanded_nodes_,
-                    product.reached_nodes_, product.path_};
+  detail::capture_path_dependencies<World, Class>(world, product.path_,
+                                                  product.dependencies_);
+  product.status_ = PathStatus::Found;
+  return product.make_result(product.cost_, product.expanded_nodes_,
+                             product.reached_nodes_);
 }
 
 // Same heuristic tier and NoCandidate semantics as the uncached builder above:
@@ -306,18 +303,19 @@ template <typename World, typename Class>
       "AlwaysResidentWorld; use weighted_astar_path for sparse worlds.");
 
   product.clear();
+  product.template bind_build<World, Class>();
   product.request_ = request;
 
   if (const auto failure =
           detail::weighted_endpoint_failure<World, Class>(world, request)) {
     product.status_ = *failure;
-    return PathResult{product.status_, 0, 0, 0, product.path_};
+    return product.make_result(0, 0, 0);
   }
 
   if (!detail::select_chunk_portal_waypoints<World, Class>(world, request,
                                                            product)) {
     product.status_ = PathStatus::NoCandidate;
-    return PathResult{product.status_, 0, 0, 0, product.path_};
+    return product.make_result(0, 0, 0);
   }
   product.waypoints_.assign(product.best_waypoints_.begin(),
                             product.best_waypoints_.end());
@@ -360,14 +358,12 @@ template <typename World, typename Class>
 
   for (const auto waypoint : product.waypoints_) {
     if (!append_segment(PathRequest{from, waypoint})) {
-      return PathResult{product.status_, 0, total_expanded, total_reached,
-                        product.path_};
+      return product.make_result(0, total_expanded, total_reached);
     }
     from = waypoint;
   }
   if (!append_segment(PathRequest{from, request.goal})) {
-    return PathResult{product.status_, 0, total_expanded, total_reached,
-                      product.path_};
+    return product.make_result(0, total_expanded, total_reached);
   }
 
   if (total_cost >= std::numeric_limits<std::uint32_t>::max()) {
@@ -375,16 +371,15 @@ template <typename World, typename Class>
     product.status_ = PathStatus::CostOverflow;
     product.expanded_nodes_ = total_expanded;
     product.reached_nodes_ = total_reached;
-    return PathResult{product.status_, 0, total_expanded, total_reached,
-                      product.path_};
+    return product.make_result(0, total_expanded, total_reached);
   }
 
   product.status_ = PathStatus::Found;
   product.cost_ = static_cast<std::uint32_t>(total_cost);
   product.expanded_nodes_ = total_expanded;
   product.reached_nodes_ = total_reached;
-  return PathResult{product.status_, product.cost_, product.expanded_nodes_,
-                    product.reached_nodes_, product.path_};
+  return product.make_result(product.cost_, product.expanded_nodes_,
+                             product.reached_nodes_);
 }
 
 }  // namespace tess

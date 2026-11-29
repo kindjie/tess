@@ -958,6 +958,156 @@ TEST(TessPathCache, RouteCacheSkipsRouteLargerThanPathNodeCap) {
   EXPECT_EQ(hit.expanded_nodes, 0u);
 }
 
+// A search grows four parallel node arrays on first use. Whichever
+// allocation fails, the scratch must come back unready so a retry sizes all
+// four again instead of indexing an array that never grew.
+TEST(TessPathCache, SearchScratchGrowthFailureLeavesScratchRetryable) {
+  if (!tess_test::allocation_failure_injection_supported()) {
+    GTEST_SKIP() << "allocation failure injection is unavailable with this "
+                    "allocator/runtime configuration";
+  }
+
+  using World = tess::AlwaysResidentWorld<TopDown2D, Schema>;
+  World world;
+  fill_passable(world, true);
+  fill_cost(world, 1);
+  // One gap at the far edge defeats the straight-line fast paths, so the
+  // query reaches the general search and its node arrays.
+  for (std::int64_t y = 0; y < 7; ++y) {
+    world.field<PassableTag>(tess::Coord3{3, y, 0}) = false;
+  }
+  constexpr auto request =
+      tess::PathRequest{tess::Coord3{0, 0, 0}, tess::Coord3{7, 0, 0}};
+
+  const auto expect_retryable = [&](auto&& search) {
+    tess::PathScratch reference_scratch;
+    const auto reference = search(reference_scratch);
+    ASSERT_EQ(reference.status, tess::PathStatus::Found);
+    const std::vector<tess::Coord3> expected{reference.path.begin(),
+                                             reference.path.end()};
+    auto saw_failure = false;
+    auto reached_success = false;
+    for (std::size_t failure_index = 0; failure_index < 32; ++failure_index) {
+      tess::PathScratch scratch;
+      auto threw = false;
+      {
+        tess_test::ScopedAllocationFailure failure{failure_index};
+        try {
+          static_cast<void>(search(scratch));
+        } catch (const std::bad_alloc&) {
+          threw = true;
+        }
+      }
+      if (!threw) {
+        reached_success = true;
+        break;
+      }
+      saw_failure = true;
+      const auto retry = search(scratch);
+      ASSERT_EQ(retry.status, tess::PathStatus::Found);
+      EXPECT_EQ(retry.cost, reference.cost);
+      EXPECT_TRUE(std::ranges::equal(retry.path, expected));
+    }
+    EXPECT_TRUE(saw_failure);
+    EXPECT_TRUE(reached_success);
+  };
+
+  expect_retryable([&](tess::PathScratch& scratch) {
+    return tess::astar_path<World, PassableTag>(world, request, scratch);
+  });
+  expect_retryable([&](tess::PathScratch& scratch) {
+    return tess::weighted_astar_path<World, WeightedMovement>(world, request,
+                                                              scratch);
+  });
+}
+
+// A product becomes replayable only once its whole dependency set is
+// captured. Whichever allocation fails during a build, the abandoned product
+// must not replay: a partial set would keep serving the route after an edit
+// in a chunk that was never recorded.
+TEST(TessPathCache, InterruptedProductBuildIsNotReplayable) {
+  if (!tess_test::allocation_failure_injection_supported()) {
+    GTEST_SKIP() << "allocation failure injection is unavailable with this "
+                    "allocator/runtime configuration";
+  }
+
+  using World = tess::AlwaysResidentWorld<Mid2D, Schema>;
+  World world;
+  fill_passable(world, true);
+  fill_cost(world, 1);
+  // Crosses four chunks, so dependency storage grows more than once.
+  constexpr auto request =
+      tess::PathRequest{tess::Coord3{0, 0, 0}, tess::Coord3{31, 0, 0}};
+  constexpr auto waypoints = std::array{tess::Coord3{16, 0, 0}};
+
+  const auto expect_unreplayable = [&](auto&& build, auto&& replay,
+                                       auto make_product) {
+    auto saw_failure = false;
+    auto reached_success = false;
+    for (std::size_t failure_index = 0; failure_index < 64; ++failure_index) {
+      SCOPED_TRACE(failure_index);
+      tess::PathScratch scratch;
+      scratch.reserve_nodes(World::chunk_count * World::local_tile_count);
+      auto product = make_product();
+      auto threw = false;
+      {
+        tess_test::ScopedAllocationFailure failure{failure_index};
+        try {
+          static_cast<void>(build(scratch, product));
+        } catch (const std::bad_alloc&) {
+          threw = true;
+        }
+      }
+      if (!threw) {
+        reached_success = true;
+        EXPECT_EQ(replay(product).status, tess::PathStatus::Found);
+        break;
+      }
+      saw_failure = true;
+      EXPECT_EQ(replay(product).status, tess::PathStatus::NotComputed);
+    }
+    EXPECT_TRUE(saw_failure);
+    EXPECT_TRUE(reached_success);
+  };
+
+  expect_unreplayable(
+      [&](tess::PathScratch& scratch, tess::WeightedRouteProduct& product) {
+        return tess::build_weighted_route_product<World, WeightedMovement>(
+            world, request, scratch, product);
+      },
+      [&](const tess::WeightedRouteProduct& product) {
+        return tess::weighted_route_product_path(world, product);
+      },
+      [] { return tess::WeightedRouteProduct{}; });
+
+  const auto replay_portal = [&](const tess::WeightedPortalRouteProduct& p) {
+    return tess::weighted_portal_route_product_path(world, p);
+  };
+  const auto make_portal = [] { return tess::WeightedPortalRouteProduct{}; };
+  using Portal = tess::WeightedPortalRouteProduct;
+  expect_unreplayable(
+      [&](tess::PathScratch& scratch, Portal& product) {
+        return tess::build_weighted_portal_route_product<World,
+                                                         WeightedMovement>(
+            world, request, waypoints, scratch, product);
+      },
+      replay_portal, make_portal);
+  expect_unreplayable(
+      [&](tess::PathScratch& scratch, Portal& product) {
+        tess::WeightedPortalSegmentCache cache;
+        return tess::build_weighted_portal_route_product<World,
+                                                         WeightedMovement>(
+            world, request, waypoints, scratch, cache, product);
+      },
+      replay_portal, make_portal);
+  expect_unreplayable(
+      [&](tess::PathScratch& scratch, Portal& product) {
+        return tess::build_weighted_chunk_portal_route_product<
+            World, WeightedMovement>(world, request, scratch, product);
+      },
+      replay_portal, make_portal);
+}
+
 // Cap value 0 disables storage, matching the portal segment cache's budget
 // semantics; it does not mean "unlimited".
 TEST(TessPathCache, RouteCacheZeroCapsDisableStorage) {

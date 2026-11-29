@@ -258,16 +258,36 @@ flowchart TB
   exact hits but conservatively skip suffix reuse whose historical step-count
   arithmetic cannot recover cost.
 - `ContentVersionDependencies` records explicit chunk/content-version pairs
-  and can validate whether those chunks are unchanged. It is supporting
-  infrastructure for retained route products; current unit-route-cache hits
-  use conservative whole-cache invalidation by default.
-- `WeightedRouteProduct` stores one verified weighted route plus the chunk
-  content versions touched by that route. Replaying it succeeds only while
-  those chunk content versions are unchanged.
+  and can validate whether those chunks are unchanged. Validation never reads
+  outside the queried world: a recorded key that world does not contain makes
+  the set invalid. On a sparse world each pair also records the chunk's
+  residency generation, so a dependency on a chunk that was evicted, or
+  evicted and rematerialized, is invalid even when the new page reports the
+  old content version; a chunk recorded while absent is valid only while it
+  stays absent. It is supporting infrastructure for retained route products;
+  current unit-route-cache hits use conservative whole-cache invalidation by
+  default.
+- `WeightedRouteProduct` stores one verified weighted route plus the content
+  versions of the chunks that route reads: every chunk the path enters and,
+  for a diagonal step that crosses a chunk boundary under a corner rule, the
+  chunks holding that step's two clearance tiles. Replaying it succeeds only
+  while those content versions are unchanged. Capture follows the path; it
+  does not scan the world. Built and replayed results report the resolved
+  model's `cost_scale`, as `weighted_astar_path` does. The product also
+  remembers the shape it was built for and is `NotComputed` against any
+  other shape; like the other content-version caches it cannot tell two
+  worlds of one shape apart, so keep one product per world. A build that an
+  exception interrupts leaves the product `NotComputed`: its status is
+  published only after the whole dependency set has been captured.
 - `WeightedPortalRouteProduct` stores a supplied-waypoint weighted route
   product. It stitches exact weighted A\* segments through caller-provided
   portal waypoints, stores the resulting path, and validates content versions
-  on replay. It also supports an automatic chunk-boundary portal builder and
+  on replay with the same path-and-clearance dependency rule, shape
+  binding, publication order and `cost_scale` reporting as
+  `WeightedRouteProduct`. The builders copy the
+  waypoints before the first segment search, so the supplied span may view
+  the `PathScratch` passed to the same call or the product's own storage. It
+  also supports an automatic chunk-boundary portal builder and
   reports candidate and boundary-scan counters for
   that automatic builder.
 - `WeightedPortalSegmentCache` owns caller-managed weighted portal segment
@@ -282,8 +302,11 @@ flowchart TB
   `SegmentHit` with the found flag, status, and cost. The cache never returns
   pointers or spans into its own storage, so `store()` growth cannot
   invalidate a previous lookup. Found segments record content-version
-  dependencies for the chunks touched by the segment path; cache hits are
-  reused only while those versions still match. Failed segments are not
+  dependencies for the chunks the segment path enters and for the clearance
+  chunks of its chunk-crossing diagonal steps; cache hits are reused only
+  while those versions still match. The class view accepts sparse worlds: a
+  segment misses once a chunk it depends on is evicted, and keeps missing
+  after that chunk is rematerialized. Failed segments are not
   cached, and stale hits leave the output storage untouched. Storage is
   bounded by a segment budget (`set_segment_budget`, default 256 entries).
   Lowering the budget immediately evicts the oldest entries and reclaims their
@@ -320,7 +343,12 @@ flowchart TB
   or unpublished lookup; `result(ticket)` fails fast for those same conditions
   rather than manufacturing `NoPath`. A throwing provider leaves the new batch
   unpublished, including its result-status and path-node counters. Cache
-  counters continue to describe the retained cache state. Tickets remain valid
+  counters continue to describe the retained cache state. The published batch
+  survives reservation: when `reserve_path_nodes` grows path storage, the
+  runtime rebinds every published result to the new storage, so a result
+  fetched afterwards is valid. A `PathResult` copied before that growth, and a
+  `results()` or `requests()` span borrowed before `reserve_requests` grows
+  the batch arrays, must be fetched again. Tickets remain valid
   until `clear_requests()` starts a new request set. Tickets do not carry
   runtime identity, so passing a ticket from another runtime remains an
   unenforceable precondition when its index and generation happen to match.
@@ -524,7 +552,26 @@ flowchart TB
   build reported `Indeterminate`; an unreached or non-resident start preserves
   that `Indeterminate` outcome. Under `AssumeImpassable`, the corresponding
   outcomes are `NoPath` and `InvalidStart`. Mismatched scratch or an
-  inconsistent descent gradient is `NotComputed`, never a reachability claim.
+  inconsistent descent gradient is `NotComputed`.
+  Scratch is mismatched when its last build finished for another goal,
+  resolved model, node layout, node-array size, or sparse resident set, or
+  did not finish because an exception left the flood; the unit and weighted
+  readers apply the same rule. The node layout is the world's shape together
+  with its residency policy: a dense world indexes labels by tile key and a
+  sparse world by resident slot. The node-array size is checked separately
+  because a sparse world sizes its arrays by residency capacity, not by
+  shape, so a field built on a sparse world is never read against a dense
+  one, nor against a sparse world of another capacity.
+  These checks do not identify the world object or its content, and scratch
+  fields carry no content versions. A field read against the same world
+  after an edit, or against another world with the same shape, residency
+  policy and capacity, is descended as it stands. Every step is still
+  checked against the queried world, so a `Found` route is legal there and
+  its cost is true, but it need not be the shortest route, and `NoPath` or
+  `Indeterminate` for an unreached start describes the world the field was
+  built on and can be false for the queried one. Rebuild the field after an
+  edit and keep one scratch per world; use a field product when replay must
+  be validated against content versions.
 - `build_distance_field_product<World, PassableTag>(world, goals, product,
   scratch)` builds a multi-source unit-cost product for an ordered `GoalSet`.
 - `distance_field_product_path<World, PassableTag>(world, start, product,
@@ -662,10 +709,14 @@ survivors remain optimal. The mode applies to unit-cost models without
 special transitions on dense worlds (the same condition as suffix reuse —
 those are the models whose accepted steps read only tiles on the path);
 other models' entries, and all sparse-world entries, keep whole-world
-sensitivity.
+sensitivity. The cache is meant for one world. If it is read against
+another, a scoped entry that recorded a chunk the queried world does not
+hold is retired when it is next validated; its metadata is never read.
 
 Weighted route products are narrower than the route cache: they store one
-weighted path and the chunk content versions for chunks touched by that path.
+weighted path and the chunk content versions for the chunks that path reads
+(the chunks it enters and the clearance chunks of its chunk-crossing
+diagonal steps).
 They are safe for replaying that exact product while those chunks are
 unchanged. They do not prove that unrelated obstacle removals could not create
 a shorter route, so they support portal-route products rather than acting as a

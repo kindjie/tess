@@ -295,6 +295,9 @@ template <typename World, typename Class, std::uint32_t MaxCost,
 /// Captures content versions used to reject stale cached path products.
 ///
 /// The object owns its dependency list and may allocate unless reserved.
+/// Validation never reads outside the queried world: a key that world does
+/// not contain invalidates the set, as does a sparse chunk that was evicted
+/// or rematerialized after capture.
 class ContentVersionDependencies {
  public:
   struct ContentVersionDependency {
@@ -304,17 +307,19 @@ class ContentVersionDependencies {
 
   void reserve(std::size_t count) { chunks_.reserve(count); }
 
-  void clear() noexcept { chunks_.clear(); }
+  void clear() noexcept {
+    chunks_.clear();
+    generations_.clear();
+  }
 
   template <typename World>
   void capture_all(const World& world) {
-    chunks_.clear();
+    clear();
     chunks_.reserve(static_cast<std::size_t>(World::chunk_count));
     // Keys are unique by construction: append directly instead of paying
     // add_chunk's duplicate scan per key (which would be quadratic here).
     for (std::uint64_t i = 0; i < World::chunk_count; ++i) {
-      chunks_.push_back(ContentVersionDependency{
-          ChunkKey{i}, world.meta(ChunkKey{i}).content_version});
+      add_chunk_unique(world, ChunkKey{i});
     }
   }
 
@@ -322,33 +327,44 @@ class ContentVersionDependencies {
   // `key` is not already present (e.g. tracked via an external seen set).
   template <typename World>
   void add_chunk_unique(const World& world, ChunkKey key) {
-    chunks_.push_back(
-        ContentVersionDependency{key, world.meta(key).content_version});
+    const auto version = snapshot(world, key, chunks_.size());
+    chunks_.push_back(ContentVersionDependency{key, version});
   }
 
   template <typename World>
   void add_chunk(const World& world, ChunkKey key) {
-    const auto content_version = world.meta(key).content_version;
     // Path nodes are chunk-coherent: consecutive additions usually repeat
-    // the previous chunk, so check the last entry before scanning.
-    if (!chunks_.empty() && chunks_.back().key == key) {
-      chunks_.back().content_version = content_version;
-      return;
-    }
-    for (auto& chunk : chunks_) {
-      if (chunk.key == key) {
-        chunk.content_version = content_version;
+    // the previous chunk, so scan from the newest entry.
+    for (auto i = chunks_.size(); i-- > 0;) {
+      if (chunks_[i].key == key) {
+        chunks_[i].content_version = snapshot(world, key, i);
         return;
       }
     }
-    chunks_.push_back(ContentVersionDependency{key, content_version});
+    add_chunk_unique(world, key);
   }
 
   template <typename World>
   [[nodiscard]] auto is_valid(const World& world) const noexcept -> bool {
-    for (const auto chunk : chunks_) {
-      if (world.meta(chunk.key).content_version != chunk.content_version) {
+    if constexpr (std::is_same_v<typename World::residency_type,
+                                 SparseResident>) {
+      if (generations_.size() < chunks_.size()) {
         return false;
+      }
+      for (std::size_t i = 0; i < chunks_.size(); ++i) {
+        const auto ref = world.resident_ref(chunks_[i].key);
+        if (ref.generation != generations_[i] ||
+            (ref.meta != nullptr &&
+             ref.meta->content_version != chunks_[i].content_version)) {
+          return false;
+        }
+      }
+    } else {
+      for (const auto chunk : chunks_) {
+        const auto* meta = world.try_meta(chunk.key);
+        if (meta == nullptr || meta->content_version != chunk.content_version) {
+          return false;
+        }
       }
     }
     return true;
@@ -366,42 +382,31 @@ class ContentVersionDependencies {
   }
 
  private:
+  // Reads the version to record for entry `index`. A sparse world also
+  // records the chunk's residency generation there, because a rematerialized
+  // page restarts its content version; zero marks a chunk that was absent.
+  template <typename World>
+  auto snapshot(const World& world, ChunkKey key, std::size_t index)
+      -> ContentVersion {
+    if constexpr (std::is_same_v<typename World::residency_type,
+                                 SparseResident>) {
+      const auto ref = world.resident_ref(key);
+      if (index >= generations_.size()) {
+        generations_.resize(index + 1);
+      }
+      generations_[index] = ref.generation;
+      return ref.meta == nullptr ? ContentVersion{} : ref.meta->content_version;
+    } else {
+      return world.meta(key).content_version;
+    }
+  }
+
   std::vector<ContentVersionDependency> chunks_;
+  // Parallel to chunks_ for sparse captures; unused (empty) on dense worlds.
+  std::vector<ResidencyGeneration> generations_;
 };
 
-namespace detail {
-
-// Failure-dependency capture shared by the route/portal product builders.
-// NoPath and CostOverflow depend on world content the search may never have
-// touched (an
-// opening edit lands on an impassable tile; fast-path early-outs sample
-// barriers far from any expanded node), so precise capture is impractical:
-// depend on every chunk, making any edit invalidate the replay instead of it
-// repeating a stale failure forever. InvalidStart/InvalidGoal depend only on
-// the offending tiles; an out-of-bounds tile contributes nothing (bounds are
-// compile-time), which can leave the set empty -- the product is then
-// permanently invalid and callers rebuild, paying only the cheap bounds
-// rejection.
-template <typename Shape, typename World>
-void capture_failure_dependencies(const World& world, PathRequest request,
-                                  PathStatus status,
-                                  ContentVersionDependencies& dependencies) {
-  if (status == PathStatus::NoPath || status == PathStatus::NoCandidate ||
-      status == PathStatus::CostOverflow) {
-    dependencies.capture_all(world);
-    return;
-  }
-  if (contains<Shape>(request.start)) {
-    dependencies.add_chunk(world,
-                           chunk_key<Shape>(tile_key<Shape>(request.start)));
-  }
-  if (contains<Shape>(request.goal)) {
-    dependencies.add_chunk(world,
-                           chunk_key<Shape>(tile_key<Shape>(request.goal)));
-  }
-}
-
-}  // namespace detail
+#include <tess/path/detail/dependency_capture.h>
 
 /// Owns a weighted route and the content versions required to replay it.
 ///
@@ -419,6 +424,8 @@ class WeightedRouteProduct {
     request_ = {};
     status_ = PathStatus::NotComputed;
     cost_ = 0;
+    cost_scale_ = 1;
+    shape_identity_ = 0;
     expanded_nodes_ = 0;
     reached_nodes_ = 0;
     path_.clear();
@@ -429,9 +436,13 @@ class WeightedRouteProduct {
   // nothing": cleared products and failure products that predate dependency
   // capture must never replay as vacuously valid. Builders capture_all()
   // for non-Found results, so any built product carries dependencies.
+  // Chunk keys and versions do not identify a shape, so the product also
+  // remembers the shape it was built for.
   template <typename World>
   [[nodiscard]] auto is_valid(const World& world) const noexcept -> bool {
-    return !dependencies_.empty() && dependencies_.is_valid(world);
+    return shape_identity_ ==
+               detail::tag_identity<typename World::shape_type>() &&
+           !dependencies_.empty() && dependencies_.is_valid(world);
   }
 
   [[nodiscard]] auto request() const noexcept -> PathRequest {
@@ -456,9 +467,25 @@ class WeightedRouteProduct {
                                           const WeightedRouteProduct& product)
       -> PathResult;
 
+  // Records what a build is for: the model's cost scale, reported by every
+  // result, and the world shape, required again at replay.
+  template <typename World, typename Class>
+  void bind_build() noexcept {
+    cost_scale_ = ResolvedTransitionModel<World, Class>::cost_scale;
+    shape_identity_ = detail::tag_identity<typename World::shape_type>();
+  }
+
+  [[nodiscard]] auto make_result(std::uint32_t cost, std::size_t expanded,
+                                 std::size_t reached) const noexcept
+      -> PathResult {
+    return PathResult{status_, cost, expanded, reached, path_, cost_scale_};
+  }
+
   PathRequest request_{};
   PathStatus status_ = PathStatus::NotComputed;
   std::uint32_t cost_ = 0;
+  std::uint32_t cost_scale_ = 1;
+  std::uintptr_t shape_identity_ = 0;
   std::size_t expanded_nodes_ = 0;
   std::size_t reached_nodes_ = 0;
   std::vector<Coord3> path_;
@@ -505,6 +532,8 @@ class WeightedPortalRouteProduct {
     request_ = {};
     status_ = PathStatus::NotComputed;
     cost_ = 0;
+    cost_scale_ = 1;
+    shape_identity_ = 0;
     expanded_nodes_ = 0;
     reached_nodes_ = 0;
     route_candidates_ = 0;
@@ -518,10 +547,13 @@ class WeightedPortalRouteProduct {
   }
 
   // See WeightedRouteProduct::is_valid: empty dependencies are invalid by
-  // definition so failure/cleared products never replay vacuously.
+  // definition so failure/cleared products never replay vacuously, and the
+  // product is bound to the shape it was built for.
   template <typename World>
   [[nodiscard]] auto is_valid(const World& world) const noexcept -> bool {
-    return !dependencies_.empty() && dependencies_.is_valid(world);
+    return shape_identity_ ==
+               detail::tag_identity<typename World::shape_type>() &&
+           !dependencies_.empty() && dependencies_.is_valid(world);
   }
 
   [[nodiscard]] auto request() const noexcept -> PathRequest {
@@ -580,6 +612,19 @@ class WeightedPortalRouteProduct {
       const World& world, const WeightedPortalRouteProduct& product)
       -> PathResult;
 
+  // See WeightedRouteProduct::bind_build.
+  template <typename World, typename Class>
+  void bind_build() noexcept {
+    cost_scale_ = ResolvedTransitionModel<World, Class>::cost_scale;
+    shape_identity_ = detail::tag_identity<typename World::shape_type>();
+  }
+
+  [[nodiscard]] auto make_result(std::uint32_t cost, std::size_t expanded,
+                                 std::size_t reached) const noexcept
+      -> PathResult {
+    return PathResult{status_, cost, expanded, reached, path_, cost_scale_};
+  }
+
   // Rebuild calls may pass spans into this product's own storage --
   // waypoints() or a previously returned PathResult.path -- and clear() plus
   // segment stitching invalidate those. Copy product-owned input to `stash`
@@ -605,6 +650,8 @@ class WeightedPortalRouteProduct {
   PathRequest request_{};
   PathStatus status_ = PathStatus::NotComputed;
   std::uint32_t cost_ = 0;
+  std::uint32_t cost_scale_ = 1;
+  std::uintptr_t shape_identity_ = 0;
   std::size_t expanded_nodes_ = 0;
   std::size_t reached_nodes_ = 0;
   std::size_t route_candidates_ = 0;
@@ -659,80 +706,7 @@ template <typename World, typename Tag, typename Provider>
     MissingChunkPolicy policy = MissingChunkPolicy::ReportIndeterminate)
     -> PathResult;
 
-namespace detail {
-
-// Packed open-list node: the sort key concatenates the ordering's two
-// lexicographic fields so one compare decides whenever (f, g) differ.
-// Order-isomorphic to open_node_less over (f asc, g desc, index asc) by
-// default. Seeded searches store a reversible permutation of the index as the
-// tertiary key, preserving this 16-byte representation. UINT32_MAX - g is
-// defined and invertible for every g, so the key mapping is injective over the
-// full field range. f is retained in the high word solely for the unit
-// search's two-bucket dial test.
-struct PackedOpenNode {
-  std::uint64_t key = 0;
-  std::uint64_t index = 0;
-
-  [[nodiscard]] static constexpr auto mix_tie(std::uint64_t value) noexcept
-      -> std::uint64_t {
-    value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
-    value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
-    return value ^ (value >> 31U);
-  }
-
-  [[nodiscard]] static constexpr auto unmix_tie(std::uint64_t value) noexcept
-      -> std::uint64_t {
-    value ^= value >> 31U;
-    value ^= value >> 62U;
-    value *= 0x319642b2d24d8ec3ULL;
-    value ^= value >> 27U;
-    value ^= value >> 54U;
-    value *= 0x96de1b173f119089ULL;
-    value ^= value >> 30U;
-    return value ^ (value >> 60U);
-  }
-
-  [[nodiscard]] static constexpr auto make(std::uint64_t index, std::uint32_t g,
-                                           std::uint32_t f,
-                                           PathTieBreak tie_break = {}) noexcept
-      -> PackedOpenNode {
-    return PackedOpenNode{
-        (static_cast<std::uint64_t>(f) << 32u) |
-            (std::numeric_limits<std::uint32_t>::max() - g),
-        tie_break.seed == 0 ? index : mix_tie(index ^ tie_break.seed)};
-  }
-
-  [[nodiscard]] constexpr auto node_index(
-      PathTieBreak tie_break = {}) const noexcept -> std::uint64_t {
-    return tie_break.seed == 0 ? index : unmix_tie(index) ^ tie_break.seed;
-  }
-
-  [[nodiscard]] constexpr auto g() const noexcept -> std::uint32_t {
-    return std::numeric_limits<std::uint32_t>::max() -
-           static_cast<std::uint32_t>(key);
-  }
-
-  [[nodiscard]] constexpr auto f() const noexcept -> std::uint32_t {
-    return static_cast<std::uint32_t>(key >> 32u);
-  }
-};
-
-[[nodiscard]] constexpr bool packed_open_node_less(
-    PackedOpenNode lhs, PackedOpenNode rhs) noexcept {
-  if (lhs.key != rhs.key) {
-    return lhs.key > rhs.key;
-  }
-  return lhs.index > rhs.index;
-}
-
-static_assert(PackedOpenNode::unmix_tie(PackedOpenNode::mix_tie(0)) == 0);
-static_assert(PackedOpenNode::unmix_tie(PackedOpenNode::mix_tie(1)) == 1);
-static_assert(PackedOpenNode::unmix_tie(PackedOpenNode::mix_tie(
-                  std::numeric_limits<std::uint64_t>::max())) ==
-              std::numeric_limits<std::uint64_t>::max());
-static_assert(sizeof(PackedOpenNode) == 2 * sizeof(std::uint64_t));
-
-}  // namespace detail
+#include <tess/path/detail/open_node.h>
 
 /// Owns reusable A* frontier, node state, and returned path storage.
 ///
@@ -862,6 +836,12 @@ class PathScratch {
   std::size_t touched_count_ = 0;
   std::vector<Coord3> path_;
 };
+
+namespace detail {
+// Identity tag for a field's node layout; never defined.
+template <typename Shape, typename Residency>
+struct FieldNodeLayout;
+}  // namespace detail
 
 /// Owns reusable frontier, distance, dependency, and path storage for fields.
 ///
@@ -1048,7 +1028,10 @@ class DistanceFieldScratch {
 
   void clear_path() noexcept { path_.clear(); }
 
+  // The only point at which a build becomes readable. has_goal_ stays false
+  // while a flood runs, so a build abandoned by an exception is NotComputed.
   void publish_build_status(PathStatus status) noexcept {
+    has_goal_ = true;
     build_status_ = status;
   }
 
@@ -1149,10 +1132,26 @@ class DistanceFieldScratch {
     }
   }
 
+  template <typename World>
+  [[nodiscard]] static auto layout_identity() noexcept -> std::uintptr_t {
+    return detail::tag_identity<detail::FieldNodeLayout<
+        typename World::shape_type, typename World::residency_type>>();
+  }
+
+  // Builders size the node arrays to exactly the building world's node
+  // capacity. Readers index by the querying world, so they require the same
+  // size before touching a label.
+  template <typename World>
+  [[nodiscard]] auto sized_for(const World& world) const noexcept -> bool {
+    return distance_.size() ==
+           detail::NodeIndexSpace<World>{world}.capacity_hint();
+  }
+
   template <typename Model>
   void stamp_model(const Model& model = Model{},
                    const void* provider_instance = nullptr) noexcept {
     model_class_identity_ = detail::tag_identity<typename Model::class_type>();
+    node_layout_identity_ = layout_identity<typename Model::world_type>();
     model_lattice_identity_ =
         static_cast<std::uint32_t>(Model::lattice_identity);
     model_lattice_version_ = Model::lattice_version;
@@ -1171,6 +1170,8 @@ class DistanceFieldScratch {
       const void* provider_instance = nullptr) const noexcept -> bool {
     return model_class_identity_ ==
                detail::tag_identity<typename Model::class_type>() &&
+           node_layout_identity_ ==
+               layout_identity<typename Model::world_type>() &&
            model_lattice_identity_ ==
                static_cast<std::uint32_t>(Model::lattice_identity) &&
            model_lattice_version_ == Model::lattice_version &&
@@ -1184,6 +1185,11 @@ class DistanceFieldScratch {
   }
 
   std::uintptr_t model_class_identity_ = 0;
+  // How a tile maps to a node offset: by tile key on a dense world, by
+  // resident slot on a sparse one. A field is readable only under the layout
+  // that built it. The layout does not fix the array size (a sparse world
+  // sizes by its residency capacity); sized_for() checks that separately.
+  std::uintptr_t node_layout_identity_ = 0;
   std::uint32_t model_lattice_identity_ = 0;
   std::uint32_t model_lattice_version_ = 0;
   std::uint32_t model_step_identity_ = 0;
@@ -1886,38 +1892,36 @@ template <typename World, typename Class>
                                                 WeightedRouteProduct& product)
     -> PathResult {
   using Shape = typename World::shape_type;
-  // Route products track content-version dependencies for cached replay
-  // (weighted_route_product_path -> is_valid), which reads meta() for chunks a
-  // sparse world may have since evicted. Route products therefore require a
-  // dense world; weighted A* itself runs natively on sparse worlds.
+  // Route products belong to the dense-only product surface; weighted A*
+  // itself runs natively on sparse worlds.
   static_assert(
       std::is_same_v<typename World::residency_type, AlwaysResident>,
       "build_weighted_route_product is dense-only; call weighted_astar_path "
       "directly for sparse worlds.");
 
   product.clear();
+  product.template bind_build<World, Class>();
   const auto result =
       weighted_astar_path<World, Class>(world, request, scratch);
   product.request_ = request;
-  product.status_ = result.status;
   product.cost_ = result.cost;
   product.expanded_nodes_ = result.expanded_nodes;
   product.reached_nodes_ = result.reached_nodes;
   product.path_.assign(result.path.begin(), result.path.end());
   if (result.status == PathStatus::Found) {
-    for (const auto coord : product.path_) {
-      const auto key = tile_key<Shape>(coord);
-      product.dependencies_.add_chunk(world, chunk_key<Shape>(key));
-    }
+    detail::capture_path_dependencies<World, Class>(world, product.path_,
+                                                    product.dependencies_);
   } else {
     // See detail::capture_failure_dependencies: a replayed failure must be
     // invalidated by any edit that could change the answer.
     detail::capture_failure_dependencies<Shape>(world, request, result.status,
                                                 product.dependencies_);
   }
+  // Published last: a capture that throws leaves the product NotComputed.
+  product.status_ = result.status;
 
-  return PathResult{product.status_, product.cost_, product.expanded_nodes_,
-                    product.reached_nodes_, product.path_};
+  return product.make_result(product.cost_, product.expanded_nodes_,
+                             product.reached_nodes_);
 }
 
 /// Replays a route product when all captured content versions still match.
@@ -1925,15 +1929,16 @@ template <typename World>
 [[nodiscard]] auto weighted_route_product_path(
     const World& world, const WeightedRouteProduct& product) -> PathResult {
   if (!product.is_valid(world)) {
-    return PathResult{PathStatus::NotComputed, 0, 0, 0, {}};
+    return PathResult{PathStatus::NotComputed, 0, 0, 0, {},
+                      product.cost_scale_};
   }
-  return PathResult{product.status_, product.cost_, 0, 0, product.path_};
+  return product.make_result(product.cost_, 0, 0);
 }
 
 /// Builds a dense weighted route by joining caller-provided portal waypoints.
 ///
-/// The returned path borrows `product`; the function tolerates waypoint spans
-/// that already refer to the product's own storage.
+/// The returned path borrows `product`. Waypoints can borrow storage from
+/// `scratch` or `product`; they are copied before any segment search.
 template <typename World, typename Class>
 [[nodiscard]] auto build_weighted_portal_route_product(
     const World& world, PathRequest request, std::span<const Coord3> waypoints,
@@ -1950,6 +1955,7 @@ template <typename World, typename Class>
   const auto source = product.stash_if_owned(waypoints, stash);
 
   product.clear();
+  product.template bind_build<World, Class>();
   product.request_ = request;
   product.waypoints_.assign(source.begin(), source.end());
 
@@ -1964,23 +1970,23 @@ template <typename World, typename Class>
     total_reached += result.reached_nodes;
     if (result.status != PathStatus::Found) {
       product.path_.clear();
-      product.status_ = result.status;
       product.expanded_nodes_ = total_expanded;
       product.reached_nodes_ = total_reached;
       // Same failure-dependency contract as build_weighted_route_product;
       // the failing segment's endpoints are the offending tiles.
       detail::capture_failure_dependencies<Shape>(
           world, segment_request, result.status, product.dependencies_);
+      product.status_ = result.status;
       return false;
     }
     total_cost += result.cost;
     if (total_cost >= std::numeric_limits<std::uint32_t>::max()) {
       product.path_.clear();
-      product.status_ = PathStatus::CostOverflow;
       product.expanded_nodes_ = total_expanded;
       product.reached_nodes_ = total_reached;
       detail::capture_failure_dependencies<Shape>(
-          world, request, product.status_, product.dependencies_);
+          world, request, PathStatus::CostOverflow, product.dependencies_);
+      product.status_ = PathStatus::CostOverflow;
       return false;
     }
     product.segment_.assign(result.path.begin(), result.path.end());
@@ -1991,28 +1997,24 @@ template <typename World, typename Class>
     return true;
   };
 
-  for (const auto waypoint : source) {
+  for (const auto waypoint : product.waypoints_) {
     if (!append_segment(PathRequest{from, waypoint})) {
-      return PathResult{product.status_, 0, total_expanded, total_reached,
-                        product.path_};
+      return product.make_result(0, total_expanded, total_reached);
     }
     from = waypoint;
   }
   if (!append_segment(PathRequest{from, request.goal})) {
-    return PathResult{product.status_, 0, total_expanded, total_reached,
-                      product.path_};
+    return product.make_result(0, total_expanded, total_reached);
   }
 
-  product.status_ = PathStatus::Found;
   product.cost_ = static_cast<std::uint32_t>(total_cost);
   product.expanded_nodes_ = total_expanded;
   product.reached_nodes_ = total_reached;
-  for (const auto coord : product.path_) {
-    const auto key = tile_key<Shape>(coord);
-    product.dependencies_.add_chunk(world, chunk_key<Shape>(key));
-  }
-  return PathResult{product.status_, product.cost_, product.expanded_nodes_,
-                    product.reached_nodes_, product.path_};
+  detail::capture_path_dependencies<World, Class>(world, product.path_,
+                                                  product.dependencies_);
+  product.status_ = PathStatus::Found;
+  return product.make_result(product.cost_, product.expanded_nodes_,
+                             product.reached_nodes_);
 }
 
 /// Replays a portal-route product when its dependencies remain current.
@@ -2021,9 +2023,10 @@ template <typename World>
     const World& world, const WeightedPortalRouteProduct& product)
     -> PathResult {
   if (!product.is_valid(world)) {
-    return PathResult{PathStatus::NotComputed, 0, 0, 0, {}};
+    return PathResult{PathStatus::NotComputed, 0, 0, 0, {},
+                      product.cost_scale_};
   }
-  return PathResult{product.status_, product.cost_, 0, 0, product.path_};
+  return product.make_result(product.cost_, 0, 0);
 }
 
 /// Builds an unweighted goal-rooted field into caller-owned scratch.
@@ -2076,7 +2079,6 @@ template <typename WorldType, typename Tag>
   const auto goal_index = detail::tile_index<Shape>(goal);
   const auto goal_offset = space.offset(goal_index);
   scratch.goal_ = goal;
-  scratch.has_goal_ = true;
   scratch.template stamp_model<Model>();
   scratch.stamp_residency(world);
   scratch.distance_[goal_offset] = 0;
@@ -2193,7 +2195,7 @@ template <typename World, typename Tag>
     return PathResult{PathStatus::InvalidGoal, 0, 0, 0, scratch.path_};
   }
   if (!scratch.has_goal_ || scratch.goal_ != request.goal ||
-      !scratch.template model_matches<Model>() ||
+      !scratch.template model_matches<Model>() || !scratch.sized_for(world) ||
       !scratch.residency_matches(world)) {
     return PathResult{PathStatus::NotComputed, 0, 0, 0, scratch.path_};
   }
@@ -2361,7 +2363,6 @@ template <typename WorldType, typename Class, typename Provider>
   const auto goal_offset = space.offset(goal_index);
   const auto model = Model{provider};
   scratch.goal_ = goal;
-  scratch.has_goal_ = true;
   scratch.template stamp_model<Model>(
       model, detail::transition_provider_instance_identity(provider));
   scratch.stamp_residency(world);

@@ -66,7 +66,6 @@ template <typename World, typename Class, typename Provider>
   const auto goal_offset = space.offset(goal_index);
   const auto model = Model{provider};
   scratch.goal_ = goal;
-  scratch.has_goal_ = true;
   scratch.template stamp_model<Model>(
       model, detail::transition_provider_instance_identity(provider));
   scratch.stamp_residency(world);

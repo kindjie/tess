@@ -89,6 +89,8 @@
     "include/tess/core/fail_fast.h",
     "include/tess/core/tag_identity.h",
     "include/tess/path/detail/astar.h",
+    "include/tess/path/detail/dependency_capture.h",
+    "include/tess/path/detail/open_node.h",
     "include/tess/path/detail/portal_memo.h",
     "include/tess/path/detail/weighted_batch.h",
     "include/tess/path/node_index_space.h"

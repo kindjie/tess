@@ -16,3 +16,14 @@
   leaves no valid descent through an otherwise finite field gradient.
   Provider-aware weighted search retains its five-argument function type while
   exposing seeded ties as a separate overload.
+- The cross-shape and sparse-to-dense field cases read a start inside the
+  built arrays first (see their comments), so a missing check fails an
+  assertion instead of reading past the arrays. The residency-layout case
+  loads its two chunks in reverse key order so that slot order and key order
+  disagree; with the natural order a dense read of the sparse field would
+  happen to see the right labels. None of these cases claims that another
+  world of the same shape, residency policy and capacity is rejected: scratch
+  fields are not bound to a world object or its content.
+- `InterruptingShortcutProvider` gives the start a finite tentative label
+  before it throws; the older throwing-provider fixture leaves the start
+  unreached and therefore cannot show a tentative route being served.

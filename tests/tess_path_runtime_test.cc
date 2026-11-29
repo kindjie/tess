@@ -124,6 +124,44 @@ TEST(TessPathRuntime, InterruptedPassPublishesNoPartialResults) {
   EXPECT_EQ(stats.path_nodes, 0u);
 }
 
+// Growing path storage moves the published paths. A result fetched after
+// the reserve must view the new storage; the pointer comparison fails first
+// when it still views the old block, before any path element is read.
+TEST(TessPathRuntime, ReserveKeepsPublishedResultsAvailable) {
+  World world;
+  fill_world(world);
+  tess::PathRequestRuntime runtime;
+  const auto ticket = runtime.submit({{0, 0, 0}, {5, 0, 0}});
+  const auto invalid = runtime.submit({{-1, 0, 0}, {5, 0, 0}});
+  const auto results = runtime.process_unit_cached<World, PassableTag>(world);
+  ASSERT_EQ(results.size(), 2u);
+  ASSERT_EQ(results[0].status, tess::PathStatus::Found);
+  const auto old_path =
+      reinterpret_cast<std::uintptr_t>(results[0].path.data());
+
+  runtime.reserve_path_nodes(65536);
+  runtime.reserve_requests(128);
+
+  const auto grown = runtime.results();
+  ASSERT_EQ(grown.size(), 2u);
+  const auto result = runtime.result(ticket);
+  ASSERT_NE(reinterpret_cast<std::uintptr_t>(result.path.data()), old_path);
+  ASSERT_EQ(result.path.size(), 6u);
+  EXPECT_EQ(result.path[1], (tess::Coord3{1, 0, 0}));
+  EXPECT_EQ(result.path[5], (tess::Coord3{5, 0, 0}));
+  EXPECT_EQ(result.path.data(), grown[0].path.data());
+  const auto checked = runtime.try_result(ticket);
+  ASSERT_TRUE(checked.has_value());
+  EXPECT_EQ(checked->path.data(), result.path.data());
+  EXPECT_EQ(runtime.result(invalid).status, tess::PathStatus::InvalidStart);
+  EXPECT_TRUE(runtime.result(invalid).path.empty());
+  EXPECT_EQ(runtime.stats().completed, 2u);
+
+  // A reserve that does not grow leaves the fetched views in place.
+  runtime.reserve_path_nodes(16);
+  EXPECT_EQ(runtime.result(ticket).path.data(), result.path.data());
+}
+
 TEST(TessPathRuntime, UnitCachedRequestsReuseAndInvalidateRoutes) {
   World world;
   fill_world(world);
