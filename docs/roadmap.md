@@ -1,61 +1,66 @@
 ---
 description: >-
-  What the tess C++20 library has released, what remains release-gated,
-  and what it deliberately will not become.
+  What the tess C++20 library has released, what is open after 1.0, and
+  what it deliberately will not become.
 ---
 
 # Scope and roadmap
 
-What is released, what remains release-gated, and what tess will not become.
+What is released, what is open after 1.0, and what tess will not become.
 The [support policy](support.md) governs
 stability; architecture documents describe the current checkout, the
 [completion record][completion-plan] preserves the historical v0.5-v0.12
-sequence, and the [release process][release-process] owns the path to 1.0.
+sequence, and the [release process][release-process] owns publication checks.
 
 ## Released in v1.0.0
 
 `v1.0.0` provides the following tested machinery. The
-[Concepts](architecture/README.md) pages document this released checkout:
-compile-time shapes and
-field schemas, dense and sparse residency, queued operations with result
-channels, the block kernel layer, topology and the reachability precheck, A*
-with movement classes, weighted batches, distance-field products and caches,
-the schedule loop, the EnTT, Flecs, and custom-ECS adapters, DeltaFrame render
-bridging, the production worker-pool phase executor, the GPU descriptor
-interface and optional WebGPU transport, and compile-gated diagnostics.
-Resolved regular and provider-composed transitions drive exact paths, fields,
-topology, caches, agents, and movement commit across orthogonal,
-clearance-preserving diagonal, and axial-hex worlds. `OperationBatch` also carries
-typed intent batches and their
-version/invalidation policy; cooperative tickets resume budgeted work across
-ticks; and exact event streams drive coalesced OnEvent schedule cadences.
-Block-resolved lazy pipelines fuse adapters into explicit terminals, while
-exact box, Euclidean-radius, and chunk-local span queries emit allocation-free
-x-runs. Stable maintenance tasks, budgets, results, handles, structural
-customization, immediate execution, and an external fixed-slot chunk adapter
-support dense and sparse residency without integrating handles into storage.
-FIFO, queued-coalescing, dirty-bit, and virtual scheduling remain experimental.
-Region graphs also reconstruct shortest coarse region/portal routes and chunk
-corridors. Dense weighted multi-goal products are versioned, byte-budgeted,
-provider-aware, and reusable across runtime calls through an opt-in policy.
-Caller-keyed area indexes derive stable area summaries and adjacency from
-region graphs. Deterministic tactical assignment and local move coordination
-provide capacity-aware claims, caller-ranked destination reservations, and
-coordinate congestion summaries without owning game semantics or steering.
-Two movement-commit tiers resolve contention between agents whose routes
-were planned independently: joint movement admits a tick's moves together
-so agents never stack, with a caller-selected swap policy deciding whether
-a mutually blocked pair may exchange tiles, and the opt-in PIBT tier
-(priority inheritance with backtracking) additionally lets a blocked agent
-yield off its route, which resolves a head-on that the default
-swap-forbidding policy leaves blocked.
-Versioned world archives persist caller-selected authoritative scalar fields,
-stable chunk metadata, and compatibility identities in canonical
-little-endian form. Exact loads preflight corruption and compatibility,
-surface schema changes as explicit migration requirements, and invalidate
-derived products. Optional Dear ImGui helpers inspect dense and sparse world
-state and return caller-applied boolean field intents without introducing a
-core UI dependency or direct editor mutation.
+[Concepts](architecture/README.md) pages document this released checkout.
+
+- **Worlds and storage:** compile-time shapes and field schemas, and dense and
+  sparse [residency](guide/residency.md).
+- **Edits:** queued operations with result channels, typed intent batches, and
+  their version and invalidation policy.
+- **Kernels and queries:** the block kernel layer, block-resolved lazy
+  pipelines that fuse adapters into explicit terminals, and exact box,
+  Euclidean-radius, and chunk-local span queries that emit allocation-free
+  runs of tiles along x.
+- **Topology:** region graphs, the reachability precheck, shortest coarse
+  region and portal routes, chunk corridors, and caller-keyed area indexes
+  that derive stable area summaries and adjacency.
+- **Pathfinding:** A* with movement classes, weighted batches, distance-field
+  products and caches, and dense weighted multi-goal products that are
+  versioned, byte-budgeted, provider-aware, and reusable across runtime calls
+  through an opt-in policy. Resolved regular and provider-composed
+  transitions drive exact paths, fields, topology, caches, agents, and
+  movement commit across orthogonal, clearance-preserving diagonal, and
+  axial-hex worlds.
+- **Agents and coordination:** deterministic tactical assignment and local
+  move coordination (capacity-aware claims, caller-ranked destination
+  reservations, coordinate congestion summaries). Two movement-commit tiers
+  resolve contention between independently planned routes: joint movement
+  admits a tick's moves together so agents never stack, with a
+  caller-selected swap policy deciding whether a mutually blocked pair may
+  exchange tiles. The opt-in PIBT tier (priority inheritance with
+  backtracking) also lets a blocked agent yield off its route, which resolves
+  a head-on that the default swap-forbidding policy leaves blocked.
+- **Simulation:** the schedule loop, cooperative tickets that resume budgeted
+  work across ticks, exact event streams that drive coalesced event-triggered
+  cadences, the production worker-pool phase executor, and stable
+  maintenance tasks, budgets, results, handles, structural customization,
+  immediate execution, and an external fixed-slot chunk adapter for dense and
+  sparse worlds. FIFO, queued-coalescing, dirty-bit, and virtual scheduling
+  remain experimental.
+- **Integration:** the EnTT, Flecs, and custom-ECS adapters, DeltaFrame render
+  bridging, the GPU descriptor interface and optional WebGPU transport.
+- **Persistence and tools:** versioned world archives of caller-selected
+  scalar fields, stable chunk metadata, and compatibility identities in
+  canonical little-endian form; exact loads preflight corruption and
+  compatibility, surface schema changes as explicit migration requirements,
+  and invalidate derived products. Compile-gated diagnostics and optional
+  Dear ImGui helpers inspect dense and sparse world state and return
+  caller-applied boolean field intents without a core UI dependency or direct
+  editor mutation.
 
 The final breaking 0.x release added explicit content-version
 notification, retained and queue-produced route overlays, the 1.0 migration
@@ -71,8 +76,46 @@ prototype dispositions and the release checks. The RC.1 and 1.0.0
 compatibility snapshots protect the stable surface. The 1.x compatibility
 promise is defined in the [support policy](support.md).
 
-The maintained [release process][release-process] owns publication checks,
-including the one-time v1.0.0 observation decision and exact-commit evidence.
+## Open after 1.0
+
+This list and the [future and deferred extensions](#future-and-deferred-extensions)
+below together cover the work that tracked records leave open after `v1.0.0`:
+this list holds release, evidence, and API dispositions, and the extensions
+list holds design-level capabilities. None of it has a committed release or
+ordering; each item names the record that owns it and the condition for
+picking it up.
+
+- **Clearance and radius products** — deferred because capability-specific
+  topology changes caching, invalidation, and movement-class semantics
+  ([execution plan][pre-rc-plan], authority-boundary dispositions).
+- **Theta\* and any-angle paths** — deferred until line-of-sight, smoothing,
+  timing, and route-validity contracts exist (same record).
+- **Experimental maintenance schedulers** — FIFO, queued-coalescing,
+  dirty-bit, and virtual scheduling stay experimental. The dirty-bit result
+  is reconsidered only after a relevant implementation, adapter, benchmark,
+  fixture, compiler, flag, or SDK change, with a newly frozen candidate and
+  complete evidence legs ([maintenance evidence][maintenance-evidence]).
+- **Experimental composable navigation** — see the
+  [section below](#experimental-composable-navigation).
+- **Central package registries** — the repository carries a Conan 2 recipe
+  and a vcpkg overlay, but nothing has been proposed to Conan Center or the
+  vcpkg registry ([installation guide](packaging.md#package-manager-status)).
+  The [registry decision][registry-decision] puts Conan Center first, records
+  a validated candidate recipe held pending a submission decision, and
+  defers vcpkg until its maturity requirement can be met.
+- **Benchmark ceiling recalibration** — families still on bootstrap
+  ceilings are recalibrated once ten baseline artifacts carrying them exist
+  ([calibration history][calibration]).
+- **Testing and benchmarking redesign** — retiring the timing ceilings in
+  favour of the shadow-mode paired sentinel run waits on its exit criteria:
+  a full release cycle in shadow mode, the hosted-runner replay of the
+  confirmed catch, and divergence and false-positive records; it is
+  re-assessed after a release. Phase 6 (a generated performance page), the
+  cold-cache and world-size matrix deferred from phase 8, and phase 9 (a
+  separate comparative benchmark repository) are not started
+  ([redesign plan][redesign]).
+- **Discrepancy-aware allocation experiments** — a proposed research program,
+  unscheduled ([program record][discrepancy]).
 
 ## Future and deferred extensions
 
@@ -126,11 +169,23 @@ tess is not a renderer, physics engine, navigation-mesh generator, or
 drop-in ECS, and does not intend to become one. It supplies the spatial
 substrate; the application owns meaning, entities, and presentation.
 
+## Experimental composable navigation
+
+Native graph/grid composition, bounded exact queries and shared downstream-cost
+guidance are under qualification. Stable promotion requires independent
+correctness, compatibility, package and downstream evidence. See the
+[experimental contract](architecture/navigation.md).
+
 [tdd-index]: https://github.com/kindjie/tess/blob/main/docs/tdd/README.md
 [completion-plan]: https://github.com/kindjie/tess/blob/main/docs/planning/roadmap-completion.md
 [release-process]: https://github.com/kindjie/tess/blob/main/docs/releasing.md
 [budgeted-progress]: https://github.com/kindjie/tess/blob/main/docs/planning/budgeted-progress-benchmarks.md
 [pre-rc-plan]: https://github.com/kindjie/tess/blob/main/docs/planning/v0.13-to-v1.0-execution-plan.md
+[maintenance-evidence]: https://github.com/kindjie/tess/blob/main/docs/planning/evidence/v0.13/maintenance/README.md
+[calibration]: https://github.com/kindjie/tess/blob/main/docs/planning/benchmark-calibration.md
+[redesign]: https://github.com/kindjie/tess/blob/main/docs/planning/test-and-benchmark-redesign.md
+[registry-decision]: https://github.com/kindjie/tess/blob/main/docs/decisions/CHANGELOG.md#2026-08-21---sequence-central-package-registries-around-10
+[discrepancy]: https://github.com/kindjie/tess/blob/main/docs/planning/discrepancy-allocation-experiments.md
 [tdd-scheduler]: https://github.com/kindjie/tess/blob/main/docs/tdd/simulation-scheduler.md
 [tdd-block]: https://github.com/kindjie/tess/blob/main/docs/tdd/block-kernel-pipeline.md
 [tdd-benchdata]: https://github.com/kindjie/tess/blob/main/docs/tdd/grid-benchmark-data-and-scenario-oracle.md
@@ -139,10 +194,3 @@ substrate; the application owns meaning, entities, and presentation.
 [tdd-gpu]: https://github.com/kindjie/tess/blob/main/docs/tdd/gpu-backend-interface.md
 [tdd-project]: https://github.com/kindjie/tess/blob/main/docs/tdd/project-design.md
 [tdd-layout]: https://github.com/kindjie/tess/blob/main/docs/tdd/tdd_addendum_tile_layout_bench_takeaways.md
-
-## Experimental composable navigation
-
-Native graph/grid composition, bounded exact queries and shared downstream-cost
-guidance are under qualification. Stable promotion requires independent
-correctness, compatibility, package and downstream evidence. See the
-[experimental contract](architecture/navigation.md).

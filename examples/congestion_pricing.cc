@@ -1,5 +1,7 @@
-// Congestion pricing, end to end, against public APIs only: the
-// compile-checked companion to docs/guide/congestion.md. One signal
+// Congestion pricing, end to end, against installed headers only: the
+// compile-checked companion to docs/guide/congestion.md. The replan
+// scoping step uses an experimental header, which the 1.x stability
+// promise does not cover; everything else is stable API. One signal
 // (the cooling-memory value champion; the signal block is the part you
 // swap), the versioned publish, the scoped replan through the
 // experimental route-crossing query, and the disarm rule. The numbers

@@ -162,6 +162,16 @@ class World<Shape, Schema, AlwaysResident> {
 
   /**
    * Returns mutable metadata by key.
+   *
+   * Only `entity_count` is caller-owned. `content_version` and
+   * `topology_version` are library-owned freshness authorities that the world
+   * advances through its `mark_*` functions. Distance-field products and route
+   * caches compare a retained `content_version` stamp by equality, and
+   * movement commit can compare either version. Never assign either member,
+   * and never assign a whole saved `ChunkMeta` back: restoring an older
+   * version can make stale cached data validate as fresh when it matches the
+   * stamp a consumer retained. Write `meta(key).entity_count` alone instead.
+   *
    * @pre `key` is inside the world; debug builds assert this precondition.
    */
   [[nodiscard]] auto meta(ChunkKey key) noexcept -> ChunkMeta& {

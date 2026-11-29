@@ -29,8 +29,8 @@ is in the [integration policy](integration-policy.md).
 
 ## Portable headers archive
 
-Tagged releases containing this capability provide three assets produced and
-tested together by the exact-commit release workflow:
+Each release since `v0.13.0` provides three assets, produced and tested
+together by the exact-commit release workflow:
 
 - `tess-<version>-headers.tar.gz`
 - `tess-<version>-headers.zip`
@@ -65,7 +65,8 @@ unit; see the [integration policy](integration-policy.md).
 
 ## FetchContent
 
-Pin a release tag or immutable commit rather than a moving branch:
+Pin a release tag or immutable commit rather than a moving branch. The
+recipe below pins the release tag:
 
 ```cmake
 include(FetchContent)
@@ -78,6 +79,10 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(tess)
 target_link_libraries(my_target PRIVATE tess::tess)
 ```
+
+To pin a commit instead, replace the tag with the full commit hash and delete
+the `GIT_SHALLOW TRUE` line: CMake supports shallow clones only for branch and
+tag names, not for a commit hash.
 
 Because tess sees itself as a subproject, its tests and examples default off
 and no development dependency is downloaded. The same defaults apply when
@@ -123,11 +128,15 @@ unversioned discovery only when evaluating a release candidate.
 ## Choose an include surface
 
 The public CMake target is `tess::tess`. For a focused include surface, use
-`<tess/pathfinding.h>` for worlds and routing, `<tess/simulation.h>` for the
-full simulation stack, or `<tess/tess.h>` for the all-in-one compatibility
-umbrella. All three are dependency-free. The independently gated EnTT and
-Flecs adapters and the Dear ImGui panels are opt-in headers that consumers
-include after their corresponding third-party header; see
+`<tess/pathfinding.h>` for worlds and routing, `<tess/simulation.h>` for that
+plus queued operations, the schedule and phase executor, agents, movement,
+the custom-ECS interface, and `DeltaFrame`, or
+`<tess/tess.h>` for the all-in-one compatibility umbrella, which adds event
+streams, async work, spatial coordination, persistence, block pipelines, span
+queries, diagnostics, and GPU descriptors. All three are dependency-free.
+The independently gated EnTT and Flecs adapters and the Dear ImGui panels
+are opt-in headers that consumers include after their corresponding
+third-party header; see
 [ECS integration](architecture/ecs.md) and
 [Diagnostics](architecture/diagnostics.md). Header support is defined by
 `cmake/tess-headers.json`: stable and optional-stable headers carry the 1.x

@@ -2,11 +2,12 @@
 
 ## 1. Status
 
-Proposed. This document records the design and release gates for stabilizing
-the pre-1.0 surface. It is not itself the 1.x compatibility contract. When the
-plan is implemented, maintained documentation such as `docs/support.md`,
+Implemented: the plan shipped as `v1.0.0`, and this document is retained as
+historical design intent. It records the design and release gates for
+stabilizing the pre-1.0 surface. It is not itself the 1.x compatibility
+contract: maintained documentation such as `docs/support.md`,
 `docs/integration-policy.md`, architecture notes, public header comments, and
-the CMake package configuration remain authoritative for shipped behavior.
+the CMake package configuration are authoritative for shipped behavior.
 
 Implementation divergences are recorded in the
 [1.0 stabilization decision][stabilization-decision].

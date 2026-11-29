@@ -305,15 +305,19 @@ stateDiagram-v2
   gap: entity loss is unrecoverable by the version chain.
 - `DeltaFrame` is an immutable view into collector-owned storage. Its
   spans are valid until the next `publish()` or `reserve()`, and until the
-  collector is move-assigned to or moved from (it is not copyable) — not "until the next mutating
-  collector call", which this page said until 2026-08-09: `begin_tick`,
-  `record_*`, `collect_*` and `clear()` touch only the pending buffers, so
-  the next frame is recorded while the current one is applied, and
-  `reserve()` re-reserves the published vectors and was missing. `header`
-  is a value copy and outlives all of it. Holding a frame across a
-  `publish()` is outside the contract: the buffers it views become the
-  pending accumulator and are cleared and refilled. `empty()` ignores
-  overlays.
+  collector is move-assigned to, moved from, or destroyed (it is not
+  copyable). `begin_tick`, `record_*`, `collect_*` and `clear()` touch
+  only the pending buffers, so the next frame is recorded while the
+  current one is applied; `reserve()` re-reserves the published vectors.
+  `header` is a value member: it stays readable while the frame object
+  lives, whatever happens to the collector. Holding a frame across
+  a `publish()` is outside the contract: the buffers it views become the
+  pending accumulator and are cleared and refilled. The record accessors
+  (`chunks()`, `tiles()`, `entities()`, `overlays()`, `overlay_nodes()`)
+  and `empty()` validate the collector's generation first and fail fast
+  (message, then `std::abort()`, in every build) on an invalidated frame.
+  Tess performs no generation check on a span already extracted from the
+  frame. `empty()` ignores overlays.
 - `delta_frame_applicable(header, consumer)` is the consumer's apply
   gate: truncated frames never apply -- not even baselines, because a
   baseline that overflowed chunk storage covers only part of the world
@@ -322,7 +326,7 @@ stateDiagram-v2
   entity presentation); otherwise the chain must match exactly with
   `consumer.value != 0`.
 - `PathOverlayDelta` is one agent's remaining route this frame
-  (`frame.overlay_nodes[first_node .. first_node + node_count)`).
+  (`frame.overlay_nodes()[first_node .. first_node + node_count)`).
   Overlays are stateless, full-replacement decorations: every applied
   frame replaces the consumer's whole overlay set (possibly with the
   empty set), no create/update/remove lifecycle exists, they never

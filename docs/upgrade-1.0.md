@@ -6,8 +6,9 @@ description: >-
 
 # Upgrade to tess 1.0
 
-Version 0.13 is the final breaking-change release before 1.0. Update code to
-the forms below before adopting the first 1.0 release candidate.
+Version 0.13 was the final breaking-change release before 1.0. Update code
+written against 0.13 or earlier to the forms below when moving it to 1.0.0 or
+a later 1.x release.
 
 ## Maintenance
 

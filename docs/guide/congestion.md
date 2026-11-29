@@ -321,7 +321,9 @@ library behaviour.
   wall painting.
 - `examples/congestion_pricing.cc` is the compile-checked, copyable
   implementation of the full protocol — signal, publish, replan
-  scoping, and restore — against public APIs only.
+  scoping, and restore — against installed headers only. Its replan
+  scoping uses `tess::experimental::request_replans_for_route_crossings`,
+  which is outside the 1.x stability promise.
 
 [api-overlay-cost]: https://tess.owx.dev/api/structtess_1_1movement_1_1OverlayCost.html
 [api-path-agent-state]: https://tess.owx.dev/api/structtess_1_1PathAgentState.html

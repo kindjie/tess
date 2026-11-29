@@ -390,9 +390,9 @@ start then reconstructs a path from that field instead of running another A\*.
 
 !!! info "Distance fields and flow fields"
 
-    A distance field gives each reachable cell its remaining cost to the goal.
-    A flow field adds a direction at each cell, usually pointing to a
-    neighboring cell with a lower remaining cost. An agent can repeatedly
+    A distance field gives each reachable tile its remaining cost to the goal.
+    A flow field adds a direction at each tile, usually pointing to a
+    neighboring tile with a lower remaining cost. An agent can repeatedly
     sample those directions instead of requesting a complete path. Tess
     provides the distance data and full-path reconstruction shown here; it does
     not currently retain a separate direction field or run agents from one.

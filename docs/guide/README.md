@@ -25,16 +25,20 @@ within memory budget?"}
   Mem -->|"No - huge or mostly empty"| Sparse["SparseResidentWorld
 + byte budget"]
   Dense --> Edit{"Edits during simulation?"}
-  Sparse --> Edit
+  Sparse -->|"Any edits"| SparseDirect["ensure_resident, direct write,
+mark_dirty; report bits in the
+task result or notify_dirty
+(queued ops are dense-only)"]
   Edit -->|"Setup only"| Direct["Direct field writes"]
   Edit -->|"Sim-time"| Queued["OperationBatch -> plan -> execute"]
   Direct --> Load{"Path workload shape?"}
+  SparseDirect --> Load
   Queued --> Load
   Load -->|"Few one-off queries"| AStar["astar_path"]
   Load -->|"Costs / unit rules"| Weighted["MovementClass +
 weighted_astar_path"]
   Load -->|"Many agents,
-shared goals"| FieldP["distance field +
+shared goals (dense only)"| FieldP["distance field +
 FieldProductCache"]
   Load -->|"Weighted batches,
 repeated goals"| Batch["weighted_path_batch"]
@@ -45,10 +49,14 @@ unchanged map"| Route["cached_astar_path"]
   FieldP --> Pre
   Batch --> Pre
   Route --> Pre
-  Pre -->|"Yes"| Graph["RegionGraph + precheck,
+  Pre -->|"Yes, dense"| Graph["RegionGraph + precheck,
 OnDirty rebuild"]
+  Pre -->|"Yes, sparse"| SGraph["SparseRegionGraph + precheck;
+update_region_graph after edits
+and after residency changes"]
   Pre -->|"No"| NoPre["Skip the precheck"]
   Graph --> Own{"Who owns agents?"}
+  SGraph --> Own
   NoPre --> Own
   Own -->|"Plain structs"| NoEcs["PathAgentState directly"]
   Own -->|"EnTT"| Entt["EnTT adapter"]
@@ -65,10 +73,13 @@ versioned DeltaFrames"]
 
 Jump to a decision:
 
-- [Residency](residency.md) — can the whole world stay resident?
+- [Residency](residency.md) — can the whole world stay resident, and
+  which subsystems need it to?
 - [Writes](writes.md) — direct writes or queued operations?
 - [Pathfinding strategy](pathfinding.md) — which path API fits the
   workload shape?
+- [Congestion pricing](congestion.md) — should crowded tiles cost more
+  to weighted planners?
 - [Topology and precheck](topology.md) — is a region graph worth its
   upkeep?
 - [Entities and ECS](entities.md) — who owns the agents?

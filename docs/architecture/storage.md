@@ -238,6 +238,15 @@ masks, and dirty bounds must be read through the world accessors and mutated
 through its `mark_*`, `clear_*`, and observation APIs. Keeping those hot-scan
 columns out of `ChunkMeta` avoids pulling cold counters into bulk queries.
 
+Of the `ChunkMeta` members, only `entity_count` is caller-owned.
+`content_version` and `topology_version` are freshness authorities that the
+world advances through its `mark_*` functions. Distance-field products and
+route caches compare a retained `content_version` stamp by equality, and
+movement commit can compare either version. Never assign either one, and
+never assign a whole saved `ChunkMeta` back: restoring an older version can
+make stale cached data validate as fresh when it matches the stamp a consumer
+retained.
+
 `DirtyMask` and `ActiveMask` are explicit 32-bit bit sets. `mark_dirty` unions
 dirty bounds and increments the content version; `clear_dirty` clears selected
 bits and resets bounds when no dirty bits remain. `mark_active` and

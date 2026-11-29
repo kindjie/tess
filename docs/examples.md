@@ -19,7 +19,7 @@ cmake --build --preset examples
 
 ## Guided tutorials
 
-The [tutorials index](tutorials.md) connects related artifacts into five
+The [tutorials index](tutorials.md) connects related artifacts into
 learning paths instead of presenting each model, host, and article as a
 separate starting point:
 
@@ -148,8 +148,10 @@ previews retain only the inexpensive live exponential averages.
 - [`ant_farm_vertical.cc`][ant_farm] — many agents sharing a cached distance
   field in a degenerate-axis vertical world.
 - [`congestion_pricing.cc`][congestion_pricing] — separate terrain and
-  congestion fields, affected-route replanning, and clean disable behavior
-  using public APIs.
+  congestion fields, affected-route replanning, and clean disable behavior.
+  The replanning step uses the experimental
+  `tess::experimental::request_replans_for_route_crossings`, which is outside
+  the 1.x stability promise.
 - [`sparse_stream.cc`][sparse_stream] — a 1,024-chunk world held to a 16-page
   budget whose query reports `Indeterminate` until required data is resident.
 - [`chunk_maintenance.cc`][chunk_maintenance] — external ownership of a

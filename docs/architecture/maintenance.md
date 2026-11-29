@@ -247,12 +247,12 @@ rule therefore keeps dirty-bit experimental. FIFO and queued coalescing remain
 experimental comparison machinery for the same reason.
 
 The stable adapter defaults to the measured immediate implementation. No
-measured implementation body, adapter body, MNT-3 campaign configuration,
+measured implementation body, adapter body, promotion-campaign configuration,
 compiler or benchmark flag, benchmark, or fixture changed during graduation,
 so the campaign remains representative. The generic paired-sentinel source map
 now identifies the stable alias directory as requiring the dedicated campaign;
-that CI metadata was not an MNT-3 measurement input. No scheduler is embedded
-in world storage, world construction is unchanged, and exact events and
-authoritative simulation paths remain outside maintenance. See the
+that CI metadata was not a promotion-campaign measurement input. No scheduler
+is embedded in world storage, world construction is unchanged, and exact
+events and authoritative simulation paths remain outside maintenance. See the
 optimization log and design-decision history for the retained measurements and
 authority decision.

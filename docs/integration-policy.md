@@ -275,20 +275,41 @@ The conditions are the contract:
 - First touch and growth allocate. There is no global "never allocates
   after warmup" property, and claiming one would be false.
 
-## The experimental namespace
+## Experimental headers
 
-`include/tess/experimental/` holds work whose shape is still being
-validated. Names there may change or be removed in any release, including
-a patch release, and they are excluded from whatever compatibility promise
-a future 1.0 makes. The stable maintenance contract — tasks, budgets,
-metrics, opaque handles, explicit results, the structural backend boundary,
-the registered scheduler, synchronous immediate execution, and the external
-chunk adapter — lives under `tess::maintenance` and is covered by
-[support](support.md). What remains experimental is the deferred
-maintenance machinery: the virtual `MaintenanceScheduler` interface and the
-`DirtyBitScheduler`, `FifoScheduler`, and `CoalescingScheduler` backends.
-Supplying one of those types to the stable facade explicitly does not make
-it stable.
+`cmake/tess-headers.json` classifies these installed headers as
+`experimental`:
+
+- `tess/experimental/maintenance.h`,
+  `tess/experimental/registered_maintenance.h`, and
+  `tess/experimental/chunk_maintenance.h` (maintenance definitions and the
+  deferred backends);
+- `tess/experimental/path_agent_replan_selection.h` (route-crossing
+  replan selection); and
+- `tess/navigation/domain.h`, `tess/navigation/grid.h`, and
+  `tess/navigation/query.h` (composable navigation). These declare names
+  directly in `namespace tess`, so a name's spelling does not mark it
+  experimental; the header classification does.
+
+Names that only these headers provide are outside the 1.x compatibility
+promise and may change or be removed in any release, including a patch
+release.
+
+The stable maintenance contract is the exception. Its tasks, budgets,
+metrics, opaque handles, explicit results, structural backend boundary,
+registered scheduler, synchronous immediate execution, and external chunk
+adapter are spelled through `tess::maintenance` aliases in
+`tess/maintenance.h` and `tess/maintenance/`, and are covered by
+[support](support.md). Those aliases name types defined in the
+experimental maintenance headers, so the documented members and semantics
+of every type a `tess::maintenance` alias names are part of the stable
+contract wherever the type is defined; changing them is a 1.x
+compatibility change, not an experimental one. Only the
+`tess::experimental::maintenance` spelling of those names is outside the
+promise. What remains experimental is the deferred maintenance machinery:
+the virtual `MaintenanceScheduler` interface and the `DirtyBitScheduler`,
+`FifoScheduler`, and `CoalescingScheduler` backends. Supplying one of
+those types to the stable facade explicitly does not make it stable.
 
 The template behind the queued experimental aliases,
 `detail::QueuedScheduler<Coalescing>`, is not a supported name: it
@@ -298,15 +319,21 @@ breaking callers who used the documented name.
 
 ## Residency coverage
 
-Four families are dense-only. They `static_assert` on `AlwaysResident`
+These families are dense-only. They `static_assert` on `AlwaysResident`
 and do not compile against a `SparseResidentWorld`:
 
-- the queued-operations layer (`ops/queued.h`)
-- the weighted distance-field product family
+- the queued-operations layer (`ops/queued.h`), and therefore
+  `AutoExecTask` (`sim/auto_exec.h`), which plans and executes through it
+- the unit and weighted distance-field product family
   (`path/field_product_cache.h`)
-- the portal-route product family (`path/portal_route.h`,
-  `path/portal_segment_cache.h`)
+- the weighted route-product and portal-route product families
+  (`build_weighted_route_product` and `build_weighted_portal_route_product`
+  in `path/path.h`, `path/portal_route.h`, `path/portal_segment_cache.h`)
 - the PIBT tier (`sim/pibt_movement.h`)
+
+The [residency guide](guide/residency.md#dense-only-subsystems) lists the
+entry points and the path-runtime options that take effect only on dense
+worlds.
 
 This is a residency coverage boundary, not an experimental marker. These
 families are production-promoted and tested on dense worlds; what is
@@ -317,17 +344,12 @@ difference that is not the actual distinction.
 
 The header manifest, not directory placement alone, defines stability; see
 [support](support.md). The current dense queued-operation, field-product, and
-PIBT signatures are frozen for 1.x. Sparse residency support must use distinct
-entry points or additive overloads that leave those dense signatures and their
-existing call resolution unchanged. Such variants can accept the
+PIBT signatures are frozen for 1.x. Sparse residency support must use
+distinctly named entry points that leave those dense signatures and their
+existing call resolution unchanged; [support](support.md) excludes new
+overloads of an existing callable. Such variants can accept the
 `MissingChunkPolicy` used by sparse-aware path entry points such as
-`astar_path` and `cached_astar_path`.
-
-Note that `weighted_path_batch` is residency-generic and *does* compile
-against a sparse world, but currently hardcodes `AssumeImpassable`: it
-answers `NoPath` across a missing chunk rather than `Indeterminate`.
-Adding a policy-aware variant there is open work and remains subject to the
-additive-entry-point rule above.
+`astar_path`, `cached_astar_path`, and `weighted_path_batch`.
 
 Everything else in the public surface is residency-generic: it either
 works on both world kinds, or names the difference in its own

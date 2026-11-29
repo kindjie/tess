@@ -8,15 +8,23 @@ description: >-
 
 **The decision:** does anything downstream need to *react* to this edit?
 The litmus test: if a topology rebuild, a replanner, or a renderer must
-notice the edit, queue it — dirty metadata only exists on the queued
-path. When unsure during simulation, queue.
+notice the edit, queue it — queued execution records dirty metadata for
+you, while a direct write records none unless you call the world's
+`mark_dirty` yourself. When unsure during simulation, queue.
+
+Queued operations require an `AlwaysResidentWorld`. A
+`SparseResidentWorld` edits during simulation with direct writes instead; see
+[Sparse worlds](#sparse-worlds) below, and the
+[residency guide](residency.md#dense-only-subsystems) for the other
+dense-only subsystems.
 
 ## Branches
 
 | Branch | Pick when | You commit to |
 | --- | --- | --- |
-| Direct field writes | setup, loading, tests, tools — nothing consumes dirty state | keeping these writes out of the simulation loop |
-| Queued operations | sim-time edits; dirty masks drive topology, replanning, or render deltas; parallel execution may ever matter | declaring a domain, touched fields, dirty mask, and `WritePolicy` per operation |
+| Direct field writes (dense) | setup, loading, tests, tools — nothing consumes dirty state | keeping these writes out of the simulation loop |
+| Queued operations (dense) | sim-time edits; dirty masks drive topology, replanning, or render deltas; parallel execution may ever matter | declaring a domain, touched fields, dirty mask, and `WritePolicy` per operation |
+| Direct writes with explicit marking (sparse) | any edit to a `SparseResidentWorld`, including during simulation | materializing the chunk, marking the edit, and reporting its dirty bits to the schedule yourself |
 
 The declared `WritePolicy` is what licenses parallel execution later —
 declare it honestly even while running serial. Completion reporting
@@ -31,6 +39,62 @@ both.
 world.field<PassableTag>(tess::Coord2{4, 2}) = 1;
 ```
 <!-- /tess-snippet -->
+
+## Sparse worlds
+
+`field()` requires a resident chunk, so materialize it with
+`ensure_resident` first; when the world is at capacity this evicts the
+least-recently-used chunk. Then write, and mark the edit with
+`mark_topology_dirty` (passability) or `mark_dirty` (other consumers).
+World dirty bits do not wake the schedule: return them in the task's
+`ScheduleTaskResult`, or pass them to `Schedule::notify_dirty` from the frame
+owner thread, so `OnDirty` tasks run.
+
+<!-- tess-snippet: sparse-edit-task source=examples/sparse_stream.cc -->
+```cpp
+const auto wall = tess::Coord3{40, 0, 0};
+const auto key =
+    tess::chunk_key<StreamShape>(tess::chunk_coord<StreamShape>(wall));
+(void)world->ensure_resident(key);  // field() requires a resident chunk.
+world->field<PassableTag>(wall) = 0;
+world->mark_topology_dirty(key, kTerrainDirty,
+                           tess::Box3{wall, tess::Extent3{1, 1, 1}});
+*edited = key;
+// World dirty bits do not wake the schedule; the task result does.
+return {.dirty_mask = kTerrainDirty};
+```
+<!-- /tess-snippet -->
+
+A sparse world's region graph is a `SparseRegionGraph`, frozen to the
+resident set it was built from. Update it with the edited chunks from the
+`OnDirty` task:
+
+<!-- tess-snippet: sparse-edit-topology source=examples/sparse_stream.cc -->
+```cpp
+tess::LocalTopologyScratch scratch;
+const tess::ChunkKey dirty[] = {*edited};
+const auto result = tess::update_region_graph<StreamWorld, PassableTag>(
+    *world, scratch, *graph, dirty);
+```
+<!-- /tess-snippet -->
+
+Materializing or evicting a chunk also stales the graph, without setting any
+dirty bit. Call `update_region_graph` after residency changes too; it detects
+them and rebuilds from the current resident set:
+
+<!-- tess-snippet: sparse-residency-change source=examples/sparse_stream.cc -->
+```cpp
+// A residency change also stales the graph. update_region_graph detects it
+// and rebuilds from the resident set, so call it after streaming too.
+(void)world.evict(tess::ChunkKey{2});
+const auto stale = !tess::is_region_graph_fresh(world, graph);
+(void)tess::update_region_graph<StreamWorld, PassableTag>(world, scratch,
+                                                          graph, {});
+```
+<!-- /tess-snippet -->
+
+`examples/sparse_stream.cc` runs these steps inside a schedule and checks
+that the precheck sees the new wall.
 
 ## Learn and specify
 

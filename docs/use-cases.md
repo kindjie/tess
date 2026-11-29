@@ -41,9 +41,11 @@ Mapped to robotics vocabulary:
 - **Feasibility gate** — the precheck rejects definitively unreachable
   goals without expanding the grid; only `Unreachable` is trusted, so it
   never wrongly fails a solvable query.
-- **Reproducibility** — ticks are fixed-step and deterministic: the same
-  edits in the same order produce the same plans, which makes experiment
-  runs repeatable and regressions bisectable.
+- **Reproducibility** — ticks are fixed-step, and with deterministic,
+  operation-local kernels the same edits in the same order produce the same
+  queued results on any worker count. Keep the model's own code
+  reproducible too, and experiment runs become repeatable and regressions
+  bisectable.
 
 The library is single-process and grid-based: it complements, rather than
 replaces, continuous-space planners and ROS-style middleware.
@@ -62,8 +64,14 @@ foraging, and diffusion-style studies:
 - **Population-scale routing** — agents sharing a goal set amortize one
   field build; the [pathfinding note](architecture/path.md) maps each
   workload shape to its API.
-- **Determinism** — identical seeds and schedules reproduce identical
-  runs, so results are citable and diffable.
+- **Determinism** — queued-operation results match for identical inputs,
+  serially or on any worker count, when the operation kernels are
+  deterministic and operation-local. Caller-owned tasks, entity iteration
+  order, and floating-point reductions remain the application's to make
+  reproducible, and determinism across machines, compilers, or standard
+  libraries is not claimed; the
+  [integration policy](integration-policy.md#determinism-across-thread-counts)
+  states the scope and its conditions.
 
 ## Headless simulation: servers and batch runs
 
