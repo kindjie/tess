@@ -227,13 +227,17 @@ a chunk could evict another one.
   its occupancy bit back, so the field mirror below holds only for resident
   chunks. An application that keeps agents on board across eviction of
   their chunk must set those occupancy bits again after rematerializing it,
-  or keep agent chunks resident.
+  or keep agent chunks resident. Until it does, movement validation sees
+  the tile as free and can admit a second agent onto it; the index then
+  holds two entries for one tile, and a later move from that tile stops
+  the process with a `TileOccupancyIndex::move` diagnostic.
 
 ## Invariants
 
 - Index/position sync: after any pipeline entry point returns,
   `index.entity_at(agent.position)` is the agent's handle for every
-  on-board agent in the batch.
+  on-board agent in the batch. On a sparse world this holds while the
+  occupancy field mirrors the index (see Sparse Residency).
 - One-directional field mirror: a tile mapped in the index implies the
   occupancy field is set, for every tile whose chunk has stayed resident
   since it was claimed (see Sparse Residency). The converse is a
@@ -242,7 +246,10 @@ a chunk could evict another one.
   sees.
 - Occupancy uniqueness is structural: `insert` refuses occupied tiles
   and `commit_movement_intent` rejects occupied destinations, so the
-  index stays injective without advisory checks.
+  index stays injective without advisory checks. The rejection reads the
+  occupancy field, so on a sparse world it depends on the same mirror:
+  a rematerialized chunk whose occupancy bits were not restored does not
+  reject.
 - Exactly-once application: `apply_path_agent_results` runs only inside
   the dirty-gated processing step. Sinks mirror state and never re-read
   results.
