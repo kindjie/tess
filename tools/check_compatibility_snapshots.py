@@ -33,6 +33,9 @@ PRERELEASE_RE = re.compile(
     r'^set\(TESS_VERSION_PRERELEASE "([^"]*)"\)', re.MULTILINE
 )
 TARGET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+# An archive path as the archive consumer spells it, relative to the
+# snapshot directory it receives: "/archives/<name>".
+ARCHIVE_LITERAL_RE = re.compile(r'"/(archives/[^"]+)"')
 PATH_COMPONENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 WINDOWS_RESERVED_NAMES = {
     "AUX",
@@ -390,6 +393,23 @@ def check_snapshots(
         ):
           failures.append(
               f"{directory.name}: invalid or missing archive fixture metadata"
+          )
+      # Literal-path consistency only: the consumer's source must name
+      # each listed archive and no other. This reads text; it does not
+      # observe a load, and a path in a comment satisfies it.
+      if archive_consumer is not None:
+        listed = sorted(
+            str(archive.get("path")) for archive in archives
+            if isinstance(archive, dict)
+        )
+        named = sorted(set(ARCHIVE_LITERAL_RE.findall(
+            archive_consumer.read_text(encoding="utf-8", errors="replace")
+        )))
+        if named != listed:
+          failures.append(
+              f"{directory.name}: archive consumer names "
+              f"[{', '.join(named)}] but the manifest lists "
+              f"[{', '.join(listed)}]"
           )
   return failures
 

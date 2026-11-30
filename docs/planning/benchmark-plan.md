@@ -311,12 +311,20 @@ carry the `/iterations:N/manual_time` suffixes and their gates moved to
 `max_real_time_ns` because cpu_time now includes the untimed cache refill.
 `tools/benchmark_thresholds.py` rejects duplicate benchmark entries, prefers
 repetition aggregates (median by default, `--aggregate` to override), and
-reports missing or malformed input files with clear errors. Every threshold
+reports missing or malformed input files with clear errors. Before judging
+a benchmark it requires exactly `--repetitions` successful raw readings,
+which every gate target passes from `TESS_BENCHMARK_GATE_REPETITIONS`: a
+row that reports an error or skip, a zero or non-finite judged time, or
+mixed time units fails the benchmark, informational entries included.
+Every threshold
 entry must enable at least one of `max_cpu_time_ns` or `max_real_time_ns`.
 An intentionally informational entry instead declares `gating: false`; mixing
 that opt-out with an enabled limit is rejected.
-`tools/benchmark_baseline_summary.py` filters aggregates via `run_type` and
-emits proper CSV quoting. Both are covered by
+`tools/benchmark_baseline_summary.py` filters aggregates via `run_type`,
+emits proper CSV quoting, and names each row's metric (the manifest's gated
+metric with `--thresholds-dir`) and the headroom and floor policy behind
+its suggestion; `--headroom 1.0 --floor-ns 25` reproduces the recorded
+calibration policy. Both are covered by
 `tests/test_benchmark_tools.py`.
 Additional A* investigation benchmarks cover short/medium/long 512x512 open
 paths, wall-gap detours, failed wall-separated paths, striped mazes, and

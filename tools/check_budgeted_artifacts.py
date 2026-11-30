@@ -12,7 +12,10 @@ mode rules hold (saturated cells omit the deadline group, classes,
 and stability verdict and settle at zero; demand-limited cells carry
 the deadline group, a boolean flow_stable, and a non-empty classes
 array; unpaced cells carry no frame-start lag; cell artifacts carry a
-null capacity band).
+null capacity band). Capacity-search summaries are recomputed from
+their repetitions: probes carry 3 and confirmations 5 (section 9.3),
+each point's verdict is its repetition majority, and both band edges
+and the flapping count must equal what the retained points derive.
 """
 
 from __future__ import annotations
@@ -116,6 +119,11 @@ SEARCH_REQUIRED_KEYS = ("scenario_id", "workload_refs", "budget_ns",
                         "sim_tps", "pacing", "seed_rate",
                         "resolution_percent")
 
+# Section 9.3: probe and confirmation repetition counts, each decided
+# by strict majority.
+PROBE_REPETITIONS = 3
+CONFIRMATION_REPETITIONS = 5
+
 POINT_REP_KEYS = ("useful_completions", "cohort_admitted",
                   "cohort_deadline_met", "outstanding_growth",
                   "oldest_age_end_ticks")
@@ -175,6 +183,15 @@ def check_search_artifact(document: dict) -> None:
     _require(isinstance(reps, list) and reps,
              f"points[{index}].reps must retain every repetition")
     assert isinstance(reps, list)
+    if point["confirmation"]:
+      _require(len(reps) == CONFIRMATION_REPETITIONS,
+               f"points[{index}]: a confirmation point carries "
+               f"{CONFIRMATION_REPETITIONS} confirmation repetitions "
+               f"(saw {len(reps)})")
+    else:
+      _require(len(reps) == PROBE_REPETITIONS,
+               f"points[{index}]: a probe point carries "
+               f"{PROBE_REPETITIONS} probe repetitions (saw {len(reps)})")
     for rep_index, rep in enumerate(reps):
       _require(isinstance(rep, dict),
                f"points[{index}].reps[{rep_index}] must be an object")
@@ -186,6 +203,11 @@ def check_search_artifact(document: dict) -> None:
                  and value >= 0,
                  f"points[{index}].reps[{rep_index}].{key} must be a "
                  "non-negative integer")
+      check_rep_counters(rep, f"points[{index}].reps[{rep_index}]")
+    stable_reps = sum(1 for rep in reps if rep["stable"])
+    _require(point["stable"] == (stable_reps * 2 > len(reps)),
+             f"points[{index}].stable must be the majority of its "
+             f"repetitions ({stable_reps} of {len(reps)} stable)")
     if point["confirmation"] and point["stable"]:
       stable_confirmed_rates.append(rate)
     if not point["stable"]:
@@ -213,6 +235,62 @@ def check_search_artifact(document: dict) -> None:
     _require(lowest > confirmed,
              "capacity band inverted: lowest_unstable must exceed "
              "confirmed_stable")
+  check_search_derivation(points, confirmed, lowest, flapping)
+
+
+def check_rep_counters(rep: dict, where: str) -> None:
+  """Reject votes the retained counters contradict.
+
+  The producer's stability predicate also needs the window admissions
+  and the starvation window, which the schema does not retain, so only
+  the deadline criterion can be recomputed: a stable repetition met at
+  least 99% of its cohort's deadlines, or admitted no cohort.
+  """
+  admitted = rep["cohort_admitted"]
+  met = rep["cohort_deadline_met"]
+  _require(met <= admitted,
+           f"{where}: cohort_deadline_met ({met}) cannot exceed "
+           f"cohort_admitted ({admitted})")
+  if rep["stable"]:
+    _require(admitted == 0 or met * 100 >= admitted * 99,
+             f"{where}: voted stable with {met} of {admitted} deadlines "
+             "met, below the 99% deadline criterion")
+
+
+def check_search_derivation(points: list, confirmed: object,
+                            lowest: object, flapping: object) -> None:
+  """Require the band and flapping count the retained points derive.
+
+  Mirrors the harness search: confirmation stops at the first stable
+  confirmation, the unstable edge is the lowest unstable point above
+  the confirmed edge, and flapping counts stable probes with an
+  unstable probe at a lower rate.
+  """
+  stable_confirmations = [point["rate"] for point in points
+                          if point["confirmation"] and point["stable"]]
+  _require(len(stable_confirmations) <= 1,
+           "confirmation stops at the first stable confirmation: "
+           f"saw {len(stable_confirmations)}")
+  expected_confirmed = (stable_confirmations[0] if stable_confirmations
+                        else None)
+  _require(confirmed == expected_confirmed,
+           f"capacity_band.confirmed_stable must be {expected_confirmed!r} "
+           f"(saw {confirmed!r})")
+  floor = expected_confirmed or 0
+  unstable_above = [point["rate"] for point in points
+                    if not point["stable"] and point["rate"] > floor]
+  expected_lowest = min(unstable_above) if unstable_above else None
+  _require(lowest == expected_lowest,
+           f"capacity_band.lowest_unstable must be {expected_lowest!r} "
+           f"(saw {lowest!r})")
+  probes = [point for point in points if not point["confirmation"]]
+  expected_flapping = sum(
+      1 for outer in probes
+      if outer["stable"] and any(not inner["stable"]
+                                 and inner["rate"] < outer["rate"]
+                                 for inner in probes))
+  _require(flapping == expected_flapping,
+           f"flapping must be {expected_flapping} (saw {flapping})")
 
 
 def check_artifact(document: dict) -> None:
@@ -312,11 +390,14 @@ def check_artifact(document: dict) -> None:
              "useful_per_wall_second")
     # The rate must be derivable from its source fields, not asserted.
     useful = summary.get("useful_completions")
-    if isinstance(useful, int) and not isinstance(useful, bool):
-      expected = useful / (wall_ns / 1e9)
-      _require(abs(wall_rate - expected) <= max(1e-6, expected * 1e-3),
-               f"useful_per_wall_second {wall_rate!r} does not match "
-               f"useful_completions / measured_wall_ns ({expected!r})")
+    _require(isinstance(useful, int) and not isinstance(useful, bool)
+             and useful >= 0,
+             "paced cells must carry a non-negative integer "
+             "useful_completions to derive useful_per_wall_second")
+    expected = useful / (wall_ns / 1e9)
+    _require(abs(wall_rate - expected) <= max(1e-6, expected * 1e-3),
+             f"useful_per_wall_second {wall_rate!r} does not match "
+             f"useful_completions / measured_wall_ns ({expected!r})")
 
   saturated = kind == "isolated_saturated"
   deadline_keys = ("deadline_success_rate", "lateness_ticks",

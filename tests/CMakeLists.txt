@@ -8,9 +8,14 @@ tess_require_googletest()
 # whose changes must run it (redesign sections 3.7 and 6; the pre-push
 # hook selects tests by these labels, and tests/test_git_hooks.py
 # checks the mapping). ALWAYS adds prepush:always for tests that run
-# on every selective push.
+# on every selective push. SERIAL_CASES names discovered cases to mark
+# RUN_SERIAL: CI runs CTest in parallel, and a case that takes most of
+# its timeout under TSan even when run alone must not share the runner's
+# cores. A name that no longer matches a discovered case is ignored by
+# CTest, so tests/test_ci_reliability.py checks each name in the source.
 function(tess_discover_tests target)
-  cmake_parse_arguments(ARG "ALWAYS" "PREFIX" "CONFIGS;LABELS" ${ARGN})
+  cmake_parse_arguments(
+    ARG "ALWAYS" "PREFIX" "CONFIGS;LABELS;SERIAL_CASES" ${ARGN})
   set(labels "target:${target}")
   if(ARG_ALWAYS)
     list(APPEND labels "prepush:always")
@@ -40,6 +45,20 @@ function(tess_discover_tests target)
     DISCOVERY_TIMEOUT 30
     PROPERTIES TIMEOUT 60 LABELS "${labels}"
   )
+  # Discovered cases exist only once CTest has read the discovery include
+  # above, so the properties go in a later include of the same directory.
+  if(ARG_SERIAL_CASES)
+    set(serial_file "${CMAKE_CURRENT_BINARY_DIR}/${target}_serial.cmake")
+    set(serial_content "")
+    foreach(case IN LISTS ARG_SERIAL_CASES)
+      string(APPEND serial_content
+        "set_tests_properties(\"${ARG_PREFIX}${case}\" "
+        "PROPERTIES RUN_SERIAL TRUE)\n")
+    endforeach()
+    file(WRITE "${serial_file}" "${serial_content}")
+    set_property(
+      DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${serial_file}")
+  endif()
 endfunction()
 
 function(tess_add_test test_name target)
@@ -332,7 +351,9 @@ target_link_libraries(
   tess_colony_harness_test PRIVATE tess::tess GTest::gtest_main)
 tess_apply_project_options(tess_colony_harness_test)
 
-tess_discover_tests(tess_colony_harness_test LABELS block core diagnostics ops path sim storage topology)
+tess_discover_tests(
+  tess_colony_harness_test
+  LABELS block core diagnostics ops path sim storage topology)
 
 add_executable(
   tess_budgeted_progress_test
@@ -1090,7 +1111,11 @@ target_link_libraries(
 )
 tess_apply_project_options(tess_escalation_test)
 
-tess_discover_tests(tess_escalation_test LABELS core path sim storage topology)
+# AdversarialT1 took 42.26 s of its 60 s alone under TSan.
+tess_discover_tests(
+  tess_escalation_test
+  SERIAL_CASES EscalationSubstrate.AdversarialT1
+  LABELS core path sim storage topology)
 
 add_executable(
   tess_path_runtime_test

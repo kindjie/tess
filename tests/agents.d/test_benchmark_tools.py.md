@@ -16,3 +16,17 @@
   asserting the code alone let a mutant that deleted the missing
   directory check survive, because the shared loader then failed for
   the other reason and the test still passed.
+- The ceiling checker needs exactly `--repetitions` successful raw
+  readings per benchmark, with the pinned reporter's field names
+  (`repetitions`, `repetition_index`, `error_occurred`/`error_message`,
+  `skipped`/`skip_message`): an errored or skipped row, duplicated
+  indices, a wrong declared count, a zero, Boolean or non-finite time,
+  mixed units, or a lone median fails, for informational entries too.
+  The gated median is recomputed from the rows, so a fabricated
+  aggregate fails. A CMake case requires every gate target to pass
+  `TESS_BENCHMARK_GATE_REPETITIONS`.
+- Trend lines break at a missing reading, at a change of runner
+  fingerprint, and around every run of unknown provenance; a boundary
+  marker shows each change. Baseline-summary rows name their metric
+  and the headroom and floor policy, and unusable numeric options are
+  refused before any output.

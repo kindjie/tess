@@ -38,6 +38,9 @@ class Run:
   run_id: str | None
   timestamp: datetime | None
   values: dict[str, float]
+  # The runner fingerprint key, or None when the artifact has none.
+  # Readings under different fingerprints are not one series.
+  fingerprint: str | None = None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -127,7 +130,52 @@ def load_run(
     run_id = metadata.get("run_id") or source_run_id or infer_run_id(path)
     commit = metadata.get("commit") or source_commit
     label = run_label(commit, run_id, timestamp, path)
-    return Run(label, commit, run_id, timestamp, values)
+    return Run(label, commit, run_id, timestamp, values,
+               fingerprint_key(directory))
+
+
+def fingerprint_key(directory: Path) -> str | None:
+  """The usable runner fingerprint key recorded in the metadata."""
+  path = directory / "metadata.json"
+  if not path.exists():
+    return None
+  fingerprint = load_json(path).get("fingerprint")
+  if not isinstance(fingerprint, dict) or fingerprint.get("usable") is not True:
+    return None
+  key = fingerprint.get("key")
+  return key if isinstance(key, str) and key else None
+
+
+def _comparable(before: Run, after: Run) -> bool:
+  """Whether two runs share a known runner fingerprint."""
+  return before.fingerprint is not None and (
+      before.fingerprint == after.fingerprint
+  )
+
+
+def trend_segments(runs: list[Run], name: str) -> list[list[int]]:
+  """Run indices to draw as connected lines for one benchmark.
+
+  A line never crosses a missing reading or a change of runner
+  fingerprint: either would present a gap or a host change as a trend.
+  A run without a usable fingerprint has unknown provenance, so it is
+  never connected to a neighbour, even another unknown one.
+  """
+  segments: list[list[int]] = []
+  current: list[int] = []
+  for index, run in enumerate(runs):
+    if name not in run.values:
+      if current:
+        segments.append(current)
+      current = []
+      continue
+    if current and not _comparable(runs[current[-1]], run):
+      segments.append(current)
+      current = []
+    current.append(index)
+  if current:
+    segments.append(current)
+  return segments
 
 
 def artifact_dir(path: Path):
@@ -380,23 +428,40 @@ def render_svg(
             f'y2="{y + 56}" stroke="#e5e7eb"/>',
         ]
     )
-    points = []
-    for run_index, value in enumerate(values):
-      if value is None:
-        continue
-      x = (
+    def x_at(run_index: int) -> float:
+      return (
           left
           if len(runs) == 1
           else left + plot_width * run_index / (len(runs) - 1)
       )
-      point_y = y + 56 - (value / max_value) * 38
-      points.append((x, point_y))
-    if len(points) > 1:
-      path = " ".join(f"{x:.1f},{point_y:.1f}" for x, point_y in points)
-      elements.append(
-          f'<polyline points="{path}" fill="none" stroke="{color}" '
-          'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'
-      )
+
+    for run_index in range(1, len(runs)):
+      # Marks a change of host; adjacent unknown runs are already
+      # unconnected, and a mark between each would only add clutter.
+      if runs[run_index].fingerprint != runs[run_index - 1].fingerprint:
+        boundary = (x_at(run_index - 1) + x_at(run_index)) / 2
+        elements.append(
+            f'<line class="fingerprint-boundary" x1="{boundary:.1f}" '
+            f'y1="{y + 12}" x2="{boundary:.1f}" y2="{y + 60}" '
+            'stroke="#9ca3af" stroke-dasharray="3,3"/>'
+        )
+    points = []
+    for segment in trend_segments(runs, name):
+      segment_points = [
+          (x_at(run_index),
+           y + 56 - (runs[run_index].values[name] / max_value) * 38)
+          for run_index in segment
+      ]
+      points.extend(segment_points)
+      if len(segment_points) > 1:
+        path = " ".join(
+            f"{x:.1f},{point_y:.1f}" for x, point_y in segment_points
+        )
+        elements.append(
+            f'<polyline points="{path}" fill="none" stroke="{color}" '
+            'stroke-width="2.5" stroke-linecap="round" '
+            'stroke-linejoin="round"/>'
+        )
     for x, point_y in points:
       elements.append(
           f'<circle cx="{x:.1f}" cy="{point_y:.1f}" r="3.5" '

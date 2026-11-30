@@ -347,13 +347,14 @@ def test_boolean_arrival_rate_rejected(tmp_path):
 
 
 def point(rate: int, stable: bool, confirmation: bool = False) -> dict:
-  """Build one tested search point with three repetition records."""
+  """Build one tested point: 3 probe or 5 confirmation repetitions."""
   rep = {"stable": stable, "useful_completions": 100, "cohort_admitted": 100,
          "cohort_deadline_met": 100 if stable else 3,
          "outstanding_growth": 0 if stable else 97,
          "oldest_age_end_ticks": 0 if stable else 40}
+  count = 5 if confirmation else 3
   return {"rate": rate, "confirmation": confirmation, "stable": stable,
-          "reps": [dict(rep) for _ in range(3)]}
+          "reps": [dict(rep) for _ in range(count)]}
 
 
 def search_artifact() -> dict:
@@ -517,3 +518,88 @@ def test_realized_churn_hash_shape_is_validated(tmp_path):
   assert any("realized_churn_sha256" in error for error in errors)
   artifact["trace"]["realized_churn_sha256"] = "ab" * 32
   assert cba.validate_file(write(tmp_path, artifact)) == []
+
+
+def test_search_point_verdict_is_the_repetition_majority(tmp_path):
+  """A point's verdict is recomputed from its repetitions."""
+  document = search_artifact()
+  confirmation = document["points"][3]
+  for rep in confirmation["reps"][:3]:
+    rep["stable"] = False
+  failures = cba.validate_file(write(tmp_path, document))
+  assert failures and "majority of its repetitions" in failures[0]
+
+
+def test_deadlines_met_cannot_exceed_admissions(tmp_path):
+  document = search_artifact()
+  document["points"][0]["reps"][0]["cohort_deadline_met"] = 101
+  failures = cba.validate_file(write(tmp_path, document))
+  assert failures and "cannot exceed cohort_admitted" in failures[0]
+
+
+def test_a_stable_vote_must_meet_the_deadline_criterion(tmp_path):
+  """A repetition below 99% deadlines met cannot have voted stable."""
+  document = search_artifact()
+  for rep in document["points"][3]["reps"]:
+    rep["cohort_deadline_met"] = 0
+  failures = cba.validate_file(write(tmp_path, document))
+  assert failures and "below the 99% deadline criterion" in failures[0]
+
+
+def test_a_stable_vote_at_exactly_the_criterion_is_accepted(tmp_path):
+  document = search_artifact()
+  document["points"][3]["reps"][0]["cohort_deadline_met"] = 99
+  assert cba.validate_file(write(tmp_path, document)) == []
+
+
+def test_one_unstable_repetition_does_not_flip_a_majority(tmp_path):
+  """Two of three stable probe repetitions are still a stable point."""
+  document = search_artifact()
+  document["points"][0]["reps"][1]["stable"] = False
+  assert cba.validate_file(write(tmp_path, document)) == []
+
+
+@pytest.mark.parametrize("index, count, expected", [
+    (0, 1, "3 probe"), (0, 5, "3 probe"),
+    (3, 1, "5 confirmation"), (3, 3, "5 confirmation")])
+def test_search_points_carry_the_planned_repetition_count(
+    tmp_path, index, count, expected):
+  """Probes run 3 repetitions and confirmations 5 (section 9.3)."""
+  document = search_artifact()
+  reps = document["points"][index]["reps"]
+  document["points"][index]["reps"] = [dict(reps[0]) for _ in range(count)]
+  failures = cba.validate_file(write(tmp_path, document))
+  assert failures and expected in failures[0]
+
+
+def test_confirmed_edge_is_recomputed_from_confirmations(tmp_path):
+  """A stable confirmation cannot be left out of the band."""
+  document = search_artifact()
+  document["capacity_band"]["confirmed_stable"] = None
+  failures = cba.validate_file(write(tmp_path, document))
+  assert failures and "confirmed_stable must be 120" in failures[0]
+
+
+def test_unstable_edge_is_the_lowest_unstable_above_confirmed(tmp_path):
+  """The reported unstable edge cannot skip a lower unstable point."""
+  document = search_artifact()
+  document["points"].insert(2, point(480, stable=False))
+  document["capacity_band"]["lowest_unstable"] = 480
+  failures = cba.validate_file(write(tmp_path, document))
+  assert failures and "lowest_unstable must be 240" in failures[0]
+
+
+def test_flapping_is_recomputed_from_probe_verdicts(tmp_path):
+  """A stable probe above an unstable probe is counted as flapping."""
+  document = search_artifact()
+  document["points"].insert(1, point(30, stable=False))
+  failures = cba.validate_file(write(tmp_path, document))
+  assert failures and "flapping must be 2" in failures[0]
+
+
+def test_paced_wall_rate_requires_its_numerator(tmp_path):
+  """A published wall rate needs useful_completions to derive it."""
+  document = demand_limited_artifact()
+  del document["summary"]["useful_completions"]
+  failures = cba.validate_file(write(tmp_path, document))
+  assert failures and "useful_completions" in failures[0]

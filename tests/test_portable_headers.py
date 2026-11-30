@@ -260,6 +260,10 @@ def test_release_drivers_preserve_direct_compiler_boundary():
   assert "g++-12 -std=c++20" in linux
   assert "cmake -S" in linux
   assert "cl /nologo /std:c++20" in windows
+  # The direct ZIP compile proves the policy's MSVC floor, not whichever
+  # toolset the runner image selects.
+  assert windows.index("Version 19\\.44\\.") < windows.index("cl /nologo")
+  assert "-DevCmdArguments '-arch=x64 -vcvars_ver=14.44'" in windows
   assert "SHA256SUMS" in windows
   assert "Get-FileHash" in windows
   assert "cmake" not in windows.lower()

@@ -25,6 +25,11 @@ Registration universes: threshold manifests plus ``lab/`` string
 literals from the bench sources (static, hooks tier), and optionally
 ``--registrations`` files produced by ``--benchmark_list_tests``
 (runtime authority in the bench job; survives threshold retirement).
+When listings are given, each must be nonempty, only compiled names
+count toward a rule matching something (a source literal is still
+classified, but cannot stand in for a binary that registered nothing),
+and each listing that registers the thread-scaling sweep must itself
+carry every worker count and workload the campaign report expects.
 Checks run by default; the exit code is nonzero on any finding.
 """
 
@@ -133,6 +138,14 @@ def lab_registrations(bench_sources: Path) -> set[str]:
 
 def load_registrations(listings: list[Path]) -> set[str]:
   names: set[str] = set()
+  for listed in load_listings(listings).values():
+    names.update(listed)
+  return names
+
+
+def load_listings(listings: list[Path]) -> dict[Path, set[str]]:
+  """Read each binary's listing separately; refuse an empty one."""
+  by_listing: dict[Path, set[str]] = {}
   for listing in listings:
     try:
       text = Path(listing).read_text(encoding="utf-8")
@@ -140,10 +153,44 @@ def load_registrations(listings: list[Path]) -> set[str]:
       raise MatrixError(
         f"cannot read registrations {listing}: {error}"
       ) from error
-    names.update(
-      line.strip() for line in text.splitlines() if line.strip()
+    listed = {line.strip() for line in text.splitlines() if line.strip()}
+    if not listed:
+      # A binary that failed to list, or a redirect that went nowhere,
+      # must not vanish into the union of the others.
+      raise MatrixError(f"{listing} lists no registrations")
+    by_listing[Path(listing)] = listed
+  return by_listing
+
+
+THREAD_SCALING_PREFIX = "lab/thread_scaling/"
+
+
+def thread_scaling_gaps(names: set[str]) -> list[str]:
+  """Expected thread-scaling points absent from a compiled universe.
+
+  The family rule matches as long as one point registers, so a dropped
+  worker count is invisible to it. The expected grid is the one the
+  campaign report already pins against the C++ source. Returns nothing
+  when the universe carries no thread-scaling name at all.
+  """
+  present = {
+    canonical(name)
+    for name in names
+    if name.startswith(THREAD_SCALING_PREFIX)
+  }
+  if not present:
+    return []
+  # Imported lazily: only compiled listings need the campaign's grid.
+  import thread_scaling_report as campaign
+
+  expected = []
+  for workload in campaign.EXPECTED_WORKLOADS:
+    expected.append(f"{THREAD_SCALING_PREFIX}{workload}/serial")
+    expected.extend(
+      f"{THREAD_SCALING_PREFIX}{workload}/{workers}"
+      for workers in campaign.EXPECTED_WORKERS
     )
-  return names
+  return [point for point in expected if point not in present]
 
 
 def _match_rules(
@@ -286,11 +333,27 @@ def _validate_rules(
         )
 
 
-def check(catalog: dict[str, Any], universe: set[str]) -> list[str]:
-  """All drift findings for the catalog against the universe."""
+def check(
+  catalog: dict[str, Any],
+  universe: set[str],
+  *,
+  coverage: set[str] | None = None,
+) -> list[str]:
+  """All drift findings for the catalog against the universe.
+
+  Every name in `universe` must classify. A rule counts as matching
+  something only through names in `coverage` (default: the universe),
+  so static source literals can be classified without proving that a
+  compiled binary registered the family.
+  """
   errors: list[str] = []
   vocabularies = catalog.get("vocabularies", {})
   canonical_names = sorted({canonical(raw) for raw in universe})
+  covered = (
+    set(canonical_names)
+    if coverage is None
+    else {canonical(raw) for raw in coverage}
+  )
 
   rules = catalog.get("families", [])
   _validate_rules(rules, universe, errors)
@@ -312,7 +375,8 @@ def check(catalog: dict[str, Any], universe: set[str]) -> list[str]:
       )
       continue
     rule = matched[0]
-    matched_by_rule[rule["family"]] += 1
+    if name in covered:
+      matched_by_rule[rule["family"]] += 1
     cell = _cell_for(rule, name, errors)
 
     for dimension in DIMENSIONS:
@@ -410,15 +474,26 @@ def main(argv: list[str] | None = None) -> int:
   try:
     catalog = _load_json(args.catalog)
     universe: set[str] = set()
+    compiled: set[str] | None = None
     if args.thresholds_dir is not None:
       universe |= threshold_registrations(args.thresholds_dir)
     if args.bench_sources is not None:
       universe |= lab_registrations(args.bench_sources)
-    if args.registrations:
-      universe |= load_registrations(args.registrations)
+    listings = load_listings(args.registrations)
+    if listings:
+      compiled = set().union(*listings.values())
+      universe |= compiled
     if not universe:
       raise MatrixError("no registration universe provided")
-    errors = check(catalog, universe)
+    errors = check(catalog, universe, coverage=compiled)
+    # Family rules are judged against the union of the listings; the
+    # sweep grid is judged per listing, so the binary that registers the
+    # sweep must carry all of it.
+    for listing, names in listings.items():
+      errors.extend(
+        f"{listing.name}: missing thread-scaling point {point}"
+        for point in thread_scaling_gaps(names)
+      )
   except (KeyError, TypeError, AttributeError) as error:
     print(
       f"error: malformed catalog structure: {error!r}", file=sys.stderr

@@ -98,3 +98,26 @@ def test_inventory_failure_does_not_presume_a_count_mismatch(
   error = capsys.readouterr().err
   assert "No module named pytest" in error
   assert "do not match" not in error
+
+
+def test_inventory_tests_run_outside_the_hook_git_environment(monkeypatch):
+  # Git exports GIT_DIR and GIT_INDEX_FILE to hooks. A test that runs git in
+  # a scratch repository would otherwise act on the committing checkout.
+  _inventory_staged(monkeypatch)
+  monkeypatch.setenv("GIT_DIR", "/nonexistent/hook-git-dir")
+  monkeypatch.setenv("GIT_INDEX_FILE", "/nonexistent/hook-index")
+  monkeypatch.setenv("TESS_KEPT_VARIABLE", "kept")
+  monkeypatch.setattr(git_hooks, "venv_tool", lambda name: "/bin/python-fake")
+  environments = []
+
+  def fake_run(argv, **kwargs):
+    environments.append(kwargs.get("env"))
+    return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+  monkeypatch.setattr(git_hooks, "run", fake_run)
+  assert git_hooks.check_inventory_counts() == 0
+  (environment,) = environments
+  assert environment is not None
+  assert "GIT_DIR" not in environment
+  assert "GIT_INDEX_FILE" not in environment
+  assert environment["TESS_KEPT_VARIABLE"] == "kept"

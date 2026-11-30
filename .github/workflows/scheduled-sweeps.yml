@@ -50,6 +50,10 @@ jobs:
       CXX: clang++
       TESS_PROPERTY_SEEDS: "400"
       TESS_PROPERTY_STEPS: "192"
+      # The target label tess_discover_tests attaches (one ;-joined label
+      # on CMake 3.x, separate labels on CMake 4) for each property suite.
+      PROPERTY_SUITES: >-
+        (^|;)target:tess_(queued_|cache_|dirty_)?property_test(;|$)
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,8 +83,9 @@ jobs:
         run: cmake --preset dev
 
       - name: Build property suites
+        timeout-minutes: 55
         run: >-
-          cmake --build build/dev --parallel
+          cmake --build build/dev --parallel 4
           --target tess_property_test tess_queued_property_test
           tess_cache_property_test tess_dirty_property_test
 
@@ -88,25 +93,61 @@ jobs:
         if: always()
         run: tools/report_ccache_stats.sh
 
+      # Inventory exactly what the sweep step below selects: each of the
+      # four suites must contribute an enabled, runnable test carrying its
+      # own target label, or the sweep would run without it.
+      - name: Require every property suite in the sweep's selection
+        run: >-
+          python3 tools/check_ctest_inventory.py --ctest-dir build/dev
+          --label-regex "$PROPERTY_SUITES"
+          --require-label tess_property_test
+          --require-label tess_queued_property_test
+          --require-label tess_cache_property_test
+          --require-label tess_dirty_property_test
+
       - name: Confirm the raised budget is in effect
         run: |
-          # A zero budget must be rejected, which proves a sweep really
-          # reads these variables. Point this at an actual SWEEP, not at
-          # the budget unit test: that test unsets and replaces the
-          # variables around every call, so it passes under an inherited
-          # zero and would invert this check into an unconditional
-          # failure.
-          if TESS_PROPERTY_SEEDS=0 \
-              ./build/dev/tests/tess_dirty_property_test \
-              --gtest_filter='*MergeInvariants*' >/dev/null 2>&1; then
-            echo "error: a sweep ignored a zero seed budget, so the" \
-              "long-seed configuration is not actually applied" >&2
-            exit 1
-          fi
+          # Each suite's main sweep must reject a zero seed and a zero step
+          # budget with the harness diagnostic, which proves the sweeps
+          # really read these variables. Match the diagnostic rather than
+          # any failure: a missing binary or a crash also exits nonzero.
+          # Point this at an actual SWEEP, not at the budget unit test,
+          # which unsets and replaces the variables around every call.
+          probe() {
+            name=$1 binary=$2 sweep=$3
+            if output=$(env "$name=0" "./build/dev/tests/$binary" \
+                --gtest_filter="*$sweep*" 2>&1); then
+              echo "error: $binary ignored $name=0" >&2
+              return 1
+            fi
+            case "$output" in
+              *"$name must be a positive decimal count, got '0'"*) ;;
+              *)
+                printf '%s\n' "$output" >&2
+                echo "error: $binary failed without the budget" \
+                  "diagnostic for $name=0" >&2
+                return 1
+                ;;
+            esac
+          }
+          for suite in \
+              tess_property_test:ResidencyInvariants \
+              tess_queued_property_test:PlanningInvariants \
+              tess_cache_property_test:FieldProductInvariants \
+              tess_dirty_property_test:MergeInvariants; do
+            for name in TESS_PROPERTY_SEEDS TESS_PROPERTY_STEPS; do
+              probe "$name" "${suite%%:*}" "${suite#*:}"
+            done
+          done
           echo "seeds=$TESS_PROPERTY_SEEDS steps=$TESS_PROPERTY_STEPS"
 
+      # Select by target label, so a renamed case cannot fall out of the
+      # sweep the way a name match can, and fail if the selection is empty.
       - name: Run long-seed sweeps
-        run: ctest --test-dir build/dev -R 'Property' --output-on-failure
+        timeout-minutes: 55
+        run: >-
+          ctest --test-dir build/dev --output-on-failure --no-tests=error
+          -L "$PROPERTY_SUITES"
 
   # Advisory coverage reports (redesign sections 3.6 and 4.5), weekly
   # tier only. Two reports, both diagnostic and never gating (this job
@@ -159,9 +200,11 @@ jobs:
         run: cmake --preset dev-coverage
 
       - name: Build test suite
+        timeout-minutes: 85
         run: cmake --build --preset dev-coverage
 
       - name: Run tests with profiling
+        timeout-minutes: 85
         # %m disambiguates by binary signature and %p by process, so
         # parallel ctest and PRE_TEST discovery processes cannot
         # clobber each other's profiles.
@@ -209,6 +252,7 @@ jobs:
         run: cmake --preset bench-coverage
 
       - name: Build benchmarks
+        timeout-minutes: 85
         run: cmake --build --preset bench-coverage
 
       - name: Report compiler cache effectiveness
@@ -216,6 +260,7 @@ jobs:
         run: tools/report_ccache_stats.sh
 
       - name: Benchmark gap-finder
+        timeout-minutes: 85
         # Smoke mode runs every registration in both binaries; timing
         # distortion from instrumentation is irrelevant to a
         # coverage-only run (section 4.5). The binaries compile shared

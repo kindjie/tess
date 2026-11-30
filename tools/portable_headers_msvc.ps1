@@ -35,8 +35,15 @@ if (-not $install) {
 
 $module = Join-Path $install 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll'
 Import-Module $module
+# Toolset 14.44 is MSVC 19.44, the floor the policy names for direct
+# archive consumption; the banner check confirms the shell selected it.
 Enter-VsDevShell -VsInstallPath $install `
-  -SkipAutomaticLocation -DevCmdArguments '-arch=x64'
+  -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -vcvars_ver=14.44'
+
+$banner = (& cl 2>&1 | Out-String)
+if ($banner -notmatch 'Version 19\.44\.') {
+  throw "Expected the MSVC 19.44 compiler floor; cl reports: $banner"
+}
 
 $include = "build/portable-zip/tess-$ExpectedVersion/include"
 cl /nologo /std:c++20 /EHsc /GR- "/I$include" `

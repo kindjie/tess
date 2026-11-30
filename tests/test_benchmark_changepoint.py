@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -204,7 +205,8 @@ def test_nothing_evaluable_is_insufficient_history(tmp_path):
   result = _detect(tmp_path)
 
   assert result["verdict"] == "insufficient-history"
-  assert result["candidate_count"] == 1
+  # The unrecorded rename leaves the baseline's name expected and absent.
+  assert result["candidate_count"] == 2
   assert result["evaluated_count"] == 0
   assert result["not_evaluated"] == [
     {
@@ -212,7 +214,12 @@ def test_nothing_evaluable_is_insufficient_history(tmp_path):
       "reason": "insufficient-baseline",
       "baseline_artifacts": 0,
       "required_baseline_artifacts": 8,
-    }
+    },
+    {
+      "benchmark": "path/old",
+      "reason": "missing-candidate",
+      "missing_run_ids": [108, 109, 110],
+    },
   ]
 
 
@@ -487,9 +494,40 @@ def test_report_routes_diagnostics_suspects_separately(tmp_path):
 
   report = benchmark_changepoint.render_report(_detect(tmp_path))
 
-  assert "--suspects=path/x" in report
-  assert "fields/goalset_build_16" in report
-  assert "not confirmable by the dispatch workflow" in report
+  # Each suspect is confirmed against the binary that timed its baseline,
+  # and the dispatch workflow builds either one.
+  assert (
+    "Dispatch with `binary: tess_bench`: `--suspects=path/x`" in report
+  )
+  assert (
+    "Dispatch with `binary: tess_bench_diagnostics`: "
+    "`--suspects=fields/goalset_build_16`" in report
+  )
+  assert "not confirmable" not in report
+  assert "tess_bench only" not in report
+
+
+def test_diagnostics_families_match_the_baseline_binary():
+  # The routing must name the binary bench/CMakeLists.txt times each
+  # family's CI baseline with, or a confirmation measures a different
+  # configuration from the one that raised the alert.
+  cmake = (
+    Path(__file__).resolve().parents[1] / "bench" / "CMakeLists.txt"
+  ).read_text(encoding="utf-8")
+  baseline = cmake.split("tess_bench_ci_baselines", 1)[1]
+  diagnostics = set(
+    re.findall(
+      r"tess_bench_diagnostics\s+--benchmark_filter=([a-z_]+)/\.\*",
+      cmake.split("set(TESS_ECS_BASELINE_COMMAND)", 1)[1],
+    )
+  )
+  timed = set(re.findall(r"--benchmark_filter=([a-z_]+)/\.\*", baseline))
+
+  assert diagnostics, "no diagnostics-binary baseline family found"
+  assert {
+    f"{family}/" for family in diagnostics
+  } == set(benchmark_changepoint.DIAGNOSTICS_FAMILIES)
+  assert diagnostics < timed | {"ecs"}
 
 
 def test_real_time_gated_benchmark_is_judged_on_real_time(tmp_path):
@@ -682,3 +720,231 @@ def test_cli_reports_an_empty_manifest_set_without_a_traceback(tmp_path):
   )
 
   assert code == 1
+
+
+# --- Expected coverage comes from the baseline, not only the candidates ---
+
+
+def test_benchmark_missing_from_every_candidate_is_partial(tmp_path):
+  # One family file lost for three successive runs: the name vanishes
+  # from every candidate, and the stable survivor must not read clean.
+  for run in range(8):
+    _artifact(
+      tmp_path, 100 + run, {"path/stable": 10_000.0, "path/lost": 10_000.0}
+    )
+  for run in range(8, 11):
+    _artifact(tmp_path, 100 + run, {"path/stable": 10_000.0})
+
+  result = _detect(tmp_path)
+
+  assert result["verdict"] == "partial"
+  assert result["candidate_count"] == 2
+  assert result["evaluated_count"] == 1
+  assert result["not_evaluated"] == [
+    {
+      "benchmark": "path/lost",
+      "reason": "missing-candidate",
+      "missing_run_ids": [108, 109, 110],
+    }
+  ]
+
+
+def test_an_explicitly_retired_benchmark_leaves_the_expected_set(tmp_path):
+  for run in range(8):
+    _artifact(
+      tmp_path, 100 + run, {"path/stable": 10_000.0, "path/gone": 10_000.0}
+    )
+  for run in range(8, 11):
+    _artifact(tmp_path, 100 + run, {"path/stable": 10_000.0})
+  artifacts = benchmark_changepoint.load_history(tmp_path)
+
+  result = benchmark_changepoint.detect(
+    artifacts,
+    relative_floor=0.10,
+    absolute_floor_ns=2000.0,
+    retired={"path/gone": "removed with its workload"},
+  )
+
+  assert result["verdict"] == "clean"
+  assert result["candidate_count"] == 1
+  assert result["retired_absent"] == ["path/gone"]
+  report = benchmark_changepoint.render_report(result)
+  assert "Retired and absent from every candidate: `path/gone`" in report
+
+
+def test_a_retired_name_that_still_runs_is_still_judged(tmp_path):
+  for run in range(8):
+    _artifact(tmp_path, 100 + run, {"path/x": 10_000.0})
+  for run in range(8, 11):
+    _artifact(tmp_path, 100 + run, {"path/x": 20_000.0})
+  artifacts = benchmark_changepoint.load_history(tmp_path)
+
+  result = benchmark_changepoint.detect(
+    artifacts,
+    relative_floor=0.10,
+    absolute_floor_ns=2000.0,
+    retired={"path/x": "stale entry"},
+  )
+
+  assert result["verdict"] == "suspects"
+  assert result["retired_absent"] == []
+
+
+def test_repository_retirement_file_loads():
+  retired = benchmark_changepoint.load_retired(
+    Path(__file__).resolve().parents[1] / "bench" / "retired-benchmarks.json"
+  )
+
+  assert isinstance(retired, dict)
+  assert all(isinstance(reason, str) and reason for reason in retired.values())
+
+
+@pytest.mark.parametrize(
+  "payload",
+  [
+    "[]",
+    '{"version": 1}',
+    '{"version": 1, "retired": {"path/x": ""}}',
+    '{"version": 1, "retired": {"path/x": 3}}',
+    "not json",
+  ],
+)
+def test_malformed_retirement_file_fails_the_run(tmp_path, payload):
+  for run in range(12):
+    _artifact(tmp_path, 100 + run, {"path/x": 10_000.0})
+  retired = tmp_path / "retired.json"
+  retired.write_text(payload, encoding="utf-8")
+
+  code = benchmark_changepoint.main(
+    ["--artifacts", str(tmp_path), "--retired", str(retired)]
+  )
+
+  assert code == 1
+
+
+def test_cli_missing_current_run_is_a_coverage_failure(tmp_path, capsys):
+  # The triggering run's download failed and its directory was removed:
+  # the newest visible artifact is an older run, which the directory
+  # scan alone cannot tell apart from a current one.
+  for run in range(12):
+    _artifact(tmp_path, 100 + run, {"path/x": 10_000.0})
+  out = tmp_path / "cp.json"
+
+  code = benchmark_changepoint.main(
+    [
+      "--artifacts", str(tmp_path),
+      "--json", str(out),
+      "--current-run-id", "200",
+    ]
+  )
+  result = json.loads(out.read_text(encoding="utf-8"))
+
+  assert code == 0
+  assert result["verdict"] == "current-missing"
+  assert result["current_run_id"] == 200
+  assert result["suspects"] == []
+  assert "::warning::" in capsys.readouterr().out
+
+
+def test_cli_window_ends_at_the_current_run(tmp_path):
+  # Later runs (a re-run of an older commit finishing out of order, or a
+  # newer push) must not stand in for the triggering run's analysis.
+  for run in range(12):
+    _artifact(tmp_path, 100 + run, {"path/x": 10_000.0})
+  for run in range(3):
+    _artifact(tmp_path, 200 + run, {"path/x": 20_000.0})
+  out = tmp_path / "cp.json"
+
+  code = benchmark_changepoint.main(
+    [
+      "--artifacts", str(tmp_path),
+      "--json", str(out),
+      "--current-run-id", "111",
+    ]
+  )
+  result = json.loads(out.read_text(encoding="utf-8"))
+
+  assert code == 0
+  assert result["verdict"] == "clean"
+  assert result["newest_commit"] == "c111"
+  assert result["current_run_id"] == 111
+
+
+def test_cli_unusable_current_run_is_current_missing(tmp_path):
+  for run in range(12):
+    _artifact(tmp_path, 100 + run, {"path/x": 10_000.0})
+  _artifact(tmp_path, 112, {"path/x": 10_000.0}, usable=False)
+  out = tmp_path / "cp.json"
+
+  benchmark_changepoint.main(
+    [
+      "--artifacts", str(tmp_path),
+      "--json", str(out),
+      "--current-run-id", "112",
+    ]
+  )
+
+  assert json.loads(out.read_text(encoding="utf-8"))["verdict"] == (
+    "current-missing"
+  )
+
+
+def _workflow_change_point_job():
+  workflow = (
+    Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
+  ).read_text(encoding="utf-8")
+  start = workflow.index("  change-point:\n")
+  end = workflow.index("\n  # Long-retention benchmark history", start)
+  return workflow[start:end]
+
+
+def test_workflow_passes_the_triggering_run_to_the_detector():
+  job = _workflow_change_point_job()
+  detect = job[job.index("      - name: Detect change points"):]
+  detect = detect[:detect.index("      - name: File or update")]
+
+  assert '--current-run-id "$GITHUB_RUN_ID"' in detect
+
+
+def test_workflow_surfaces_current_missing_as_a_coverage_failure():
+  job = _workflow_change_point_job()
+  arm = job[job.index("            current-missing)"):]
+  arm = arm[:arm.index(";;")]
+
+  assert "::error::" in arm
+  assert "exit 1" in arm
+  assert "gh " not in arm
+
+
+def test_workflow_switch_handles_every_detector_verdict():
+  source = (
+    Path(__file__).resolve().parents[1] / "tools" / "benchmark_changepoint.py"
+  ).read_text(encoding="utf-8")
+  emitted = set(re.findall(r'_result\(\s*"([a-z-]+)"', source))
+  emitted |= set(re.findall(r'verdict = "([a-z-]+)"', source))
+  emitted |= set(re.findall(r'"(series-break)"', source))
+  job = _workflow_change_point_job()
+  switch = job[job.index('case "$verdict" in'):job.index("esac")]
+  handled = set()
+  for pattern in re.findall(r"^\s+([a-z|-]+)\)$", switch, re.MULTILINE):
+    handled.update(pattern.split("|"))
+
+  assert emitted, "no verdicts found in the detector"
+  assert emitted <= handled, sorted(emitted - handled)
+
+
+def test_cli_present_current_run_is_analysed(tmp_path):
+  for run in range(12):
+    _artifact(tmp_path, 100 + run, {"path/x": 10_000.0})
+  out = tmp_path / "cp.json"
+
+  code = benchmark_changepoint.main(
+    [
+      "--artifacts", str(tmp_path),
+      "--json", str(out),
+      "--current-run-id", "111",
+    ]
+  )
+
+  assert code == 0
+  assert json.loads(out.read_text(encoding="utf-8"))["verdict"] == "clean"

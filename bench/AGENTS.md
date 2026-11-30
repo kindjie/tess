@@ -12,3 +12,9 @@
   are documented in `CONTRIBUTING.md`; new or renamed benchmarks must stay
   coherent with `bench/workload-matrix.json`
   (`tools/check_workload_matrix.py`).
+- The change-point detector expects every benchmark that ran in its
+  baseline window to run in the newest candidates. Retiring or renaming a
+  benchmark that ran in the last 30 baseline artifacts needs an entry,
+  with a reason, in `bench/retired-benchmarks.json`; without one, the
+  detector reports the benchmark as missing coverage until it ages out
+  of the window.

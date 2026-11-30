@@ -113,7 +113,77 @@ def test_consumer_preset_stays_consumer_shaped():
     assert cache.get("TESS_ENABLE_GRID_BENCHMARK_DATA", "OFF") == "OFF"
     assert cache.get("TESS_REQUIRE_GRID_BENCHMARK_DATA", "OFF") == "OFF"
     assert "TESS_WARNINGS_AS_ERRORS" not in cache
+    # Explicit, so reusing a tree that once enabled docs cannot keep
+    # requiring Doxygen for a plain consumer install.
+    assert cache["TESS_BUILD_DOCS"] == "OFF"
     assert "inherits" not in consumer
+
+
+def _presets():
+    return json.loads(
+        (REPO_ROOT / "CMakePresets.json").read_text(encoding="utf-8")
+    )
+
+
+def _resolved(by_name, name, field):
+    """Return a preset field after following its inherits chain."""
+    preset = by_name[name]
+    if field in preset:
+        return preset[field]
+    parents = preset.get("inherits", [])
+    for parent in [parents] if isinstance(parents, str) else parents:
+        value = _resolved(by_name, parent, field)
+        if value is not None:
+            return value
+    return None
+
+
+def test_every_test_preset_fails_when_it_selects_no_tests():
+    # A preset or option change that drops every registration must fail
+    # the Test step instead of reporting zero tests as a pass. CMake
+    # merges execution settings field by field along the inherits chain.
+    tests = {p["name"]: p for p in _presets()["testPresets"]}
+
+    def no_tests_action(name):
+        preset = tests[name]
+        action = preset.get("execution", {}).get("noTestsAction")
+        if action is not None:
+            return action
+        parents = preset.get("inherits", [])
+        for parent in [parents] if isinstance(parents, str) else parents:
+            action = no_tests_action(parent)
+            if action is not None:
+                return action
+        return None
+
+    for name in tests:
+        assert no_tests_action(name) == "error", name
+
+
+def test_optimized_build_and_test_presets_name_their_configuration():
+    # Multi-config generators ignore CMAKE_BUILD_TYPE and build their
+    # default (usually Debug) unless the preset names a configuration.
+    presets = _presets()
+    configure = {p["name"]: p for p in presets["configurePresets"]}
+    for group in ("buildPresets", "testPresets"):
+        by_name = {p["name"]: p for p in presets[group]}
+        for name, preset in by_name.items():
+            source = _resolved(by_name, name, "configurePreset")
+            if source is None:
+                continue
+            cache = {}
+            chain = [source]
+            while chain:
+                current = configure[chain.pop()]
+                for key, value in current.get("cacheVariables", {}).items():
+                    cache.setdefault(key, value)
+                parents = current.get("inherits", [])
+                chain.extend([parents] if isinstance(parents, str)
+                             else parents)
+            build_type = cache.get("CMAKE_BUILD_TYPE")
+            if build_type in (None, "Debug"):
+                continue
+            assert preset.get("configuration") == build_type, (group, name)
 
 
 def test_bench_only_preset_stays_benchmark_shaped():
@@ -560,3 +630,111 @@ def test_git_population_retries_checkout(tmp_path):
         if " checkout " in f" {line} "
     ]
     assert len(checkout_lines) == 3
+
+
+def test_google_dependencies_preserve_parent_cache_choices(tmp_path):
+    module = REPO_ROOT / "cmake" / "TessGoogleDeps.cmake"
+    names = (
+        "gtest_force_shared_crt",
+        "INSTALL_GTEST",
+        "BENCHMARK_ENABLE_TESTING",
+        "BENCHMARK_ENABLE_GTEST_TESTS",
+        "BENCHMARK_ENABLE_INSTALL",
+    )
+    # The parent chose the opposite of every Tess default before Tess
+    # configured its dependencies. Fetching is stubbed out: only the cache
+    # writes are under test.
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.25)\n"
+        "project(parent LANGUAGES NONE)\n"
+        "set(gtest_force_shared_crt OFF CACHE BOOL \"\")\n"
+        "set(INSTALL_GTEST ON CACHE BOOL \"\")\n"
+        "set(BENCHMARK_ENABLE_TESTING ON CACHE BOOL \"\")\n"
+        "set(BENCHMARK_ENABLE_GTEST_TESTS ON CACHE BOOL \"\")\n"
+        "set(BENCHMARK_ENABLE_INSTALL ON CACHE BOOL \"\")\n"
+        "set(TESS_USE_SYSTEM_DEPENDENCIES OFF)\n"
+        f'include("{module.as_posix()}")\n'
+        "function(tess_declare_git_dependency)\nendfunction()\n"
+        "macro(FetchContent_MakeAvailable)\nendmacro()\n"
+        "tess_require_googletest()\n"
+        "tess_require_google_benchmark()\n"
+        + "".join(f'message(STATUS "{n}=${{{n}}}")\n' for n in names),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["cmake", "-S", str(tmp_path), "-B", str(tmp_path / "build")],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    for name, parent in zip(names, ("OFF", "ON", "ON", "ON", "ON")):
+        assert f"-- {name}={parent}\n" in result.stdout, result.stdout
+
+
+def test_an_embedding_parent_controls_tess_install_rules(tmp_path):
+    def install_embedded(name: str, *options: str) -> Path:
+        parent = tmp_path / name
+        parent.mkdir()
+        (parent / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.25)\n"
+            "project(parent LANGUAGES CXX)\n"
+            f'add_subdirectory("{REPO_ROOT.as_posix()}" tess)\n',
+            encoding="utf-8",
+        )
+        build = parent / "build"
+        prefix = parent / "prefix"
+        # CI exports a compiler launcher that this job does not install.
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.endswith("_COMPILER_LAUNCHER")
+        }
+        for command in (
+            ["cmake", "-S", str(parent), "-B", str(build), *options],
+            ["cmake", "--install", str(build), "--prefix", str(prefix)],
+        ):
+            result = subprocess.run(
+                command, env=environment, capture_output=True, text=True
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+        return prefix
+
+    # The default is unchanged: a vendored tess still installs itself.
+    installed = install_embedded("default")
+    assert list(installed.rglob("tess-config.cmake"))
+    assert list(installed.rglob("grid.h"))
+
+    excluded = install_embedded("excluded", "-DTESS_INSTALL=OFF")
+    assert not excluded.exists() or not any(excluded.rglob("*"))
+
+
+def test_package_version_runs_share_a_build_tree_safely(tmp_path):
+    script = REPO_ROOT / "tests" / "cmake" / "test-package-version.cmake"
+    root = tmp_path / "package-version-test"
+    neighbour = root / "another-run" / "in-progress"
+    neighbour.parent.mkdir(parents=True)
+    neighbour.write_text("still in use\n", encoding="utf-8")
+    command = [
+        "cmake",
+        f"-DTESS_SOURCE_DIR={REPO_ROOT}",
+        f"-DTESS_TEST_ROOT={root}",
+        "-P",
+        str(script),
+    ]
+
+    # Two invocations at once, as two CTest processes on one tree run it.
+    runs = [
+        subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True,
+        )
+        for _ in range(2)
+    ]
+    for run in runs:
+        output, _ = run.communicate(timeout=120)
+        assert run.returncode == 0, output
+
+    assert neighbour.is_file()
+    # A passing run removes only its own directory.
+    assert sorted(p.name for p in root.iterdir()) == ["another-run"]

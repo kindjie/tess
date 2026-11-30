@@ -38,6 +38,7 @@ jobs:
           test "$(g++-12 -dumpversion | cut -d. -f1)" = 12
 
       - name: Build and consume assets
+        timeout-minutes: 15
         env:
           EXPECTED_VERSION: ${{ inputs.expected_version }}
           TESTED_SHA: ${{ inputs.tested_sha }}
@@ -81,6 +82,7 @@ jobs:
           path: build/portable-assets
 
       - name: Compile without consumer CMake
+        timeout-minutes: 10
         shell: pwsh
         env:
           EXPECTED_VERSION: ${{ inputs.expected_version }}

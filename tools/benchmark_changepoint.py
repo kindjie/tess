@@ -11,6 +11,11 @@ baseline median by both a relative and an absolute floor:
     candidate_median > baseline_median * (1 + relative_floor)
     AND candidate_median - baseline_median > absolute_floor_ns
 
+The expected benchmark set is every name the stratum's baseline window
+or its candidates observed, minus names explicitly retired in
+bench/retired-benchmarks.json, so a benchmark that vanishes from all
+three candidates is reported as a coverage gap rather than dropped.
+
 The detector never gates: it writes a report for a rolling issue and
 exits zero unless its inputs are unreadable.
 """
@@ -33,9 +38,37 @@ MAX_BASELINE = 30
 
 UNIT_TO_NS = {"ns": 1.0, "us": 1_000.0, "ms": 1_000_000.0, "s": 1e9}
 
+# Families whose CI baseline bench/CMakeLists.txt times with
+# tess_bench_diagnostics (tess_bench_ci_baselines and the ECS baseline
+# command); every other family is timed with tess_bench. Confirmation
+# must use the same binary, so the report groups suspects by it.
+DIAGNOSTICS_FAMILIES = ("diagnostics/", "ecs/", "render_delta/", "fields/")
+
+# The confirmation tool refuses more than this many suspects per run.
+MAX_SUSPECTS = 64
+
 
 class ToolError(RuntimeError):
   """Unreadable input that must fail the run."""
+
+
+def load_retired(path: Path) -> dict[str, str]:
+  """Load the explicit retirement record: benchmark name to reason.
+
+  A retirement is the only way a name the baseline observed may leave
+  the expected set; an unrecorded disappearance stays a coverage gap.
+  """
+  try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+  except (OSError, json.JSONDecodeError) as error:
+    raise ToolError(f"{path}: cannot read retirements: {error}") from error
+  retired = data.get("retired") if isinstance(data, dict) else None
+  if not isinstance(retired, dict):
+    raise ToolError(f"{path}: 'retired' must be an object")
+  for name, reason in retired.items():
+    if not isinstance(reason, str) or not reason.strip():
+      raise ToolError(f"{path}: retired '{name}' needs a nonempty reason")
+  return {str(name): reason for name, reason in retired.items()}
 
 
 def load_artifact(
@@ -153,6 +186,7 @@ def detect(
     *,
     relative_floor: float,
     absolute_floor_ns: float,
+    retired: dict[str, str] | None = None,
 ) -> dict[str, Any]:
   """Run the control-chart rule over the newest artifact's stratum."""
   if not artifacts:
@@ -186,7 +220,18 @@ def detect(
   suspects = []
   not_evaluated = []
   evaluated_count = 0
-  candidate_names = _candidate_names(candidates)
+  observed = set(_candidate_names(candidates))
+  # A name the baseline measured is still expected unless it was
+  # explicitly retired; a retired name that still runs is judged as
+  # usual, so a stale retirement cannot hide a measured regression.
+  retired_absent = sorted(
+      name
+      for name in set(_candidate_names(baseline)) - observed
+      if name in (retired or {})
+  )
+  candidate_names = sorted(
+      (observed | set(_candidate_names(baseline))) - set(retired_absent)
+  )
   for name in candidate_names:
     missing_run_ids = [
         c["run_id"] for c in candidates
@@ -250,6 +295,7 @@ def detect(
       evaluated_count=evaluated_count,
       not_evaluated=not_evaluated,
       suspects=suspects,
+      retired_absent=retired_absent,
       first_elevated_commit=candidates[0]["commit"],
       last_clean_commit=baseline[-1]["commit"],
       newest_commit=candidates[-1]["commit"],
@@ -257,7 +303,7 @@ def detect(
 
 
 def _candidate_names(candidates: list[dict[str, Any]]) -> list[str]:
-  """Return the deterministic union of raw names in candidate artifacts."""
+  """Return the deterministic union of raw names in the given artifacts."""
   return sorted({
       name
       for candidate in candidates
@@ -290,6 +336,15 @@ def _result(
 def render_report(result: dict[str, Any]) -> str:
   """Render the markdown report for the step summary and issue."""
   verdict = result["verdict"]
+  if verdict == "current-missing":
+    lines = [
+        "### Benchmark change-point check: current artifact missing",
+        "",
+        f"Run {result.get('current_run_id')} produced no usable baseline "
+        "artifact, so no window was analysed; check the download and the "
+        "fingerprint producer.",
+    ]
+    return "\n".join(lines) + "\n"
   if verdict == "series-break":
     lines = [
         "### Benchmark change-point check: series break",
@@ -327,23 +382,15 @@ def render_report(result: dict[str, Any]) -> str:
         f"| {suspect['newest_median_ns']:,.0f} ns "
         f"| {suspect['delta_relative']:+.1%} |"
     )
-  # The diagnostics-binary families cannot be confirmed by the
-  # dispatch workflow (it builds tess_bench only); presenting them as
-  # paste-ready would produce a run that always fails.
-  diagnostics_families = ("diagnostics/", "ecs/", "render_delta/",
-                          "fields/")
   suspects = [s["benchmark"] for s in result["suspects"]]
-  confirmable = [
-      s for s in suspects if not s.startswith(diagnostics_families)
-  ]
-  diagnostics_only = [
-      s for s in suspects if s.startswith(diagnostics_families)
-  ]
-  # The confirmation tool refuses more than 64 suspects; a broad
-  # shift must confirm in batches rather than get a command that
-  # always fails.
-  shown = confirmable[:64]
-  overflow = len(confirmable) - len(shown)
+  by_binary = {
+      "tess_bench": [
+          s for s in suspects if not s.startswith(DIAGNOSTICS_FAMILIES)
+      ],
+      "tess_bench_diagnostics": [
+          s for s in suspects if s.startswith(DIAGNOSTICS_FAMILIES)
+      ],
+  }
   lines.append("")
   lines.append(
       "Confirmation is the reproduce-paired step of the [profiling"
@@ -353,21 +400,26 @@ def render_report(result: dict[str, Any]) -> str:
       " accepted, rejected, deferred, or inconclusive — lands in the"
       " optimization log."
   )
-  if shown:
+  lines.append(
+      "Run the paired sentinel confirmation workflow once per group below,"
+      " selecting the binary that timed those suspects' baselines; a local"
+      " reproduction uses the same binary on both sides."
+  )
+  for binary, names in by_binary.items():
+    if not names:
+      continue
+    # A broad shift must confirm in batches rather than get a command
+    # that always fails.
+    shown = names[:MAX_SUSPECTS]
+    overflow = len(names) - len(shown)
     lines.append(
-        f"Paste-ready suspect list: `--suspects={','.join(shown)}`"
+        f"- Dispatch with `binary: {binary}`: "
+        f"`--suspects={','.join(shown)}`"
         + (
-            f" (plus {overflow} more; the confirmation tool caps at 64"
-            " suspects per run — confirm in batches)"
+            f" (plus {overflow} more; the confirmation tool caps at"
+            f" {MAX_SUSPECTS} suspects per run — confirm in batches)"
             if overflow else ""
         )
-    )
-  if diagnostics_only:
-    lines.append(
-        "Diagnostics-binary suspects (not confirmable by the dispatch"
-        " workflow, which builds `tess_bench` only — reproduce locally"
-        " against `tess_bench_diagnostics` builds per the protocol): "
-        + ", ".join(f"`{name}`" for name in diagnostics_only)
     )
   return "\n".join(lines) + "\n"
 
@@ -382,6 +434,13 @@ def _coverage_report(
       f"{result['candidate_count']} candidate benchmarks."
   )
   lines.extend(_not_evaluated_report(result["not_evaluated"]))
+  retired = result.get("retired_absent") or []
+  if retired:
+    lines.append("")
+    lines.append(
+        "Retired and absent from every candidate: "
+        + ", ".join(f"`{name}`" for name in retired)
+    )
   return lines
 
 
@@ -434,6 +493,25 @@ def main(argv: list[str] | None = None) -> int:
       help="backtesting only: pre-fingerprint artifacts share one stratum",
   )
   parser.add_argument(
+      "--current-run-id",
+      type=int,
+      help=(
+          "the triggering run: the window ends at its artifact, and when "
+          "no usable artifact carries it the verdict is current-missing "
+          "instead of an older window"
+      ),
+  )
+  parser.add_argument(
+      "--retired",
+      type=Path,
+      default=(
+          Path(__file__).resolve().parent.parent
+          / "bench"
+          / "retired-benchmarks.json"
+      ),
+      help="explicit benchmark retirements (name to reason)",
+  )
+  parser.add_argument(
       "--thresholds-dir",
       type=Path,
       default=Path(__file__).resolve().parent.parent / "bench" / "thresholds",
@@ -454,7 +532,8 @@ def main(argv: list[str] | None = None) -> int:
     return 1
   try:
     metrics = load_threshold_metrics(args.thresholds_dir)
-  except _ThresholdsError as error:
+    retired = load_retired(args.retired)
+  except (_ThresholdsError, ToolError) as error:
     print(f"error: {error}")
     return 1
   artifacts = load_history(
@@ -466,7 +545,24 @@ def main(argv: list[str] | None = None) -> int:
        if d.is_dir() and d.name.isdigit()),
       default=0,
   )
-  if artifacts and newest_dir > artifacts[-1]["run_id"]:
+  if args.current_run_id is not None:
+    # Anchor the window to the triggering run: later runs in the
+    # download (a newer push, or an older commit's re-run finishing
+    # late) must not stand in for its analysis.
+    artifacts = [
+        artifact for artifact in artifacts
+        if artifact["run_id"] <= args.current_run_id
+    ]
+    newest_dir = min(newest_dir, args.current_run_id)
+  if args.current_run_id is not None and (
+      not artifacts or artifacts[-1]["run_id"] != args.current_run_id
+  ):
+    print(
+        "::warning::change-point: no usable artifact from the triggering "
+        f"run {args.current_run_id}; the window was not analysed"
+    )
+    result = _result("current-missing", current_run_id=args.current_run_id)
+  elif artifacts and newest_dir > artifacts[-1]["run_id"]:
     print(
         "::warning::change-point: the newest downloaded artifact "
         f"(run {newest_dir}) was unusable; analysis reflects an older "
@@ -478,7 +574,10 @@ def main(argv: list[str] | None = None) -> int:
         artifacts,
         relative_floor=args.relative_floor,
         absolute_floor_ns=args.absolute_floor_ns,
+        retired=retired,
     )
+  if args.current_run_id is not None:
+    result["current_run_id"] = args.current_run_id
   result["artifacts_loaded"] = len(artifacts)
   result["directories_downloaded"] = downloaded
   if downloaded > 0 and not artifacts:

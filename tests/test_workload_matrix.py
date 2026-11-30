@@ -706,3 +706,146 @@ def test_non_string_selector_value_fails():
 def test_min_time_suffixes_are_control_suffixes():
   assert cwm.canonical("path/x/min_time:2.000") == "path/x"
   assert cwm.canonical("path/x/min_warmup_time:0.5") == "path/x"
+
+
+# --- Compiled listings are the runtime authority ---
+
+
+def _lab_family():
+  return _family(
+    family="lab/probe",
+    pattern=r"^lab/probe(?:/(\d+))?$",
+    captures={"worker_count": 1},
+  )
+
+
+def _matrix_inputs(tmp_path, listing_text):
+  catalog_file = tmp_path / "matrix.json"
+  catalog_file.write_text(
+    json.dumps(_catalog(families=[_family(), _lab_family()])),
+    encoding="utf-8",
+  )
+  main_listing = tmp_path / "main.txt"
+  main_listing.write_text("path/astar_open_2d\n", encoding="utf-8")
+  lab_listing = tmp_path / "lab.txt"
+  lab_listing.write_text(listing_text, encoding="utf-8")
+  sources = tmp_path / "bench"
+  sources.mkdir()
+  (sources / "lab.cc").write_text(
+    'BENCHMARK(x)->Name("lab/probe");\n', encoding="utf-8"
+  )
+  return [
+    f"--catalog={catalog_file}",
+    f"--registrations={main_listing}",
+    f"--registrations={lab_listing}",
+    f"--bench-sources={sources}",
+  ]
+
+
+def test_an_empty_compiled_listing_fails(tmp_path, capsys):
+  # The source literal still matches the lab rule, so the old union
+  # check passed although the campaign binary registered nothing.
+  code = cwm.main(_matrix_inputs(tmp_path, "\n"))
+
+  assert code == 1
+  assert "lab.txt lists no registrations" in capsys.readouterr().err
+
+
+def test_a_source_literal_cannot_stand_in_for_compiled_names(tmp_path):
+  catalog = _catalog(families=[_family(), _lab_family()])
+
+  errors = cwm.check(
+    catalog,
+    {"path/astar_open_2d", "lab/probe"},
+    coverage={"path/astar_open_2d"},
+  )
+
+  assert errors == [
+    "family rule 'lab/probe' matches no registration — remove or fix it"
+  ]
+
+
+def test_compiled_listing_satisfies_the_rule(tmp_path, capsys):
+  code = cwm.main(_matrix_inputs(tmp_path, "lab/probe/4\n"))
+
+  assert code == 0, capsys.readouterr().err
+
+
+def _thread_scaling_names(workers, workloads):
+  names = []
+  for workload in workloads:
+    names.append(f"lab/thread_scaling/{workload}/serial/real_time")
+    names.extend(
+      f"lab/thread_scaling/{workload}/{count}/real_time" for count in workers
+    )
+  return set(names)
+
+
+def test_thread_scaling_grid_must_be_complete():
+  import thread_scaling_report as tsr
+
+  full = _thread_scaling_names(tsr.EXPECTED_WORKERS, tsr.EXPECTED_WORKLOADS)
+  assert cwm.thread_scaling_gaps(full) == []
+
+  missing_width = full - {"lab/thread_scaling/tile_touch/190/real_time"}
+  assert cwm.thread_scaling_gaps(missing_width) == [
+    "lab/thread_scaling/tile_touch/190"
+  ]
+  missing_serial = full - {"lab/thread_scaling/chunk_fill/serial/real_time"}
+  assert cwm.thread_scaling_gaps(missing_serial) == [
+    "lab/thread_scaling/chunk_fill/serial"
+  ]
+  # A listing with no thread-scaling names makes no claim about the grid.
+  assert cwm.thread_scaling_gaps({"path/astar_open_2d"}) == []
+
+
+def test_main_reports_a_missing_thread_scaling_width(tmp_path, capsys):
+  import thread_scaling_report as tsr
+
+  repo = Path(__file__).resolve().parents[1]
+  names = _thread_scaling_names(
+    tsr.EXPECTED_WORKERS, tsr.EXPECTED_WORKLOADS
+  ) - {"lab/thread_scaling/partial_fill_64/1/real_time"}
+  listing = tmp_path / "thread-scaling.txt"
+  listing.write_text("\n".join(sorted(names)) + "\n", encoding="utf-8")
+
+  code = cwm.main(
+    [
+      f"--catalog={repo / 'bench' / 'workload-matrix.json'}",
+      f"--registrations={listing}",
+    ]
+  )
+
+  assert code == 1
+  assert (
+    "thread-scaling.txt: missing thread-scaling point "
+    "lab/thread_scaling/partial_fill_64/1" in capsys.readouterr().err
+  )
+
+
+def test_the_grid_must_be_complete_in_one_binary_s_listing(tmp_path, capsys):
+  """Two listings that each carry half the grid do not make one sweep."""
+  import thread_scaling_report as tsr
+
+  repo = Path(__file__).resolve().parents[1]
+  names = sorted(
+    _thread_scaling_names(tsr.EXPECTED_WORKERS, tsr.EXPECTED_WORKLOADS)
+  )
+  half = len(names) // 2
+  first = tmp_path / "first.txt"
+  second = tmp_path / "second.txt"
+  first.write_text("\n".join(names[:half]) + "\n", encoding="utf-8")
+  second.write_text("\n".join(names[half:]) + "\n", encoding="utf-8")
+
+  code = cwm.main(
+    [
+      f"--catalog={repo / 'bench' / 'workload-matrix.json'}",
+      f"--registrations={first}",
+      f"--registrations={second}",
+    ]
+  )
+
+  assert code == 1
+  err = capsys.readouterr().err
+  assert f"{first.name}: missing thread-scaling point" in err
+  assert f"{second.name}: missing thread-scaling point" in err

@@ -21,6 +21,17 @@ dated naming and single-section shape):
       Design-decision entries. The file holds a complete `## <date> - ...`
       section. Assembly orders by filename, newest first.
 
+Release assembly takes one snapshot of the fragment paths and contents,
+validates that snapshot, and renders every output from it. Each output is
+written in full to a temporary file in its target's directory and then
+installed with an atomic replace, so a reader sees either the old or the
+new document. Only after every output is installed does it remove
+fragments, and only those in the snapshot whose current content still
+equals the snapshot. A fragment added or edited after the snapshot stays
+in place and is reported. Assembly keeps no state between runs. If it
+fails after installing an output, it exits non-zero and names the files
+already replaced; restore them with git and rerun.
+
 Usage:
     assemble_changelog.py --check
     assemble_changelog.py --preview
@@ -31,9 +42,12 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RELEASE_FRAGMENTS = REPO_ROOT / "changelog.d"
@@ -64,6 +78,13 @@ DECISION_NAME_RE = re.compile(
 UNRELEASED_HEADING = "## [Unreleased]"
 KEEP_FILE = ".gitkeep"
 
+class Fragment(NamedTuple):
+  """One fragment as snapshotted: its path, text, and exact bytes."""
+
+  path: Path
+  body: str
+  raw: bytes
+
 
 class FragmentError(Exception):
   """A fragment is named or shaped in a way assembly cannot honor."""
@@ -79,7 +100,39 @@ def _fragment_files(directory: Path) -> list[Path]:
   )
 
 
-def validate_release_fragment(path: Path) -> str:
+def _snapshot(directory: Path) -> list[Fragment]:
+  fragments: list[Fragment] = []
+  for path in _fragment_files(directory):
+    raw = path.read_bytes()
+    # Same newline handling as Path.read_text, applied to the one read.
+    body = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    fragments.append(Fragment(path, body, raw))
+  return fragments
+
+
+def _write_atomically(target: Path, body: str) -> None:
+  """Install `body` at `target` through a temporary file and a replace.
+
+  The temporary file lives in the target's directory so the replace stays
+  on one file system, and it is removed if anything fails before the
+  replace. A reader never observes a partly written target.
+  """
+  handle, name = tempfile.mkstemp(
+    dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
+  )
+  temporary = Path(name)
+  try:
+    with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+      stream.write(body)
+      stream.flush()
+      os.fsync(stream.fileno())
+    os.replace(temporary, target)
+  except BaseException:
+    temporary.unlink(missing_ok=True)
+    raise
+
+
+def validate_release_fragment(path: Path, body: str | None = None) -> str:
   """Return the category for `path`, or raise FragmentError."""
   match = RELEASE_NAME_RE.match(path.name)
   if match is None:
@@ -87,7 +140,8 @@ def validate_release_fragment(path: Path) -> str:
       f"{path.name}: expected <slug>.<category>.md with category one of "
       f"{', '.join(CATEGORIES)}"
     )
-  body = path.read_text(encoding="utf-8")
+  if body is None:
+    body = path.read_text(encoding="utf-8")
   if not body.strip():
     raise FragmentError(f"{path.name}: empty fragment")
   seen_item = False
@@ -115,7 +169,7 @@ def validate_release_fragment(path: Path) -> str:
   return match.group("category")
 
 
-def validate_dated_fragment(path: Path) -> str:
+def validate_dated_fragment(path: Path, body: str | None = None) -> str:
   """Return the date for `path`, or raise FragmentError.
 
   Shared by the decision changelog and the optimization log: both are
@@ -127,7 +181,8 @@ def validate_dated_fragment(path: Path) -> str:
     raise FragmentError(
       f"{path.name}: expected <YYYY-MM-DD>-<slug>.md"
     )
-  body = path.read_text(encoding="utf-8")
+  if body is None:
+    body = path.read_text(encoding="utf-8")
   stripped = body.strip()
   if not stripped:
     raise FragmentError(f"{path.name}: empty fragment")
@@ -228,14 +283,22 @@ def parse_sections(body: str) -> dict[str, list[str]]:
   return sections
 
 
-def render_release_sections(existing: dict[str, list[str]] | None = None) -> str:
-  """Render pending release fragments, merged with any existing body."""
+def render_release_sections(
+  existing: dict[str, list[str]] | None = None,
+  fragments: list[Fragment] | None = None,
+) -> str:
+  """Render release fragments, merged with any existing body.
+
+  `fragments` is the snapshot to render; by default the pending set.
+  """
   by_category: dict[str, list[str]] = {name: [] for name in CATEGORIES}
   for name, entries in (existing or {}).items():
     by_category.setdefault(name, []).extend(entries)
-  for path in _fragment_files(RELEASE_FRAGMENTS):
-    category = validate_release_fragment(path)
-    by_category[category].append(path.read_text(encoding="utf-8").rstrip("\n"))
+  if fragments is None:
+    fragments = _snapshot(RELEASE_FRAGMENTS)
+  for fragment in fragments:
+    category = validate_release_fragment(fragment.path, fragment.body)
+    by_category[category].append(fragment.body.rstrip("\n"))
 
   ordered = list(CATEGORIES) + [
     name for name in by_category if name not in CATEGORIES
@@ -249,15 +312,19 @@ def render_release_sections(existing: dict[str, list[str]] | None = None) -> str
   return "\n\n".join(chunks)
 
 
-def render_dated_sections(directory: Path) -> str:
-  """Render pending dated fragments from `directory`, newest first."""
-  paths = _fragment_files(directory)
-  for path in paths:
-    validate_dated_fragment(path)
-  ordered = sorted(paths, key=lambda path: path.name, reverse=True)
-  return "\n\n".join(
-    path.read_text(encoding="utf-8").strip() for path in ordered
-  )
+def render_dated_sections(
+  directory: Path, fragments: list[Fragment] | None = None
+) -> str:
+  """Render dated fragments from `directory`, newest first.
+
+  `fragments` is the snapshot to render; by default the pending set.
+  """
+  if fragments is None:
+    fragments = _snapshot(directory)
+  for fragment in fragments:
+    validate_dated_fragment(fragment.path, fragment.body)
+  ordered = sorted(fragments, key=lambda item: item.path.name, reverse=True)
+  return "\n\n".join(item.body.strip() for item in ordered)
 
 
 def render_decision_sections() -> str:
@@ -348,15 +415,21 @@ def release(version: str, date: str, *, dry_run: bool) -> int:
       file=sys.stderr,
     )
     return 1
-  problems = check()
+  # Read once: everything below validates, renders, and later consumes
+  # exactly these files and contents, whatever happens after.
+  release_fragments = _snapshot(RELEASE_FRAGMENTS)
+  decision_fragments = _snapshot(DECISION_FRAGMENTS)
+  optlog_fragments = _snapshot(OPTLOG_FRAGMENTS)
+  problems = _snapshot_problems(
+    release_fragments, decision_fragments, optlog_fragments
+  )
   if problems:
     for problem in problems:
       print(f"changelog: {problem}", file=sys.stderr)
     return 1
-
-  release_body = render_release_sections()
-  decision_body = render_decision_sections()
-  optlog_body = render_optlog_sections()
+  release_body = render_release_sections(fragments=release_fragments)
+  decision_body = render_dated_sections(DECISION_FRAGMENTS, decision_fragments)
+  optlog_body = render_dated_sections(OPTLOG_FRAGMENTS, optlog_fragments)
   if not release_body and not decision_body and not optlog_body:
     print("changelog: no fragments to assemble", file=sys.stderr)
     return 1
@@ -391,7 +464,9 @@ def release(version: str, date: str, *, dry_run: bool) -> int:
   else:
     unreleased_body, remainder = tail[:next_release], tail[next_release + 1 :]
   try:
-    merged = render_release_sections(parse_sections(unreleased_body))
+    merged = render_release_sections(
+      parse_sections(unreleased_body), release_fragments
+    )
   except FragmentError as error:
     print(f"changelog: {error}", file=sys.stderr)
     return 1
@@ -420,18 +495,89 @@ def release(version: str, date: str, *, dry_run: bool) -> int:
       print(body[:2000])
     return 0
 
-  for path, body in pending:
-    path.write_text(body, encoding="utf-8")
+  return _install(
+    version,
+    pending,
+    release_fragments + decision_fragments + optlog_fragments,
+  )
 
-  if not dry_run:
-    for path in _fragment_files(RELEASE_FRAGMENTS):
-      path.unlink()
-    for path in _fragment_files(DECISION_FRAGMENTS):
-      path.unlink()
-    for path in _fragment_files(OPTLOG_FRAGMENTS):
-      path.unlink()
-    print(f"changelog: assembled {version} and removed its fragments")
+
+def _snapshot_problems(*snapshots: list[Fragment]) -> list[str]:
+  """Validate snapshot contents, so render and validation see one read."""
+  problems: list[str] = []
+  validators = (
+    validate_release_fragment,
+    validate_decision_fragment,
+    validate_optlog_fragment,
+  )
+  for validator, snapshot in zip(validators, snapshots):
+    for fragment in snapshot:
+      try:
+        validator(fragment.path, fragment.body)
+      except FragmentError as error:
+        problems.append(str(error))
+  return problems
+
+
+def _install(
+  version: str,
+  pending: list[tuple[Path, str]],
+  snapshot: list[Fragment],
+) -> int:
+  """Install every output, then remove the unchanged snapshot fragments."""
+  replaced: list[Path] = []
+  try:
+    for target, body in pending:
+      _write_atomically(target, body)
+      replaced.append(target)
+  except OSError as error:
+    names = ", ".join(_display(path) for path in replaced) or "none"
+    print(
+      f"changelog: assembling {version} failed: {error}. Already replaced: "
+      f"{names}. Restore those files with git (for example `git restore "
+      "<file>`) and rerun; no fragment was removed",
+      file=sys.stderr,
+    )
+    return 1
+  kept: list[str] = []
+  for fragment in snapshot:
+    try:
+      current = fragment.path.read_bytes()
+    except FileNotFoundError:
+      continue
+    if current == fragment.raw:
+      fragment.path.unlink()
+    else:
+      kept.append(_display(fragment.path))
+  extra = sorted(
+    _display(path)
+    for directory in (RELEASE_FRAGMENTS, DECISION_FRAGMENTS, OPTLOG_FRAGMENTS)
+    for path in _fragment_files(directory)
+    if path not in {fragment.path for fragment in snapshot}
+  )
+  if kept:
+    print(
+      f"changelog: assembled {version}, but kept fragments edited after "
+      f"the snapshot: {', '.join(kept)}. Their snapshot content is in the "
+      "release; reconcile them by hand",
+      file=sys.stderr,
+    )
+  if extra:
+    print(
+      f"changelog: left fragments added after the snapshot pending: "
+      f"{', '.join(extra)}"
+    )
+  if kept:
+    return 1
+  print(f"changelog: assembled {version} and removed its fragments")
   return 0
+
+
+def _display(path: Path) -> str:
+  try:
+    return str(path.relative_to(REPO_ROOT))
+  except ValueError:
+    return path.name
 
 
 def main(argv: list[str] | None = None) -> int:

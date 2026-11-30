@@ -3,11 +3,19 @@
 - `tests/test_benchmark_changepoint.py`: pins change-point detection,
   stratification, artifact selection, normalization, materiality, suspect
   ranges, and reporting.
-- Coverage verdicts use the raw-name union of the newest three same-stratum
-  artifacts. Cases distinguish missing candidates, unusable selected metrics,
-  seven versus eight baseline-artifact medians, partial coverage, and a
-  suspect that wins while preserving its coverage gaps. Operational verdicts
-  keep the same coverage fields and precede benchmark-level reduction.
+- The expected set is the raw-name union of the baseline window and the
+  newest three same-stratum artifacts, minus names listed in
+  `bench/retired-benchmarks.json` and absent from every candidate, so a
+  benchmark that stops running in all three candidates is missing
+  coverage rather than silently dropped. A malformed retirement file
+  fails the run. A named `--current-run-id` ends the window at that run
+  and is `current-missing` when it has no usable artifact; workflow
+  cases require the main-push job to pass it, to fail on that verdict,
+  and to handle every verdict the detector can emit. Cases distinguish
+  missing candidates, unusable selected metrics, seven versus eight
+  baseline-artifact medians, partial coverage, and a suspect that wins
+  while preserving its coverage gaps. Operational verdicts keep the
+  same coverage fields and precede benchmark-level reduction.
 - Metric selection is pinned in both directions: a real-time-gated
   benchmark flags on a real-time shift and ignores CPU-time drift, a
   CPU-gated one keeps the old behaviour, and a benchmark absent from
@@ -27,3 +35,6 @@
   reinstate the defect this change removes while every test still
   passed. The CLI case additionally pins that the failure is reported
   rather than raised as a traceback.
+- Suspects are grouped by the binary that timed their baselines; the
+  family prefixes the report routes to `tess_bench_diagnostics` are
+  checked against `bench/CMakeLists.txt`.

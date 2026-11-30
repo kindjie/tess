@@ -106,7 +106,9 @@ add_test(NAME archive_consumer
 """,
       encoding="utf-8",
   )
-  (directory / "archives/load.cc").write_text("int main() {}\n")
+  (directory / "archives/load.cc").write_text(
+      'const char* fixture = "/archives/one.bin";\nint main() {}\n'
+  )
   (directory / "archives/one.bin").write_bytes(b"fixture")
   (directory / "manifest.json").write_text(
       json.dumps(payload), encoding="utf-8"
@@ -248,6 +250,33 @@ def test_archive_fixture_requires_fixed_schema_metadata(tmp_path):
   assert snapshots.check_snapshots(
       tmp_path, snapshot_root, header_path, "1.0.0-rc.1"
   ) == ["1.0.0-rc.1: invalid or missing archive fixture metadata"]
+
+
+@pytest.mark.parametrize(
+    ("source", "named"),
+    [
+        ("int main() {}\n", "[]"),
+        (
+            'const char* a = "/archives/one.bin";\n'
+            'const char* b = "/archives/two.bin";\n',
+            "[archives/one.bin, archives/two.bin]",
+        ),
+    ],
+)
+def test_archive_consumer_must_name_exactly_the_listed_archives(
+    tmp_path, source, named
+):
+  # A text check: it compares literal paths and does not observe a load.
+  header_path, payload = make_repo(tmp_path)
+  snapshot_root = write_snapshot(tmp_path, payload)
+  (snapshot_root / "1.0.0-rc.1/archives/load.cc").write_text(source)
+
+  assert snapshots.check_snapshots(
+      tmp_path, snapshot_root, header_path, "1.0.0-rc.1"
+  ) == [
+      f"1.0.0-rc.1: archive consumer names {named} but the manifest "
+      "lists [archives/one.bin]"
+  ]
 
 
 def test_snapshot_consumer_must_use_installed_package_contract(tmp_path):
