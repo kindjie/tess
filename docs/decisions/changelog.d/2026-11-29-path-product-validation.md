@@ -8,11 +8,13 @@
   residency generation beside each sparse dependency and validates through
   the checked metadata lookups. Rematerialization restarts a chunk's content
   version, so the version alone cannot identify a page; the generation can.
-  Dense validation gains one bounds compare per dependency. Sparse
+  Dense validation gains one bounds compare per call: the set records one
+  past its largest key at capture, so a world that lacks any recorded key
+  is rejected before the walk and the walk itself stays unchecked. Sparse
   validation keeps its single directory probe per dependency and adds one
   generation compare. The generations live in a parallel vector that stays
-  empty for dense captures, so each dependency set is one vector header
-  larger and dense captures allocate nothing more.
+  empty for dense captures, so each dependency set grows by one vector
+  header and one integer, and dense captures allocate nothing more.
 - Route, portal-route and cached-segment dependencies follow the path: each
   chunk the path enters, plus the clearance chunks of a diagonal step only
   where that step crosses a chunk boundary, because a diagonal inside one
