@@ -41,8 +41,9 @@ namespace tess {
 //   mutually blocked pair stays Blocked and retries under the usual budget.
 // - Permit: a mutually blocked pair exchanges tiles this tick.
 // - PermitOnDeadlock: the pair exchanges only after both members have been
-//   blocked for `JointMoveOptions::deadlock_ticks` consecutive ticks, so
-//   ordinary passing traffic never interpenetrates.
+//   blocked for `JointMoveOptions::deadlock_ticks` consecutive ticks (capped
+//   at the retry budget by the tick drivers), so ordinary passing traffic
+//   never interpenetrates.
 /// Selects whether two mutually blocked agents may exchange tiles.
 enum class SwapPolicy : std::uint8_t {
   Forbid,
@@ -59,6 +60,14 @@ struct JointMoveOptions {
   /// pair has been mutually blocked: two long-congested agents that have only
   /// just met exchange immediately. Per-pair streak tracking is deliberately
   /// deferred until a consumer needs the stricter gate.
+  ///
+  /// The tick drivers stop counting `blocked_retries` at
+  /// `PathAgentTickOptions::max_blocked_retries`, so the joint and PIBT tick
+  /// drivers use the smaller of this value and that budget: a pair whose
+  /// members have exhausted the budget while blocked exchanges on that tick,
+  /// before `MarkUnreachable` could terminalize them, and a zero budget
+  /// admits the first mutual block as `SwapPolicy::Permit` does. The advance
+  /// helpers called directly use this value as given.
   std::uint32_t deadlock_ticks = 4;
 };
 
@@ -531,6 +540,22 @@ auto advance_path_agents_with_joint_movement(
       [](std::size_t, Coord3, Coord3) {}, accounting);
 }
 
+namespace detail {
+
+// The tick drivers count `blocked_retries` only up to the retry budget, so a
+// `deadlock_ticks` above it could never be met. An agent that has exhausted
+// its budget while blocked is deadlock evidence, so the drivers cap the
+// threshold at the budget; a zero budget admits the first mutual block.
+[[nodiscard]] constexpr auto tick_driver_swap_options(
+    JointMoveOptions options, const PathAgentTickOptions& tick) noexcept
+    -> JointMoveOptions {
+  options.deadlock_ticks =
+      std::min(options.deadlock_ticks, tick.max_blocked_retries);
+  return options;
+}
+
+}  // namespace detail
+
 // Mirrors `tick_weighted_path_agents_with_movement` with the joint advance in
 // place of the per-agent one; see that driver for the planning semantics.
 /// Advances one weighted path-agent tick with joint movement admission.
@@ -545,22 +570,13 @@ template <typename World, typename Class, std::uint32_t MaxCost,
   PathAgentTickStats stats;
   stats.tick = advance_sim_tick(state.clock);
 
-  const bool repath_needed = prepare_path_agent_processing(
-      agents, options, stats, state.flow_accounting);
-  state.routes.ensure_size(agents.size());
-  if (state.pathing_dirty || repath_needed) {
-    const auto scope =
-        state.pathing_dirty ? PathSubmitScope::All : PathSubmitScope::NeedsOnly;
-    stats.pathing = process_weighted_path_agents<World, Class, MaxCost>(
-        world, agents, runtime, options.cache_policy, graph, scope,
-        &state.routes, state.flow_accounting);
-    stats.processed_paths = true;
-    state.pathing_dirty = false;
-  }
+  detail::process_weighted_tick_paths<World, Class, MaxCost>(
+      state, world, agents, runtime, options, stats, graph);
 
   auto joint = advance_path_agents_with_joint_movement<
       World, Class, OccupancyTag, ReservationTag>(
-      world, agents, state.routes, scratch, joint_options,
+      world, agents, state.routes, scratch,
+      detail::tick_driver_swap_options(joint_options, options),
       PathAgentAdvanceOptions{options.max_steps, options.movement_dirty_mask},
       state.flow_accounting);
   stats.movement = joint.frame;

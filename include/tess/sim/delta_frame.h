@@ -621,6 +621,9 @@ class DeltaCollector {
   static constexpr std::size_t kDropped = static_cast<std::size_t>(-1);
 
  private:
+  template <typename World>
+  friend void collect_baseline(DeltaCollector&, World&, DirtyMask);
+
   static constexpr std::size_t kBarrier = static_cast<std::size_t>(-2);
 
   struct CoalesceSlot {
@@ -1015,8 +1018,9 @@ void collect_tile_deltas(DeltaCollector& collector, World& world,
 }
 
 // Full-scope baseline: emits one box record covering every chunk (dense)
-// or every resident chunk (sparse) with `dirty_mask`,
-// drops pending Dirty records (superseded), clears the mask's dirty bits
+// or every resident chunk (sparse) with `dirty_mask` and all previously
+// collected mask bits. Drops pending Dirty records (superseded), clears the
+// combined mask's dirty bits
 // (plain clears -- the baseline repaints everything, and later marks
 // simply re-dirty), and marks the pending frame as a baseline. Scoped
 // (box / chunk-set) baselines deliberately do not exist: a partial
@@ -1029,13 +1033,14 @@ void collect_baseline(DeltaCollector& collector, World& world,
   using Shape = typename World::shape_type;
   using Traits = ShapeTraits<Shape>;
   collector.note_collected_mask(dirty_mask);
+  const auto baseline_mask = collector.pending_dirty_mask_;
   collector.drop_pending_tile_state();
 
   const auto emit = [&](ChunkKey chunk_key) {
     const auto chunk = chunk_coord<Shape>(chunk_key);
     auto record = TileChunkDelta{};
     record.chunk_key = chunk_key;
-    record.dirty_mask = dirty_mask;
+    record.dirty_mask = baseline_mask;
     record.content_version = world.meta(chunk_key).content_version;
     record.bounds =
         Box3{Coord3{static_cast<std::int64_t>(chunk.x * Traits::chunk.x),
@@ -1043,7 +1048,7 @@ void collect_baseline(DeltaCollector& collector, World& world,
                     static_cast<std::int64_t>(chunk.z * Traits::chunk.z)},
              Extent3{Traits::chunk.x, Traits::chunk.y, Traits::chunk.z}};
     (void)collector.append_chunk_record(record);
-    world.clear_dirty(chunk_key, dirty_mask);
+    world.clear_dirty(chunk_key, baseline_mask);
   };
 
   if constexpr (std::is_same_v<typename World::residency_type,

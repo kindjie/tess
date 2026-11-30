@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <tess/tess.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -620,6 +621,60 @@ TEST(TessSchedule, ThrowingTaskDoesNotLatchInRun) {
   const auto stats = schedule.run_tick(clock);
   EXPECT_EQ(stats.tasks_run, 1u);
 }
+
+#if TESS_HAS_EXCEPTIONS
+TEST(TessSchedule, ThrowingFrameRetainsUnattemptedTicks) {
+  struct Scenario {
+    std::uint32_t tps;
+    std::size_t cap;
+    double delta;
+    std::uint64_t throwing_tick;
+    std::uint64_t total_ticks;
+  };
+  const std::array cases{
+      // The cap grants three ticks with one more banked and drops excess time.
+      Scenario{20, 3, 0.5, 1, 4},
+      Scenario{20, 3, 0.5, 2, 4},
+      // Seven ticks at 3 TPS round below seven when banked from zero.
+      Scenario{3, 8, 8.0 / 3.0, 1, 8},
+  };
+  for (const auto& scenario : cases) {
+    SCOPED_TRACE(scenario.tps);
+    SCOPED_TRACE(scenario.throwing_tick);
+    auto task = [&](const tess::ScheduleTaskContext& context)
+        -> tess::ScheduleTaskResult {
+      if (context.clock.tick == scenario.throwing_tick) {
+        throw std::runtime_error{"task failure"};
+      }
+      return {};
+    };
+    tess::Schedule schedule;
+    schedule.add_task(
+        {"throws", tess::SimPhase::PreUpdate, tess::Cadence::every_tick()},
+        task);
+    schedule.seal();
+    tess::SimClock clock;
+    tess::FixedStepAccumulator accumulator{scenario.tps, scenario.cap};
+
+    EXPECT_THROW(tess::run_schedule_frame(schedule, clock, accumulator,
+                                          scenario.delta, {}),
+                 std::runtime_error);
+    EXPECT_EQ(clock.tick, scenario.throwing_tick);
+    const auto remaining = scenario.total_ticks - scenario.throwing_tick;
+    EXPECT_NEAR(accumulator.accumulated_seconds(),
+                static_cast<double>(remaining) / scenario.tps, 1e-12);
+
+    const auto paused = tess::run_schedule_frame(schedule, clock, accumulator,
+                                                 0.0, {tess::SimSpeed::Paused});
+    EXPECT_EQ(paused.ticks, 0u);
+    const auto next =
+        tess::run_schedule_frame(schedule, clock, accumulator, 0.0, {});
+    EXPECT_EQ(next.ticks, remaining);
+    EXPECT_EQ(clock.tick, scenario.total_ticks);
+    EXPECT_DOUBLE_EQ(next.dropped_seconds, 0.0);
+  }
+}
+#endif
 
 TEST(TessSchedule, ThrowingTaskDoesNotPhaseShiftLaterEveryNTasks) {
   struct ThrowOnceTask {

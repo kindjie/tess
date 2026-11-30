@@ -674,4 +674,65 @@ TEST(TessJointMovement, WeightedTickDriverResolvesACorridorHeadOn) {
   }
 }
 
+TEST(TessJointMovement, TickDriverDeadlockThresholdIsCappedAtTheRetryBudget) {
+  // The tick drivers stop counting `blocked_retries` at the budget, so a
+  // `deadlock_ticks` above it must still be reachable: an agent that has
+  // exhausted its budget while blocked is deadlock evidence. A two-tile
+  // corridor with crossed goals can only resolve by a swap. Each case is
+  // {budget, policy, expected first swap tick}: the denied first tick
+  // records the block, then one retry is spent per tick until the capped
+  // threshold is met. A zero budget admits the first mutual block, and the
+  // default-budget case pins that a threshold below the budget is unchanged.
+  struct Case {
+    std::uint32_t budget;
+    tess::BlockedAgentExhaustionPolicy policy;
+    int swap_tick;
+  };
+  using Exhaustion = tess::BlockedAgentExhaustionPolicy;
+  for (const auto c : {Case{2, Exhaustion::RemainBlocked, 3},
+                       Case{2, Exhaustion::MarkUnreachable, 3},
+                       Case{0, Exhaustion::RemainBlocked, 1},
+                       Case{0, Exhaustion::MarkUnreachable, 1},
+                       Case{8, Exhaustion::RemainBlocked, 5}}) {
+    World world;
+    fill_world(world);
+    for (int x = 0; x < 32; ++x) {
+      for (int y = 0; y < 32; ++y) {
+        world.field<PassableTag>(tess::Coord3{x, y, 0}) =
+            y == 1 && (x == 1 || x == 2);
+      }
+    }
+    tess::PathAgentTickState state;
+    std::vector<tess::PathAgentState> agents(2);
+    agents[0].position = {1, 1, 0};
+    agents[1].position = {2, 1, 0};
+    for (const auto& agent : agents) {
+      world.field<OccupancyTag>(agent.position) = true;
+    }
+    tess::set_path_agent_goal(state, agents[0], {2, 1, 0});
+    tess::set_path_agent_goal(state, agents[1], {1, 1, 0});
+    tess::PathRequestRuntime runtime;
+    tess::JointMoveScratch scratch;
+    auto options = tess::PathAgentTickOptions{};
+    options.max_blocked_retries = c.budget;
+    options.blocked_exhaustion_policy = c.policy;
+
+    int swap_tick = 0;
+    for (int tick = 1; tick <= 40 && swap_tick == 0; ++tick) {
+      tess::JointMoveStats stats;
+      (void)tess::tick_weighted_path_agents_with_joint_movement<
+          World, Walker, 4u, OccupancyTag, ReservationTag>(
+          state, world, agents, runtime, scratch, options,
+          tess::JointMoveOptions{tess::SwapPolicy::PermitOnDeadlock, 4u},
+          nullptr, &stats);
+      if (stats.swaps != 0) {
+        swap_tick = tick;
+      }
+    }
+    EXPECT_EQ(swap_tick, c.swap_tick) << "budget " << c.budget;
+    EXPECT_FALSE(agents[0].has_goal) << "budget " << c.budget;
+    EXPECT_FALSE(agents[1].has_goal) << "budget " << c.budget;
+  }
+}
+
 }  // namespace

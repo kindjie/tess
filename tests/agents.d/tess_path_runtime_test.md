@@ -15,3 +15,7 @@
   interrupts the next one to prove neither a partial result nor an uninstalled
   borrowed path becomes visible, and no result-status counter remains
   published for the interrupted pass.
+- The reserve case compares path pointers before it reads a path element, so
+  a runtime that fails to rebind published results fails an assertion rather
+  than reading freed storage. `65536` nodes is simply far above the fixture's
+  default capacity, which forces the reallocation.

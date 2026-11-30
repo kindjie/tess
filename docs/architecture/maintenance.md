@@ -187,6 +187,9 @@ explicit flush, and checked shutdown against only stable spellings.
 Queued backends allocate their pointer ring only during construction. A task
 must outlive its scheduler or a completed `flush()`. Destroying a scheduler
 with pending tasks drops the non-owning pointers without executing them.
+`has_pending()` includes queued tasks and the task claimed by a drain
+until it completes or throws. Claiming publishes the running state under
+the same lock that removes the task from the queue.
 Capacity exhaustion returns false; the authoritative dirty signal must remain
 set so the caller can retry. Tasks inspect content versions or dirty masks,
 clear only the state they actually rebuilt, and may schedule follow-up work
@@ -207,7 +210,9 @@ completes before publication or is rejected. Scheduling and draining are
 rejected before sealing, and post-seal registration is rejected. The registry
 stores non-owning pointers, so registered tasks must outlive the scheduler or
 a completed `flush()`. Destroying the scheduler drops pending bits without
-executing tasks. Allocation-sensitive callers must warm every producer and
+executing tasks. `has_pending()` includes outstanding tasks in a word
+claimed by the drain, including the one currently executing.
+Allocation-sensitive callers must warm every producer and
 drain thread with a successful schedule or task execution before entering the
 measured or allocation-prohibited region; `seal()` warms no thread. A thrown
 task consumes only its own claimed bit; other claimed or concurrently scheduled
@@ -242,12 +247,12 @@ rule therefore keeps dirty-bit experimental. FIFO and queued coalescing remain
 experimental comparison machinery for the same reason.
 
 The stable adapter defaults to the measured immediate implementation. No
-measured implementation body, adapter body, MNT-3 campaign configuration,
+measured implementation body, adapter body, promotion-campaign configuration,
 compiler or benchmark flag, benchmark, or fixture changed during graduation,
 so the campaign remains representative. The generic paired-sentinel source map
 now identifies the stable alias directory as requiring the dedicated campaign;
-that CI metadata was not an MNT-3 measurement input. No scheduler is embedded
-in world storage, world construction is unchanged, and exact events and
-authoritative simulation paths remain outside maintenance. See the
+that CI metadata was not a promotion-campaign measurement input. No scheduler
+is embedded in world storage, world construction is unchanged, and exact
+events and authoritative simulation paths remain outside maintenance. See the
 optimization log and design-decision history for the retained measurements and
 authority decision.

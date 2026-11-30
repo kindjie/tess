@@ -153,7 +153,8 @@ out-of-bounds input.
 subset of a bounded shape, so a world spanning trillions of chunks costs only
 its residency budget rather than `chunk_count` pages. It is constructed with a
 `tess::ResidencyConfig{byte_budget}`; the resident capacity is
-`byte_budget / page_byte_size` (at least one chunk). These byte counts cover
+`byte_budget / page_byte_size`, clamped between one page and the world's
+chunk count. These byte counts cover
 Tess-owned inline page storage, not dynamic storage or referenced objects a
 field value manages. Construction allocates the fixed slot pool and directory
 once and never reallocates them.
@@ -182,10 +183,23 @@ sparse_world.chunk(tess::ChunkKey{0})
 - `touch(key)` refreshes recency; `evict(key)` releases a chunk immediately.
 - `is_resident(key)` distinguishes a resident chunk from a `Missing` one;
   `contains(key)` reports only in-bounds-ness. Both differ from out-of-bounds.
-- Unchecked `chunk`/`meta` accessors require residency; `try_chunk`/`try_meta`
-  and `try_field` return `nullptr` for a non-resident (or out-of-bounds) chunk.
-  Residency-tolerant path readers use these accessors to apply their selected
-  missing-chunk policy.
+- Every accessor that turns a chunk key or coordinate into storage requires
+  residency: `chunk`, `meta`, `field`, `field_span`, the mask readers
+  (`dirty_mask`, `active_mask`, `dirty_bounds`, `chunk_activity`,
+  `active_category_count`, `observe_dirty`), and the per-key `mark_*` and
+  `clear_*` mutators. That precondition is checked in every build, with
+  assertions on or off: reaching one of them with a chunk that is not
+  resident stops the process with a diagnostic instead of indexing storage.
+  The check is one compare on the slot the directory lookup already
+  returned. Coordinate bounds on `resolve` and `field` remain a debug
+  assertion.
+- `try_chunk`/`try_meta` and `try_field` return `nullptr` for a non-resident
+  (or out-of-bounds) chunk, and `is_resident`, `resident_slot`, and
+  `resident_ref` report absence without stopping. They are the way to ask. A
+  key or coordinate held across `ensure_resident` or `evict` may have lost
+  its chunk, so code that stores one must ask again before using an
+  unchecked accessor. Residency-tolerant path readers use the checked
+  accessors to apply their selected missing-chunk policy.
 
 Eviction and rematerialization are generation-safe. Each residency assigns a
 world-monotonic generation that is never reused, so a `ResidencyHandle` taken
@@ -197,7 +211,8 @@ ended. `residency_generation(key)` returns an invalid
 
 `resident_chunk_keys()` enumerates exactly the resident set, and the
 dirty- and active-mask queries and `mark_*` helpers behave identically to the dense world
-but iterate only resident chunks. No accessor or query scans `0..chunk_count`,
+for resident chunks; the collecting queries iterate only resident chunks.
+No accessor or query scans `0..chunk_count`,
 preserving the "no hidden full-world scans" invariant at sparse scale. The
 directory uses a direct key-to-slot array when the residency capacity covers
 the bounded world's complete chunk key space. Larger key spaces use a
@@ -236,6 +251,15 @@ reference does not contain the complete dirty/active state. Dirty masks, active
 masks, and dirty bounds must be read through the world accessors and mutated
 through its `mark_*`, `clear_*`, and observation APIs. Keeping those hot-scan
 columns out of `ChunkMeta` avoids pulling cold counters into bulk queries.
+
+Of the `ChunkMeta` members, only `entity_count` is caller-owned.
+`content_version` and `topology_version` are freshness authorities that the
+world advances through its `mark_*` functions. Distance-field products and
+route caches compare a retained `content_version` stamp by equality, and
+movement commit can compare either version. Never assign either one, and
+never assign a whole saved `ChunkMeta` back: restoring an older version can
+make stale cached data validate as fresh when it matches the stamp a consumer
+retained.
 
 `DirtyMask` and `ActiveMask` are explicit 32-bit bit sets. `mark_dirty` unions
 dirty bounds and increments the content version; `clear_dirty` clears selected

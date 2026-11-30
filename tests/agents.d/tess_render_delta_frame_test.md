@@ -9,3 +9,5 @@
   overlays remain valid after `NeedsOnly` invalidates runtime tickets and for
   queue-produced routes; pairing, route coverage, and selected indices are
   asserted preconditions.
+- The mixed-mask baseline test consumes the first mask's dirty mark before
+  collecting the baseline, when the pending frame is its only record.

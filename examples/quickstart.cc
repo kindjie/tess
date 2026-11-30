@@ -1,12 +1,10 @@
-#include <tess/core/config.h>
-
-#include <exception>
-
 // [readme-astar]
+#include <tess/core/config.h>
 #include <tess/io.h>
 #include <tess/pathfinding.h>
 
 #include <cstdint>
+#include <exception>
 #include <iostream>
 
 // 1. Define a 4x4 2D grid and the data stored for each tile.
@@ -36,8 +34,8 @@ auto run_example() -> int {
   std::cout << "cost: " << result.cost << '\n';
   return 0;
 }
-// [readme-astar]
 
+// 5. When exceptions are enabled, report anything thrown at one boundary.
 int main() {
 #if TESS_HAS_EXCEPTIONS
   try {
@@ -50,3 +48,4 @@ int main() {
   return run_example();
 #endif
 }
+// [readme-astar]

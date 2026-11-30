@@ -7,3 +7,7 @@
   reference invalidation. Non-Found results remain whole-world-sensitive;
   oversized individual footprints are skipped, while aggregate dependency-cap
   breaches invalidate the cache like other caps.
+- The larger-world case reuses one cache across two worlds, which the cache
+  documents as unsupported. It pins only that revalidation retires the
+  foreign entry without reading metadata the smaller world lacks. The goal
+  is chosen inside both worlds so the request itself stays valid.

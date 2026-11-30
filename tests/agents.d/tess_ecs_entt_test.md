@@ -8,3 +8,8 @@
   packing while `AgentId`-ordered outcomes and statistics remain identical.
   The terminal-lifecycle fixture explicitly selects the compatibility
   exhaustion policy; honest retry exhaustion remains the library default.
+- The `SparseSim` cases pin lifecycle intents against a sparse world whose
+  one-chunk budget evicts the agent's chunk: the intent must succeed, leave
+  residency alone, and mark nothing in the resident chunk. An unguarded
+  write at the stored tile stops the process in the sparse accessor, which
+  is how these cases fail; they do not detect stray writes by themselves.

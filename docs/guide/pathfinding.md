@@ -170,7 +170,9 @@ const auto nearest = tess::nearest_target<World, PassableTag>(
     Routing itself is optimal per agent — a route is planned without
     reference to where other agents are. Contention is resolved at *move*
     time instead, by two shipped tiers. Joint movement admits a tick's
-    moves together so agents never stack, and by default
+    moves together so agents never stack (on a sparse world, as long as
+    occupancy is restored for a chunk that was evicted under an agent;
+    see the [ECS note](../architecture/ecs.md#sparse-residency)), and by default
     (`SwapPolicy::Forbid`) a mutually blocked pair stays blocked rather than exchanging
     tiles; `Permit` and `PermitOnDeadlock` relax that deliberately. The
     opt-in PIBT tier additionally lets a blocked agent yield *off* its

@@ -15,7 +15,11 @@ description: >-
 `tess` is a header-only C++20 library for bounded grid storage,
 topology-aware pathfinding, and deterministic simulation updates. It supplies
 the spatial substrate while leaving rendering, physics, and entity ownership
-to your application.
+to your application. Determinism here means that queued-operation results
+match for identical inputs, serially or on any worker count, when the
+operation kernels are deterministic and operation-local; the
+[integration policy](integration-policy.md#determinism-across-thread-counts)
+gives its scope.
 
 This site documents the `v1.0.0` release. The 1.x release line preserves
 the documented stable source API. See [support and compatibility](support.md)
@@ -108,15 +112,18 @@ for the stability policy and the [roadmap](roadmap.md) for future work.
 
 ## A complete path query
 
-The core of a complete world-shape, field-schema, and A* example (compiled and
-run in CI):
+A complete program with a world shape, a field schema, and an A* query. It is
+`examples/quickstart.cc`, compiled and run in CI; save it as `main.cc` to build
+it yourself:
 
 <!-- tess-snippet: readme-astar source=examples/quickstart.cc -->
 ```cpp
+#include <tess/core/config.h>
 #include <tess/io.h>
 #include <tess/pathfinding.h>
 
 #include <cstdint>
+#include <exception>
 #include <iostream>
 
 // 1. Define a 4x4 2D grid and the data stored for each tile.
@@ -146,6 +153,20 @@ auto run_example() -> int {
   std::cout << "cost: " << result.cost << '\n';
   return 0;
 }
+
+// 5. When exceptions are enabled, report anything thrown at one boundary.
+int main() {
+#if TESS_HAS_EXCEPTIONS
+  try {
+    return run_example();
+  } catch (const std::exception& error) {
+    std::cerr << "quickstart failed: " << error.what() << "\n";
+    return 1;
+  }
+#else
+  return run_example();
+#endif
+}
 ```
 <!-- /tess-snippet -->
 
@@ -158,8 +179,35 @@ cost: 3
 ```
 <!-- /tess-output -->
 
-Add it to your build with one CMake `FetchContent` block or an installed
-package — see [Installation](packaging.md).
+### Build and run it
+
+In a POSIX shell, with the release's portable header archive and a supported
+C++20 compiler invoked as `c++` (verify the download against `SHA256SUMS` as
+[Installation](packaging.md) shows):
+
+```sh
+curl -LO https://github.com/kindjie/tess/releases/download/v1.0.0/tess-1.0.0-headers.tar.gz
+tar -xzf tess-1.0.0-headers.tar.gz
+c++ -std=c++20 -Itess-1.0.0/include main.cc -o quickstart
+./quickstart
+```
+
+Or from a clone of the repository (`git clone
+https://github.com/kindjie/tess.git`, then `cd tess`), with CMake 3.25 or newer,
+no downloads, and a single-config generator such as Ninja or Unix Makefiles:
+
+```sh
+cmake --preset examples
+cmake --build --preset examples --target tess_quickstart
+./build/examples/examples/tess_quickstart
+```
+
+A multi-config generator (Visual Studio, Ninja Multi-Config) builds the same
+target but places the executable in a per-configuration subdirectory, so the
+last line does not apply there.
+
+To add tess to an existing build, use one CMake `FetchContent` block or an
+installed package — see [Installation](packaging.md).
 
 ## Choose the smallest surface
 
@@ -175,8 +223,8 @@ compile definitions.
 ## Who is tess for?
 
 - **Game and colony-sim developers** — construction edits invalidate
-  routes mid-tick, many agents replan around the change, and the whole
-  loop stays deterministic. Start with the
+  routes mid-tick, many agents replan around the change, and queued edits
+  resolve identically on any worker count. Start with the
   [tutorial](getting-started.md) and `examples/colony_2d.cc`.
 - **Engine integrators** — a substrate that owns execution, not your
   loop: versioned [DeltaFrames](architecture/simulation.md) feed your
@@ -188,6 +236,35 @@ compile definitions.
   run the same loop with no renderer at all; see
   [use cases](use-cases.md) and the machine-adoption recipe in
   [for agents](for-agents.md).
+
+## When to use tess, and when not
+
+Use tess when:
+
+- your world is a bounded 2D or 3D tile grid (orthogonal or diagonal, or a 2D
+  axial-hex grid) and you want its storage, routing, and change tracking in a
+  C++20 library while your application keeps the loop, entities, and
+  presentation;
+- many agents replan around edits, and you want reusable path work (route
+  caches, batches, distance fields) and versioned change sets for a renderer;
+- the world is too large to keep resident and fits a fixed memory budget,
+  within the [limits of sparse residency](guide/residency.md); or
+- you need queued edits whose results do not depend on worker count, given
+  deterministic, operation-local kernels (see the
+  [determinism policy](integration-policy.md#determinism-across-thread-counts)).
+
+Look elsewhere when you need:
+
+- a navigation mesh, continuous-space planning, velocity-obstacle steering,
+  formation control, or globally optimal multi-agent plans;
+- a renderer, physics engine, or entity-component system (tess adapts to EnTT,
+  Flecs, or your own ECS, but is not one);
+- identical results across machines, compilers, or standard libraries;
+- a prebuilt tess library or a stable ABI: the 1.x promise is source
+  compatibility, and every translation unit must be rebuilt with one tess
+  version and one configuration; or
+- a compiler older than C++20, or installation from the Conan Center or vcpkg
+  registries, where tess is not published yet.
 
 ## Where next
 
@@ -206,8 +283,9 @@ compile definitions.
 
     ---
 
-    Connected learning paths for basic routing, colony composition, strategy
-    selection, and congestion pricing.
+    Connected learning paths for basic routing, flow field steering, colony
+    composition and diagnostics, sparse streaming, strategy selection, and
+    congestion pricing.
 
     [:octicons-arrow-right-24: Explore tutorials](tutorials.md)
 

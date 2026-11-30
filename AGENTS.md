@@ -1,12 +1,12 @@
 # AGENTS.md
 
-This repository is intended to be public. Do not add personally identifying,
-private, credential-like, or machine-local information to tracked files.
+This repository is public. Do not add personally identifying, private,
+credential-like, or machine-local information to tracked files.
 
 ## Repository Visibility
 
-This repository may start private and become public later. Treat all tracked
-content as public from the first commit.
+Treat all tracked content as public from the first commit, including history
+on branches that are never merged.
 
 Agent runtime context is not repository documentation. Never copy user identity,
 local machine paths, private config locations, credentials, account details, or

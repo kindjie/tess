@@ -339,8 +339,17 @@ class ChunkView {
   using meta_type = std::conditional_t<std::is_const_v<world_type>,
                                        const ChunkMeta, ChunkMeta>;
 
+  /**
+   * Binds the page and metadata for `key`.
+   *
+   * On an always-resident world this is the unchecked lookup. On any other
+   * residency model the key is resolved with the world's checked lookup and
+   * a key that is not resident fails fast with a diagnostic in every build:
+   * a domain is a snapshot of keys, and evicting one of its chunks expires
+   * the snapshot.
+   */
   constexpr ChunkView(world_type& world, ChunkKey key) noexcept
-      : page_(&world.chunk(key)),
+      : page_(checked_page(world, key)),
         meta_(&world.meta(key)),
         key_(key),
         coord_(chunk_coord<shape_type>(key)),
@@ -460,6 +469,21 @@ class ChunkView {
   }
 
  private:
+  [[nodiscard]] static constexpr auto checked_page(world_type& world,
+                                                   ChunkKey key) noexcept
+      -> page_type* {
+    if constexpr (std::is_same_v<typename mutable_world_type::residency_type,
+                                 AlwaysResident>) {
+      return &world.chunk(key);
+    } else {
+      auto* page = world.try_chunk(key);
+      if (page == nullptr) [[unlikely]] {
+        detail::fail_fast("block chunk view requires a resident chunk");
+      }
+      return page;
+    }
+  }
+
   [[nodiscard]] static constexpr auto chunk_bounds(ChunkCoord3 coord) noexcept
       -> Box3 {
     const auto chunk = ShapeTraits<shape_type>::chunk;
@@ -628,11 +652,6 @@ constexpr void for_each_chunk_policy_view(World& world, ChunkDomain domain,
     // callback that only accepts ReadOnly, even though that callback is valid
     // whenever the runtime policy selects ReadOnly and this branch is not
     // reached.
-    //
-    // It was `assert(false)` plus a bare std::abort(). That honoured
-    // NDEBUG but not TESS_ENABLE_ASSERTS, so a consumer following
-    // docs/integration-policy.md got no check at all, and the abort
-    // carried no message. fail_fast always checks and always says why.
     fail_fast("callback cannot accept the selected block policy view");
   }
 }
@@ -640,10 +659,11 @@ constexpr void for_each_chunk_policy_view(World& world, ChunkDomain domain,
 }  // namespace detail
 
 template <typename World, typename Fn>
-/** Invokes a callback for every chunk using a runtime-selected policy. */
+/** Invokes a callback for every chunk using a runtime-selected policy.
+ *  Invalid policies and incompatible callbacks fail fast with a diagnostic.
+ */
 constexpr void for_each_chunk(World& world, ChunkDomain domain,
                               WritePolicy policy, Fn&& fn) {
-  assert(is_valid_write_policy(policy));
   switch (policy) {
     case WritePolicy::ReadOnly:
       detail::for_each_chunk_policy_view<WritePolicy::ReadOnly>(
@@ -662,7 +682,7 @@ constexpr void for_each_chunk(World& world, ChunkDomain domain,
           world, domain, std::forward<Fn>(fn));
       return;
   }
-  std::abort();
+  detail::fail_fast("invalid WritePolicy");
 }
 
 }  // namespace tess

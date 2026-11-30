@@ -138,7 +138,7 @@ void clear_render_delta_dirty(World& world, DirtyMask dirty_mask) noexcept {
     }
   } else {
     // Only resident chunks can carry dirty state; clear_dirty on a non-resident
-    // key would assert.
+    // key would stop the process.
     for (const auto chunk_key : world.resident_chunk_keys()) {
       world.clear_dirty(chunk_key, dirty_mask);
     }

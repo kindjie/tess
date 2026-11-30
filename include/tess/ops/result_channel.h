@@ -139,7 +139,7 @@ class ResultChannel {
   }
 
   // Visits every completed, not-yet-drained slot in handle (== enqueue)
-  // order as visit(OpHandle, const OpCompletion&, const T* value); `value`
+  // order as visit(OpHandle, OpCompletion&, T* value); `value`
   // is null for Failed slots -- failures deliver reasons, not values. The
   // references are valid only until the visitor mutates this channel's
   // storage or lifecycle. Visited slots are marked drained (drain-once);
@@ -164,9 +164,9 @@ class ResultChannel {
       // slot so the caller can retry it. Do not retain a slot reference across
       // the visitor because it may reallocate or clear the channel.
       slots_[index].drained = true;
-      constexpr auto no_throw_visitor =
-          std::is_nothrow_invocable_v<Visitor&, OpHandle, const OpCompletion&,
-                                      const T*>;
+      constexpr auto no_throw_visitor = noexcept(visit(
+          OpHandle{static_cast<std::uint64_t>(index)}, slots_[index].completion,
+          has_value ? &slots_[index].value : nullptr));
       const auto visit_slot = [&]() noexcept(no_throw_visitor) {
         visit(OpHandle{static_cast<std::uint64_t>(index)},
               slots_[index].completion,

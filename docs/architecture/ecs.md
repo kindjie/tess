@@ -65,8 +65,10 @@ lifecycle.
   already mapped to a different entity or a null entity -- uniqueness is
   structural),
   `erase(tile)` (returns the erased handle; backward-shift deletion, no
-  tombstones), `move(from, to, entity)` (the movement-commit hot path,
-  debug-asserted, never rehashes), `entity_at(tile)`, `size`, and
+  tombstones), `move(from, to, entity)` (the movement-commit hot path, which
+  never rehashes and fails fast if the source lacks the expected non-null
+  entity; destination preconditions are checked with `TESS_ENABLE_ASSERTS`),
+  `entity_at(tile)`, `size`, and
   `clear`. Steady state performs no allocation; growth beyond the
   reserved capacity rehashes as a setup-time event. Box/radius queries
   and per-chunk buckets are outside this index's scope: an
@@ -202,18 +204,52 @@ Flecs-specific constraints are explicit:
   the ECS, world occupancy, or `next_agent_id`. An allocation failure at that
   boundary therefore leaves every authoritative store unchanged.
 
+## Sparse Residency
+
+The EnTT and Flecs lifecycle intents accept a `SparseResidentWorld`, where
+`ensure_resident` evicts the least-recently-used chunk when the budget is
+full. That can be the chunk under an on-board agent, and it is not a caller
+error. The intents never change residency themselves, because materializing
+a chunk could evict another one.
+
+- Claiming a tile needs its storage. `spawn_*_path_agent`,
+  `place_*_path_agent`, and the destination of `teleport_*_path_agent`
+  refuse a tile whose chunk is not resident, without mutation and without a
+  delta record. Make the chunk resident first.
+- Releasing a tile does not. `despawn_*_path_agent`, `park_*_path_agent`,
+  and the source of `teleport_*_path_agent` succeed when the agent's chunk
+  has been evicted: the index entry is erased or moved, the entity and its
+  components are updated, and the delta is recorded as usual. The occupancy
+  write and the dirty mark for the absent chunk are skipped, because the
+  claim ended with the evicted page.
+- A rematerialized page starts unoccupied. The occupancy index still maps
+  an on-board agent whose chunk was evicted, but the library does not write
+  its occupancy bit back, so the field mirror below holds only for resident
+  chunks. An application that keeps agents on board across eviction of
+  their chunk must set those occupancy bits again after rematerializing it,
+  or keep agent chunks resident. Until it does, movement validation sees
+  the tile as free and can admit a second agent onto it; the index then
+  holds two entries for one tile, and a later move from that tile stops
+  the process with a `TileOccupancyIndex::move` diagnostic.
+
 ## Invariants
 
 - Index/position sync: after any pipeline entry point returns,
   `index.entity_at(agent.position)` is the agent's handle for every
-  on-board agent in the batch.
+  on-board agent in the batch. On a sparse world this holds while the
+  occupancy field mirrors the index (see Sparse Residency).
 - One-directional field mirror: a tile mapped in the index implies the
-  occupancy field is set. The converse is a consumer-side property only
+  occupancy field is set, for every tile whose chunk has stayed resident
+  since it was claimed (see Sparse Residency). The converse is a
+  consumer-side property only
   -- games may set occupancy from non-agent sources the index never
   sees.
 - Occupancy uniqueness is structural: `insert` refuses occupied tiles
   and `commit_movement_intent` rejects occupied destinations, so the
-  index stays injective without advisory checks.
+  index stays injective without advisory checks. The rejection reads the
+  occupancy field, so on a sparse world it depends on the same mirror:
+  a rematerialized chunk whose occupancy bits were not restored does not
+  reject.
 - Exactly-once application: `apply_path_agent_results` runs only inside
   the dirty-gated processing step. Sinks mirror state and never re-read
   results.

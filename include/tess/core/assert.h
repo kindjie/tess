@@ -10,6 +10,9 @@
 // - Checked entry points (try_resolve, try_field, plan validation) stay the
 //   runtime-validated API and never assert on bad input.
 // - Unchecked hot accessors keep noexcept and assert their preconditions.
+//   Sparse residency is the exception: the sparse world's unchecked
+//   accessors check it in every build and stop the process, because the
+//   alternative is indexing storage with no slot.
 // - Asserts are enabled when TESS_ENABLE_ASSERTS is defined non-zero, and
 //   default to on exactly when NDEBUG is absent. Release and bench builds
 //   define NDEBUG, so asserts have zero cost there.

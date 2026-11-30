@@ -37,9 +37,13 @@ action →](https://tess.owx.dev/pathfinding-strategy-comparison/)
 - **[Reusable path work][strategy-comparison]** — share exact route caches,
   batches, and distance fields across repeated queries and groups of agents.
 - **[Small or very large worlds][residency-guide]** — keep every chunk in
-  memory or load chunks on demand within a fixed memory budget.
+  memory or materialize chunks on demand within a fixed memory budget.
 - **[Deterministic simulation][simulation-concepts]** — queue changes,
   schedule systems, move agents, and resolve conflicts in a repeatable order.
+  Queued-operation results match for identical inputs, serially or on any
+  worker count, when the operation kernels are deterministic and
+  operation-local; the [determinism policy][determinism-policy] gives the
+  scope.
 - **[Spatial data and persistence][concepts]** — store typed tile fields, run
   [spatial queries][query-concepts], and save
   [versioned world archives][persistence-concepts].
@@ -54,6 +58,7 @@ action →](https://tess.owx.dev/pathfinding-strategy-comparison/)
 [strategy-comparison]: https://tess.owx.dev/pathfinding-strategy-comparison/
 [residency-guide]: https://tess.owx.dev/guide/residency/
 [simulation-concepts]: https://tess.owx.dev/architecture/simulation/
+[determinism-policy]: https://tess.owx.dev/integration-policy/#determinism-across-thread-counts
 [concepts]: https://tess.owx.dev/architecture/
 [query-concepts]: https://tess.owx.dev/architecture/query/
 [persistence-concepts]: https://tess.owx.dev/architecture/persistence/
@@ -61,19 +66,49 @@ action →](https://tess.owx.dev/pathfinding-strategy-comparison/)
 [presentation-guide]: https://tess.owx.dev/guide/presentation/
 [diagnostics-guide]: https://tess.owx.dev/guide/diagnostics/
 
+## When to use tess, and when not
+
+Use tess when:
+
+- your world is a bounded 2D or 3D tile grid (orthogonal or diagonal, or a 2D
+  axial-hex grid) and you want its storage, routing, and change tracking in a
+  C++20 library while your application keeps the loop, entities, and
+  presentation;
+- many agents replan around edits, and you want reusable path work (route
+  caches, batches, distance fields) and versioned change sets for a renderer;
+- the world is too large to keep resident and fits a fixed memory budget,
+  within the [limits of sparse residency][residency-guide]; or
+- you need queued edits whose results do not depend on worker count, given
+  deterministic, operation-local kernels (see the
+  [determinism policy][determinism-policy]).
+
+Look elsewhere when you need:
+
+- a navigation mesh, continuous-space planning, velocity-obstacle steering,
+  formation control, or globally optimal multi-agent plans;
+- a renderer, physics engine, or entity-component system (tess adapts to EnTT,
+  Flecs, or your own ECS, but is not one);
+- identical results across machines, compilers, or standard libraries;
+- a prebuilt tess library or a stable ABI: the 1.x promise is source
+  compatibility, and every translation unit must be rebuilt with one tess
+  version and one configuration; or
+- a compiler older than C++20, or installation from the Conan Center or vcpkg
+  registries, where tess is not published yet.
+
 ## Start with A*
 
-After including `<tess/pathfinding.h>` and the optional stream helpers in
-`<tess/io.h>`, define a small world, open its tiles, and inspect the result
-of an A* query. This excerpt comes from a complete example that is compiled
-and run in CI:
+This complete program defines a small world, opens its tiles, and prints the
+result of an A* query. It is [`examples/quickstart.cc`](examples/quickstart.cc),
+compiled and run in CI; save it as `main.cc` to build it yourself:
 
 <!-- tess-snippet: readme-astar source=examples/quickstart.cc -->
 ```cpp
+#include <tess/core/config.h>
 #include <tess/io.h>
 #include <tess/pathfinding.h>
 
 #include <cstdint>
+#include <exception>
 #include <iostream>
 
 // 1. Define a 4x4 2D grid and the data stored for each tile.
@@ -103,6 +138,20 @@ auto run_example() -> int {
   std::cout << "cost: " << result.cost << '\n';
   return 0;
 }
+
+// 5. When exceptions are enabled, report anything thrown at one boundary.
+int main() {
+#if TESS_HAS_EXCEPTIONS
+  try {
+    return run_example();
+  } catch (const std::exception& error) {
+    std::cerr << "quickstart failed: " << error.what() << "\n";
+    return 1;
+  }
+#else
+  return run_example();
+#endif
+}
 ```
 <!-- /tess-snippet -->
 
@@ -116,25 +165,53 @@ cost: 3
 <!-- /tess-output -->
 
 `result.path` is a read-only view of `tess::Coord3` values. It borrows the
-scratch storage and remains valid only until that scratch is reused. The
-[complete quickstart](examples/quickstart.cc) includes the executable error
-boundary; the
-[getting-started tutorial](https://tess.owx.dev/getting-started/) builds from
-shapes and schemas through the schedule loop and render bridge.
+scratch storage and remains valid only until that scratch is reused.
+
+### Build and run it
+
+In a POSIX shell, with the release's portable header archive and a supported
+C++20 compiler invoked as `c++` (verify the download against `SHA256SUMS` as
+the [installation guide](https://tess.owx.dev/packaging/) shows):
+
+```sh
+curl -LO https://github.com/kindjie/tess/releases/download/v1.0.0/tess-1.0.0-headers.tar.gz
+tar -xzf tess-1.0.0-headers.tar.gz
+c++ -std=c++20 -Itess-1.0.0/include main.cc -o quickstart
+./quickstart
+```
+
+Or from a clone of this repository (`git clone
+https://github.com/kindjie/tess.git`, then `cd tess`), with CMake 3.25 or newer,
+no downloads, and a single-config generator such as Ninja or Unix Makefiles:
+
+```sh
+cmake --preset examples
+cmake --build --preset examples --target tess_quickstart
+./build/examples/examples/tess_quickstart
+```
+
+A multi-config generator (Visual Studio, Ninja Multi-Config) builds the same
+target but places the executable in a per-configuration subdirectory, so the
+last line does not apply there.
+
+The [getting-started tutorial](https://tess.owx.dev/getting-started/) builds
+from shapes and schemas through the schedule loop and render bridge.
 
 ## Use in your project
 
-tess is header-only and requires a C++20 compiler. Choose the integration that
-fits your project.
+tess is header-only and requires a C++20 compiler. Release evidence builds and
+runs it with GCC 12, Clang 16, AppleClang from Xcode 16.0, MSVC 19.44, and
+CMake 3.25.3 as floors, and with current versions; the
+[toolchain floors](https://tess.owx.dev/support/#toolchain-floors) list the
+exact cells. Choose the integration that fits your project.
 
-- **Portable archive:** For releases that provide one, download the `.zip` or
-  `.tar.gz`, extract it anywhere, and add its `include` directory to your
-  compiler search path.
+- **Portable archive:** Download the release's `.zip` or `.tar.gz`, extract
+  it anywhere, and add its `include` directory to your compiler search path.
 - **CMake:** Pin tess with `FetchContent`, vendor it with `add_subdirectory`,
   or use an installed copy with `find_package`; then link `tess::tess`.
 - **Package managers:** The repository includes a Conan 2 recipe and a vcpkg
-  overlay for local use. Publication in their central registries is planned
-  after 1.0.
+  overlay for local use. Neither has been submitted to its central registry;
+  the [roadmap](https://tess.owx.dev/roadmap/#open-after-10) tracks that.
 
 The [installation guide](https://tess.owx.dev/packaging/) has the exact
 commands and archive verification steps.
@@ -151,11 +228,13 @@ Representative single-threaded medians on an Apple M3 Max (Apple Clang
 21.0.0, Release, 15 repetitions, commit `6b0f3c22cb66`):
 
 - Open 512x512 A*, corner to corner: 2.21 us.
-- Clean tick for 100 agents with retained routes: 354 ns.
+- Warm tick for 100 agents with retained routes, including a per-agent route
+  reset: 354 ns.
 - Weighted batch of 100 near-goal requests on a 512x512 grid: 53.6 us.
 
 The [performance page](https://tess.owx.dev/performance/) records the
-measurement conditions, calibrated CI ceilings, and trend snapshots.
+measurement conditions, which CI timing checks gate and which only report, and
+trend snapshots.
 
 ## Learn more
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -44,6 +45,10 @@ struct FixedStepFrame {
   // simulation is running behind real time.
   double dropped_seconds = 0.0;
 };
+
+namespace detail {
+struct FixedStepAccumulatorAccess;
+}  // namespace detail
 
 /// Converts real-time deltas into bounded, deterministic fixed-tick grants.
 ///
@@ -113,6 +118,25 @@ class FixedStepAccumulator {
   }
 
  private:
+  friend struct detail::FixedStepAccumulatorAccess;
+
+  void restore_unattempted_ticks(std::size_t ticks) noexcept {
+    if (ticks == 0) {
+      return;
+    }
+    const auto step = 1.0 / static_cast<double>(base_tps_);
+    const auto restored = static_cast<double>(ticks);
+    const auto minimum_ticks =
+        std::floor(accumulated_seconds_ / step) + restored;
+    accumulated_seconds_ = std::fma(restored, step, accumulated_seconds_);
+    if (accumulated_seconds_ / step < minimum_ticks) {
+      // The successor of the rounded boundary is at least the exact product.
+      // Dividing it by step cannot round below the required tick count.
+      accumulated_seconds_ = std::nextafter(
+          minimum_ticks * step, std::numeric_limits<double>::infinity());
+    }
+  }
+
   [[nodiscard]] static constexpr auto speed_multiplier(SimSpeed speed) noexcept
       -> double {
     switch (speed) {
@@ -140,6 +164,17 @@ class FixedStepAccumulator {
   std::size_t max_ticks_per_frame_ = 0;
   double accumulated_seconds_ = 0.0;
 };
+
+namespace detail {
+
+struct FixedStepAccumulatorAccess {
+  static void restore_unattempted_ticks(FixedStepAccumulator& accumulator,
+                                        std::size_t ticks) noexcept {
+    accumulator.restore_unattempted_ticks(ticks);
+  }
+};
+
+}  // namespace detail
 
 /// Returns the integral multiplier represented by `speed`.
 [[nodiscard]] constexpr auto sim_speed_multiplier(SimSpeed speed) noexcept

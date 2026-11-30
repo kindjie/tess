@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -118,6 +119,21 @@ TEST(TessResidency, TinyBudgetClampsCapacityToOneWithoutUb) {
   EXPECT_EQ(world.resident_count(), 1u);
   EXPECT_TRUE(world.is_resident(tess::ChunkKey{1}));
   EXPECT_FALSE(world.is_resident(tess::ChunkKey{0}));
+}
+
+TEST(TessResidency, OversizedBudgetClampsCapacityToChunkCount) {
+  for (const auto budget :
+       {20 * page_bytes<Small>(), std::numeric_limits<std::size_t>::max()}) {
+    Sparse<Small> world{tess::ResidencyConfig{budget}};
+    ASSERT_EQ(world.capacity(), Sparse<Small>::chunk_count);
+    EXPECT_EQ(world.byte_budget(), budget);
+    EXPECT_EQ(world.resident_count(), 0u);
+
+    for (std::uint64_t chunk = 0; chunk < Sparse<Small>::chunk_count; ++chunk) {
+      world.ensure_resident(tess::ChunkKey{chunk});
+    }
+    EXPECT_EQ(world.resident_count(), Sparse<Small>::chunk_count);
+  }
 }
 
 TEST(TessResidency, EnsureResidentValueInitializesChunkAndReportsResidency) {

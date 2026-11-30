@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <tess/core/tag_identity.h>
 
 #include <cstdint>
 
@@ -12,6 +13,8 @@ static_assert(!tess::has_exceptions);
 namespace {
 
 namespace contract = tess_test::contract;
+
+struct DistinctTag {};
 
 // These tests exist for what they LINK as much as what they assert:
 // the probe translation units each include the whole public header set
@@ -27,6 +30,8 @@ TEST(TessConsumerContract, TagIdentityIsStableAcrossTranslationUnits) {
   // test, and corrupting for anything using it as a cache key.
   EXPECT_EQ(contract::tag_identity_forward(), contract::tag_identity_reverse());
   EXPECT_NE(contract::tag_identity_forward(), 0u);
+  EXPECT_NE(contract::tag_identity_forward(),
+            tess::detail::tag_identity<DistinctTag>());
 }
 
 TEST(TessConsumerContract, WorldStampIsStableAcrossTranslationUnits) {

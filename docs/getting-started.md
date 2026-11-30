@@ -11,8 +11,12 @@ This tutorial climbs the `tess` concept ladder in the order the pieces
 compose: shapes, schemas, worlds, writes, pathfinding, topology, the
 schedule loop, and the render bridge. Each stage links the maintained
 architecture note and a runnable example. Every example is a
-self-checking binary built by the `examples` and `dev` presets (see the
-[contributor guide](https://github.com/kindjie/tess/blob/main/CONTRIBUTING.md)).
+self-checking binary. The dependency-free `examples` preset builds all of
+them except the EnTT and Flecs adapter examples, which need their ECS gates
+(the `dev` preset turns them on); the
+[home page](index.md#build-and-run-it) has a complete first program and
+the commands that build and run it, and [Examples](examples.md) lists the
+rest.
 
 The pieces form one dirty-driven data flow. Callers own the queue, schedule,
 agent storage, and presentation state; tess connects those objects without
@@ -118,10 +122,13 @@ using WeightedMovement =
 and the right default for small or dense worlds. `SparseResidentWorld`
 (see `tess/storage/sparse_world.h`) materializes chunks on demand under
 a byte-budgeted residency manager for large or mostly-empty worlds.
-Construct the world inside the application lifecycle so allocation failures
-can be reported at its error boundary. Zero-initialized fields mean a fresh
-world is fully impassable for the identity movement class below: mark
-tiles passable before pathing.
+Queued operations (rung 4), PIBT movement, and distance-field and route
+products compile only against `AlwaysResidentWorld`; the
+[residency guide](guide/residency.md#dense-only-subsystems) lists every
+dense-only subsystem. Construct the world inside the application lifecycle so
+allocation failures can be reported at its error boundary. Zero-initialized
+fields mean a fresh world is fully impassable for the identity movement class
+below: mark tiles passable before pathing.
 
 - Architecture: [`architecture/storage.md`](architecture/storage.md)
 - Example: `examples/sparse_stream.cc` (budget-bounded residency and the
@@ -242,8 +249,9 @@ The scheduling and render layers use the broader simulation facade:
 ```
 <!-- /tess-snippet -->
 
-`tess::Schedule` runs tasks in fixed phases (`PreUpdate`, `Topology`,
-`Movement`, ...) with per-task cadences: every tick, every N ticks, or
+`tess::Schedule` runs tasks in fixed phases (`Input`, `PreUpdate`, ...,
+`Movement`, `Commit`, `Topology`, ...) with per-task cadences: every tick,
+every N ticks, or
 `Cadence::on_dirty(mask)` to run exactly when matching edits landed.
 `tess::AutoExecTask` wraps the queued-operation pipeline (plan, execute,
 ack results) as a schedule task, and `tess::run_schedule_frame` drives
@@ -270,9 +278,9 @@ tess::run_schedule_frame(schedule, clock, accumulator, 1.0 / 20.0,
 Schedule tasks themselves run serially; the selectable parallel phase
 executor (see `tess/ops/phase_executor.h`) parallelizes the planned,
 write-policy-compatible queued operations a task submits. The worker pool
-is the production parallel backend; the scoped-thread executor is a
-address-stable per-dispatch alternative. Whether the pool pays off depends on how much
-work each chunk does — see
+is the production parallel backend; the scoped-thread executor is an
+address-stable per-dispatch alternative. Whether the pool pays off depends on
+how much work each chunk does — see
 [performance](performance.md#when-the-worker-pool-is-worth-it), which
 publishes measured four-worker figures and the crossover below which the
 pool loses. Declaring an honest `WritePolicy` on each operation is what
@@ -299,8 +307,12 @@ const auto frame = deltas.publish();
 Frame versions let a consumer detect gaps and request resynchronization.
 
 The frame borrows collector storage: its spans are valid until the next
-`publish()` or `reserve()`, so apply it or copy what you need before
-publishing again. The `header` is a value and stays valid regardless.
+`publish()` or `reserve()`, or until the collector is moved or destroyed,
+so apply it or copy what you need before publishing again. After that,
+the record accessors (`chunks()`, `tiles()`, `entities()`, `overlays()`,
+`overlay_nodes()`) and `empty()` abort the process. The `header` is a value
+member and stays readable for as long as the frame object exists. Tess
+performs no generation check on a span already extracted from the frame.
 
 - Architecture: [`architecture/simulation.md`](architecture/simulation.md)
 - Archived design:

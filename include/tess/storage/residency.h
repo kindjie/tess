@@ -22,7 +22,8 @@ struct ResidencyConfig {
   /**
    * Maximum bytes of resident chunk-page storage.
    *
-   * Capacity is `byte_budget / page_byte_size`, clamped to at least one page.
+   * Capacity is `byte_budget / page_byte_size`, clamped between one page and
+   * the world's chunk count.
    * Bookkeeping storage is allocated separately and is not included.
    */
   std::size_t byte_budget = 0;

@@ -447,6 +447,28 @@ TEST(TessDeltaFrame, FullBaselineCoversEveryChunkAndHealsTheStream) {
   EXPECT_TRUE(collector.publish().empty());
 }
 
+TEST(TessDeltaFrame, NarrowerBaselineCoversPreviouslyCollectedMask) {
+  World world;
+  tess::DeltaCollector collector;
+  collector.reserve(World::chunk_count, 256, 8);
+
+  mark_box(world, tess::Coord3{3, 3, 0}, tess::Extent3{1, 1, 1}, kTerrainBit);
+  tess::collect_tile_deltas(collector, world, kTerrainBit);
+  ASSERT_EQ(collector.pending_tile_count(), 1u);
+  tess::collect_baseline(collector, world, kDecorBit);
+
+  const auto frame = collector.publish();
+  ASSERT_TRUE(frame.header.baseline);
+  EXPECT_FALSE(frame.header.truncated);
+  EXPECT_EQ(frame.header.dirty_mask, kTerrainBit | kDecorBit);
+  ASSERT_EQ(frame.chunks().size(), World::chunk_count);
+  for (const auto& chunk : frame.chunks()) {
+    EXPECT_EQ(chunk.dirty_mask, frame.header.dirty_mask);
+    EXPECT_EQ(chunk.tile_count, 0u);
+  }
+  EXPECT_TRUE(frame.tiles().empty());
+}
+
 TEST(TessDeltaFrame, OverflowingBaselineIsTruncatedAndNeverApplicable) {
   World world;
   tess::DeltaCollector collector;

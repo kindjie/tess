@@ -20,12 +20,12 @@ When implementation diverges from a TDD:
 - [Congestion pricing as library API](congestion-pricing-api.md)
   (proposed — evaluated and declined at current evidence)
 - [Canonical terminology and pre-1.0 contract cleanup](terminology-contracts.md)
-  (proposed)
+  (implemented)
 - [Pathfinding strategy comparison demo](pathfinding-strategy-demo.md)
   (implemented)
 - [Failure diagnostics and implementation-state accuracy](failure-diagnostics.md)
   (implemented)
-- [1.0 stabilization](v1-stabilization.md) (proposed)
+- [1.0 stabilization](v1-stabilization.md) (implemented in 1.0.0)
 - [Blocked-agent recovery scheduling](blocked-agent-recovery.md) (implemented)
 - [Budgeted path-agent replanning](budgeted-agent-replanning.md) (implemented)
 - [Project design](project-design.md)
@@ -47,10 +47,10 @@ When implementation diverges from a TDD:
 - [External grid benchmark data and the scenario oracle][benchmark-data]
   (network-free harness shipped; external acquisition gated)
 - [Concurrent tile-world execution and maintenance][concurrent-tile-world]
-- [Work Contracts evaluation and integration][work-contracts] (proposed
+- [Work Contracts evaluation and integration][work-contracts] (historical
   addendum)
 - [Tile layout benchmark findings and library integration][tile-layout]
-  (proposed addendum)
+  (historical proposed addendum)
 
 [benchmark-data]: grid-benchmark-data-and-scenario-oracle.md
 [concurrent-tile-world]: tdd_addendum_concurrent_tile_world.md

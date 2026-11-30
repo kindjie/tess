@@ -7,10 +7,27 @@ description: >-
 
 # Performance
 
-tess is performance-first: production benchmark families are gated in CI with
-calibrated per-benchmark ceilings. Exploratory `lab/` families and controlled
-hardware campaigns are recorded separately and do not become portable gates
-without machine-specific calibration.
+tess is performance-first, and CI measures it at three cadences:
+
+- **Pull requests:** no timing check blocks a merge. For code changes that
+  touch performance-relevant paths, a paired sentinel run times the base and
+  head builds on one runner and reports a verdict in shadow mode only.
+  Code changes also build the benchmarks and run their smoke tests; counter
+  goldens report drift without gating.
+- **Scheduled and manually dispatched runs:** per-benchmark time ceilings
+  gate the production benchmark families. Calibrated ceilings sit at twice
+  the maximum observed across ten main-branch baseline artifacts, with an
+  absolute floor of 25 ns for nanosecond-scale benchmarks; others are still
+  bootstrap values awaiting that recalibration. The
+  [calibration history][calibration], the threshold manifests' file-level
+  comments, and their per-entry notes say which is which. Ceilings this
+  generous catch gross regressions, not small ones.
+- **Main-branch pushes that change code:** baseline artifacts are collected
+  without gating, for calibration and the trend snapshot below.
+
+Exploratory `lab/` families and controlled hardware campaigns are recorded
+separately and do not become portable gates without machine-specific
+calibration.
 
 For paired A*, route-cache, batch, and distance-field workloads, start with the
 [C++ grid pathfinding benchmark comparison](pathfinding-strategy-comparison.md).
@@ -21,7 +38,7 @@ Representative single-threaded medians from the benchmark suite:
 | --- | ---: |
 | A* across an open 512x512 grid, corner to corner (1,022 steps, 1,023 nodes expanded) | 2.21 us |
 | The weighted variant of the same query | 2.66 us |
-| One clean tick of 100 path agents with retained routes | 354 ns |
+| One warm tick of 100 path agents with retained routes, including a five-field reset of each agent | 354 ns |
 | One `weighted_path_batch` plan of 100 near-goal requests on a 512x512 grid | 53.6 us |
 
 | | |
@@ -33,9 +50,11 @@ Representative single-threaded medians from the benchmark suite:
 | Quality | CV 0.69-0.76%; work counters identical across repetitions |
 | Measured | 2026-08-27, developer workstation under light load |
 
-These are one machine's numbers, not portable ceilings. The CI gates use
-per-benchmark thresholds calibrated on their own runners, and the
-handheld baseline below is a separate campaign.
+These are one machine's numbers, not portable ceilings. The run is recorded
+only in the description of the commit that published these figures; its raw
+samples are not retained in the repository. The CI gates use per-benchmark
+thresholds calibrated on their own runners, and the handheld baseline below is
+a separate campaign.
 
 Memory, not time, but enforced the same way: `examples/sparse_stream.cc`
 self-checks a 1,024-chunk world held to a 16-page residency budget — 64x
@@ -81,7 +100,8 @@ conditions, not portable constants.
 | Instance | `c3-standard-192-metal` |
 | Clock | `performance` governor, turbo enabled |
 | Memory policy | `numactl --interleave=all` |
-| Pinning | one worker per physical core, plus a CPU for the dispatcher |
+| Pinning | a process-wide `taskset` mask of N+1 logical CPUs per point, N workers plus the dispatcher: physical cores were filled before SMT siblings, and the extra CPU was a sibling of a worker's core where one was free; individual threads were not bound |
+| Commit | `813dc9d` |
 | World | 4096 chunks of 64x64 tiles |
 | Method | 20 repetitions per point; speedup against `SerialPhaseExecutor` measured in the same process under the same pinning |
 | Measured | 2026-08-04, one campaign |
@@ -104,7 +124,7 @@ Representative main-suite medians:
 
 | Workload | Median wall time |
 | --- | ---: |
-| Clean tick, 100 unit-path agents | 0.78 us |
+| Warm tick, 100 unit-path agents with retained routes, including agent reset | 0.78 us |
 | World-edit tick, 100 unit-path agents | 1.33 ms |
 | Dirty shared state, 100 weighted agents | 8.63 ms |
 | Goal churn, 100 weighted agents | 44.28 ms |
@@ -132,7 +152,7 @@ does not amortize dispatch at any measured width.
 | CPU | AMD Custom APU 0932, 4 cores x 2 threads |
 | Toolchain | Clang 19.1.7 in the pinned steamrt4 SDK |
 | Power | External power, `performance` governor |
-| Pinning | Distinct physical cores through width 4; all logical CPUs at 8 |
+| Pinning | Process-wide `taskset` mask of distinct physical cores through width 4; all logical CPUs at 8 |
 | Method | 10 repetitions for full suites; 20 per scaling point |
 | Quality | Main CV 0.20% median, 1.58% p95; no benchmark errors |
 | Thermal | Reported thermal readings at or below 66 C |
@@ -153,7 +173,8 @@ Data from CI run 31147152368 at commit `bd304e7`, collected 2026-08-06
 22:13 PDT. It is a point-in-time snapshot, not a live view: it is
 regenerated on the triggers listed in [`CONTRIBUTING.md`][contributing],
 so between regenerations it lags main by however many commits have landed
-since.
+since. It was last regenerated on 2026-08-09, before the `v1.0.0-rc.1` and
+`v1.0.0` releases.
 
 ![Benchmark trend snapshot](assets/benchmark-trends.svg)
 
@@ -165,9 +186,9 @@ since.
 | `storage/world_chunks_iteration` | 118.928 |
 | `storage/world_dirty_chunks_iteration` | 144.609 |
 
-CI collects baseline artifacts on every main run; these medians come from
-those artifacts. Individual optimization experiments, rejected ideas, and
-deferred performance work are recorded in the
+CI collects baseline artifacts on main-branch pushes that change code; these
+medians come from those artifacts. Individual optimization experiments,
+rejected ideas, and deferred performance work are recorded in the
 [optimization log][optimization-log]; threshold calibration methodology is
 recorded in the [calibration history][calibration]. The regeneration
 workflow for this page lives in [`CONTRIBUTING.md`][contributing].

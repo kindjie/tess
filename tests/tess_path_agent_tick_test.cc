@@ -97,6 +97,72 @@ auto tick_movement(tess::PathAgentTickState& tick_state, MovementWorld& world,
       tick_state, world, agents, runtime, options);
 }
 
+TEST(TessPathAgentTick, UnitMovementCrossesPassableZeroEntryCost) {
+  for (const bool with_provider : {false, true}) {
+    SCOPED_TRACE(with_provider);
+    MovementWorld world;
+    fill_movement_world(world);
+    world.field<CostTag>(tess::Coord3{1, 0, 0}) = 0;
+
+    std::array<tess::PathAgentState, 1> agents{};
+    world.field<OccupancyTag>(agents[0].position) = true;
+    const auto goal = tess::Coord3{3, 0, 0};
+    tess::set_path_agent_goal(agents[0], goal);
+    tess::PathRequestRuntime runtime;
+    tess::PathAgentTickState state;
+    const auto options = tess::PathAgentTickOptions{.max_steps = 3};
+    const auto stats =
+        with_provider
+            ? tess::tick_unit_path_agents_with_movement<
+                  MovementWorld, WeightedMovement, OccupancyTag,
+                  ReservationTag>(state, world, agents, runtime, options,
+                                  nullptr, tess::AdjacentTransitions{})
+            : tess::tick_unit_path_agents_with_movement<
+                  MovementWorld, WeightedMovement, OccupancyTag,
+                  ReservationTag>(state, world, agents, runtime, options);
+
+    EXPECT_EQ(stats.pathing.found, 1u);
+    EXPECT_EQ(stats.movement.movement_failures.impassable, 0u);
+    EXPECT_EQ(stats.movement.advanced, 3u);
+    EXPECT_EQ(stats.movement.arrived, 1u);
+    EXPECT_EQ(agents[0].position, goal);
+  }
+}
+
+TEST(TessPathAgentTick, UnitMovementKeepsCostBearingClassPrecheckAndCaches) {
+  MovementWorld world;
+  fill_movement_world(world);
+  const auto goal = tess::Coord3{2, 0, 0};
+  mark_movement_passable(world, tess::Coord3{1, 0, 0}, false);
+  mark_movement_passable(world, tess::Coord3{3, 0, 0}, false);
+  mark_movement_passable(world, tess::Coord3{2, 1, 0}, false);
+  tess::LocalTopologyScratch topology;
+  tess::RegionGraph graph;
+  tess::build_region_graph<MovementWorld, WeightedMovement>(world, topology,
+                                                            graph);
+
+  std::array<tess::PathAgentState, 1> agents{};
+  world.field<OccupancyTag>(agents[0].position) = true;
+  tess::set_path_agent_goal(agents[0], goal);
+  tess::PathRequestRuntime runtime;
+  tess::PathAgentTickState state;
+  const auto planned =
+      tess::tick_unit_path_agents<MovementWorld, WeightedMovement>(
+          state, world, agents, runtime, {}, &graph);
+  ASSERT_EQ(planned.pathing.precheck_ruled_out, 1u);
+  const auto invalidations = runtime.stats().class_cache_invalidations;
+
+  tess::mark_pathing_dirty(state);
+  const auto moved =
+      tess::tick_unit_path_agents_with_movement<MovementWorld, WeightedMovement,
+                                                OccupancyTag, ReservationTag>(
+          state, world, agents, runtime, {}, &graph);
+  EXPECT_EQ(moved.pathing.precheck_ruled_out, 1u);
+  EXPECT_EQ(moved.pathing.no_path, 1u);
+  EXPECT_EQ(moved.pathing.expanded_nodes, 0u);
+  EXPECT_EQ(runtime.stats().class_cache_invalidations, invalidations);
+}
+
 TEST(TessPathAgentTick, UnitTicksProcessOnceThenAdvanceUntilArrival) {
   World world;
   fill_world(world);
@@ -586,6 +652,110 @@ TEST(TessPathAgentTick, RemainBlockedNoPathSleepsUntilWorldChanges) {
   EXPECT_EQ(stats.movement.advanced, 1u);
   EXPECT_EQ(agents[0].position, (tess::Coord3{1, 0, 0}));
 }
+
+TEST(TessPathAgentTick, ScopedPlanningSkipsExhaustedAndPausedRetries) {
+  World world;
+  fill_world(world);
+  const auto goal = tess::Coord3{2, 0, 0};
+  mark_passable(world, tess::Coord3{1, 0, 0}, false);
+  mark_passable(world, tess::Coord3{3, 0, 0}, false);
+  mark_passable(world, tess::Coord3{2, 1, 0}, false);
+  std::array<tess::PathAgentState, 2> agents{{{}, {.position = {0, 7, 0}}}};
+  tess::set_path_agent_goal(agents[0], goal);
+
+  tess::PathRequestRuntime runtime;
+  tess::PathAgentTickState state;
+  auto options = tess::PathAgentTickOptions{.max_blocked_retries = 1};
+  const auto tick = [&] {
+    return tess::tick_unit_path_agents<World, PassableTag>(state, world, agents,
+                                                           runtime, options);
+  };
+  ASSERT_EQ(tick().pathing.no_path, 1u);
+
+  // A new goal can trigger a scoped pass even while blocked retries pause.
+  options.max_steps = 0;
+  tess::set_path_agent_goal(agents[1], tess::Coord3{2, 7, 0});
+  auto stats = tick();
+  EXPECT_EQ(stats.pathing.submitted, 1u);
+  EXPECT_EQ(stats.pathing.no_path, 0u);
+  EXPECT_EQ(stats.repaths_requested, 0u);
+  EXPECT_EQ(agents[0].blocked_retries, 0u);
+
+  // The final budgeted retry is eligible and is counted once.
+  options.max_steps = 1;
+  stats = tick();
+  EXPECT_EQ(stats.pathing.submitted, 1u);
+  EXPECT_EQ(stats.pathing.no_path, 1u);
+  EXPECT_EQ(stats.repaths_requested, 1u);
+  EXPECT_EQ(agents[0].blocked_retries, 1u);
+
+  const auto ticket = agents[0].ticket;
+  tess::set_path_agent_goal(agents[1], tess::Coord3{3, 7, 0});
+  stats = tick();
+  EXPECT_EQ(stats.pathing.submitted, 1u);
+  EXPECT_EQ(stats.pathing.no_path, 0u);
+  EXPECT_EQ(stats.repaths_requested, 0u);
+  EXPECT_EQ(agents[0].ticket.generation, ticket.generation);
+  EXPECT_EQ(agents[0].last_result, tess::PathStatus::NoPath);
+  EXPECT_EQ(agents[0].phase, tess::PathAgentPhase::Blocked);
+
+  mark_passable(world, tess::Coord3{1, 0, 0}, true);
+  tess::mark_pathing_dirty(state);
+  EXPECT_EQ(tick().pathing.found, 2u);
+  EXPECT_EQ(agents[0].position, (tess::Coord3{1, 0, 0}));
+}
+
+#if TESS_HAS_EXCEPTIONS
+TEST(TessPathAgentTick, ThrowingCommitObserverKeepsArrivalAccounted) {
+  for (const bool retained : {false, true}) {
+    SCOPED_TRACE(retained);
+    MovementWorld world;
+    fill_movement_world(world);
+    std::array<tess::PathAgentState, 1> agents{};
+    auto& agent = agents.front();
+    const auto from = agent.position;
+    const auto goal = tess::Coord3{1, 0, 0};
+    world.field<OccupancyTag>(from) = true;
+    tess::diagnostics::FlowAccounting accounting;
+    tess::PathAgentTickState state;
+    state.flow_accounting = &accounting;
+    tess::set_path_agent_goal(state, agent, goal);
+    tess::PathRequestRuntime runtime;
+    ASSERT_EQ(tick_movement(state, world, agents, runtime,
+                            tess::PathAgentTickOptions{.max_steps = 0})
+                  .pathing.found,
+              1u);
+
+    auto observer = [&](std::size_t i, tess::Coord3 old_position,
+                        tess::Coord3 new_position) {
+      EXPECT_EQ(i, 0u);
+      EXPECT_EQ(old_position, from);
+      EXPECT_EQ(new_position, goal);
+      EXPECT_EQ(agent.phase, tess::PathAgentPhase::Idle);
+      throw std::runtime_error{"observer failure"};
+    };
+    const auto advance = [&](const auto& paths) {
+      (void)tess::advance_path_agents_with_movement<
+          MovementWorld, PassableTag, OccupancyTag, ReservationTag>(
+          world, agents, paths, tess::PathAgentAdvanceOptions{}, observer,
+          &accounting);
+    };
+    if (retained) {
+      EXPECT_THROW(advance(state.routes), std::runtime_error);
+    } else {
+      EXPECT_THROW(advance(runtime), std::runtime_error);
+    }
+    EXPECT_EQ(agent.position, goal);
+    EXPECT_TRUE(world.field<OccupancyTag>(goal));
+    EXPECT_FALSE(world.field<OccupancyTag>(from));
+    EXPECT_FALSE(agent.has_goal);
+    EXPECT_EQ(agent.last_result, tess::PathStatus::Found);
+    EXPECT_EQ(accounting.counters.completed, 1u);
+    EXPECT_EQ(accounting.counters.outstanding_current, 0u);
+    EXPECT_TRUE(accounting.counters.retention_identity_holds());
+  }
+}
+#endif
 
 TEST(TessPathAgentTick, RecoveryScheduleIsDeterministicAndBoundedPerTick) {
   constexpr std::size_t AgentCount = 64;

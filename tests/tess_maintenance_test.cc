@@ -19,6 +19,12 @@ namespace {
 
 namespace maintenance = tess::experimental::maintenance;
 
+// Compile the pointer hash at both widths on any test host.
+static_assert(maintenance::detail::maintenance_task_hash(std::uint32_t{
+                  0x100000}) == 0x91a979b9U);
+static_assert(maintenance::detail::maintenance_task_hash(std::uint64_t{
+                  0x100000}) == 0x91aa784e77747c15ULL);
+
 struct CountingTask final : maintenance::MaintenanceTask {
   maintenance::MaintenanceScheduler* scheduler = nullptr;
   std::uint64_t remaining = 1;
@@ -36,6 +42,63 @@ struct CountingTask final : maintenance::MaintenanceTask {
     }
   }
 };
+
+struct PendingObservationTask final : maintenance::MaintenanceTask {
+  std::atomic<int> entered = 0;
+
+  void run(maintenance::MaintenanceBudget&) override {
+    entered.fetch_add(1, std::memory_order_relaxed);
+  }
+};
+
+template <typename Scheduler>
+void check_pending_during_claim(bool flush) {
+  constexpr auto kOffers = 50'000;
+  PendingObservationTask task;
+  Scheduler scheduler(1);
+  std::atomic<int> accepted = 0;
+  std::atomic<bool> producer_done = false;
+
+  std::thread producer([&] {
+    for (int n = 1; n <= kOffers; ++n) {
+      if (!scheduler.schedule(task)) {
+        break;
+      }
+      accepted.store(n, std::memory_order_release);
+      if (!(flush ? scheduler.flush()
+                  : scheduler.run_some(maintenance::MaintenanceBudget{1}))) {
+        break;
+      }
+    }
+    producer_done.store(true, std::memory_order_release);
+  });
+
+  bool saw_false_idle = false;
+  while (!producer_done.load(std::memory_order_acquire)) {
+    // Count only already-accepted offers. If has_pending() returns false,
+    // every one must have at least entered its callback. Check after the
+    // pending observation to allow a concurrent callback to finish.
+    const auto offered = accepted.load(std::memory_order_acquire);
+    if (!scheduler.has_pending() &&
+        task.entered.load(std::memory_order_relaxed) < offered) {
+      saw_false_idle = true;
+      break;
+    }
+  }
+  producer.join();
+
+  EXPECT_EQ(task.entered.load(), kOffers);
+  EXPECT_FALSE(saw_false_idle);
+  EXPECT_FALSE(scheduler.has_pending());
+}
+
+TEST(TessMaintenance, FifoFlushStaysPendingDuringClaim) {
+  check_pending_during_claim<maintenance::FifoScheduler>(true);
+}
+
+TEST(TessMaintenance, CoalescingRunSomeStaysPendingDuringClaim) {
+  check_pending_during_claim<maintenance::CoalescingScheduler>(false);
+}
 
 struct DirtyTask final : maintenance::MaintenanceTask {
   std::uint32_t dirty = 0;
@@ -865,6 +928,30 @@ TEST(TessMaintenance, DirtyBitConcurrentProducerDuringRunIsPreserved) {
   EXPECT_EQ(follow_up.handled, 1u);
 }
 
+TEST(TessMaintenance, DirtyBitStaysPendingWhileWordIsClaimed) {
+  maintenance::DirtyBitScheduler scheduler(2);
+  BlockingImmediateTask blocking;
+  CountingTask later;
+  ASSERT_TRUE(scheduler.register_task(blocking));
+  ASSERT_TRUE(scheduler.register_task(later));
+  scheduler.seal();
+  EXPECT_FALSE(scheduler.has_pending());
+  ASSERT_TRUE(scheduler.schedule(blocking));
+  ASSERT_TRUE(scheduler.schedule(later));
+
+  std::thread drain([&] { EXPECT_TRUE(scheduler.flush()); });
+  while (!blocking.first_entered.load(std::memory_order_acquire)) {
+    std::this_thread::yield();
+  }
+  // Both bits are from one word; the drain owns the whole word now.
+  EXPECT_TRUE(scheduler.has_pending());
+  blocking.release_first.store(true, std::memory_order_release);
+  drain.join();
+
+  EXPECT_EQ(later.executions, 1u);
+  EXPECT_FALSE(scheduler.has_pending());
+}
+
 TEST(TessMaintenance, DirtyBitConcurrentDrainsNeverOverlapTaskExecution) {
   maintenance::DirtyBitScheduler scheduler(1);
   OverlapTask task;
@@ -930,6 +1017,7 @@ TEST(TessMaintenance, DirtyBitExceptionAllowsCallerControlledRetry) {
   ASSERT_TRUE(scheduler.schedule(task));
 
   EXPECT_THROW(static_cast<void>(scheduler.flush()), std::runtime_error);
+  EXPECT_FALSE(scheduler.has_pending());
   ASSERT_TRUE(scheduler.schedule(task));
   EXPECT_TRUE(scheduler.flush());
   EXPECT_EQ(task.executions, 2u);
@@ -948,6 +1036,7 @@ TEST(TessMaintenance, DirtyBitExceptionPreservesLaterClaimedTasks) {
 
   EXPECT_THROW(static_cast<void>(scheduler.flush()), std::runtime_error);
   EXPECT_EQ(later.executions, 0u);
+  EXPECT_TRUE(scheduler.has_pending());
   EXPECT_TRUE(scheduler.flush());
   EXPECT_EQ(later.executions, 1u);
 }

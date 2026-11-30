@@ -13,10 +13,12 @@ and focused feature requests. Security reports should follow the repository's
 [security policy](https://github.com/kindjie/tess/security/policy) rather than
 being filed publicly.
 
-All `0.x` releases are pre-stable. Public APIs and data layouts may change
-between minor versions while the design is validated. Release tags are the
-supported consumption points; pin a tag or commit rather than a branch. The
-[roadmap](roadmap.md) records what is shipped, deferred, and out of scope.
+The `0.x` releases were pre-stable: their public APIs and data layouts
+changed between minor versions, and the [1.0 upgrade guide](upgrade-1.0.md)
+lists the changes from the last of them. From 1.0.0 on, the contract below
+applies. Release tags are the supported consumption points; pin a tag or
+commit rather than a branch. The [roadmap](roadmap.md) records what is
+shipped, deferred, and out of scope.
 
 ## The 1.x compatibility contract
 
@@ -38,7 +40,9 @@ registered handles and results, the structural backend boundary, and the
 external chunk adapter. It does not cover the experimental FIFO,
 queued-coalescing, dirty-bit, or virtual scheduler spellings, even when an
 application explicitly supplies one of those backend types to the stable
-facade.
+facade. The stable maintenance names are aliases of types defined in
+experimental headers; the documented members and semantics of each aliased
+type are covered through its stable alias.
 
 Direct aggregate membership remains unconditional. Existing aggregate types
 remain aggregates, and public data-member sets on existing stable types remain
@@ -73,10 +77,24 @@ overloads.
 Compatibility is enforced in layers. Snapshots protect header classes, direct
 aggregate membership, and per-header documented public namespace-scope and
 `TESS_*` macro names. Installed and optional-integration builds, immutable
-source-consumer fixtures, archive fixtures, and release review cover C++
-semantics. The snapshot checker
+source-consumer fixtures (for the slice the
+[compatibility evidence](architecture/compatibility.md) page lists), archive
+fixtures, and release review cover C++ semantics. The snapshot checker
 deliberately does not parse declaration signatures or model C++ semantics and
 is not represented as a complete proof of this policy.
+
+## Deprecation and exceptional corrections
+
+A stable API may be deprecated in a 1.x minor release. Removal waits for the
+next major version unless the exceptional correction process applies.
+Deprecation notes must name the replacement and the earliest permitted major
+release for removal.
+
+Security fixes, removal of undefined behavior, and corrections to behavior
+that contradicts the documented contract may require an exceptional change.
+Such a change needs a decision-log entry, migration guidance, and the smallest
+practical compatibility break. SemVer must not be used to preserve a known
+memory-safety defect.
 
 ## Toolchain floors
 

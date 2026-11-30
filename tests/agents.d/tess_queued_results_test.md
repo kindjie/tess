@@ -6,3 +6,5 @@
   callback grows capacity; reentrant clear must not allow a stale recovery
   write. Serial early-stop tails remain `Pending`, whereas threaded executors
   finish the issued range by contract.
+- The overloaded visitor's const call is nonthrowing. The selected mutable
+  call throws once, so retry must follow its exception specification.

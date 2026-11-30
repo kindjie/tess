@@ -53,7 +53,9 @@ enum class PortalSegmentStoreStatus : std::uint8_t {
 // insertion order if the sweep alone cannot make room. A zero budget stores
 // nothing. Entries belong to one movement class: `for_class()` safely clears
 // the cache when that class changes. Keep one cache per (world, class) to avoid
-// that conservative whole-cache fallback on the hot path.
+// that conservative whole-cache fallback on the hot path. A view also works
+// on a sparse world: a segment misses once a chunk it depends on has been
+// evicted, and keeps missing after that chunk is rematerialized.
 /// Bounded, movement-class-safe cache of verified weighted path segments.
 ///
 /// Movement-class identities are process-local; do not share this cache
@@ -149,7 +151,8 @@ class WeightedPortalSegmentCache {
     [[nodiscard]] auto store_checked(const World& world, PathRequest request,
                                      PathResult result)
         -> PortalSegmentStoreStatus {
-      return cache_->store_checked_for_class(identity_, world, request, result);
+      return cache_->template store_checked_for_class<Class>(identity_, world,
+                                                             request, result);
     }
 
    private:
@@ -210,20 +213,10 @@ class WeightedPortalSegmentCache {
     return SegmentHit{true, entry->status, entry->cost};
   }
 
-  template <typename World>
-  void store(const World& world, PathRequest request, PathResult result) {
-    if (store_checked(world, request, result) !=
-        PortalSegmentStoreStatus::Completed) {
-      capacity_failure("portal segment cache capacity exceeded");
-    }
-  }
-
-  template <typename World>
+  template <typename Class, typename World>
   [[nodiscard]] auto store_checked(const World& world, PathRequest request,
                                    PathResult result)
       -> PortalSegmentStoreStatus {
-    using Shape = World::shape_type;
-
     if (budget_ == 0 || result.status != PathStatus::Found) {
       return PortalSegmentStoreStatus::Completed;
     }
@@ -248,10 +241,8 @@ class WeightedPortalSegmentCache {
     entry.status = result.status;
     entry.cost = result.cost;
     entry.path_size = result.path.size();
-    for (const auto coord : result.path) {
-      entry.dependencies.add_chunk(world,
-                                   chunk_key<Shape>(tile_key<Shape>(coord)));
-    }
+    detail::capture_path_dependencies<World, Class>(world, result.path.span(),
+                                                    entry.dependencies);
 
     if (entries_.size() >= budget_) {
       // The transactional compaction reserves room for this entry as part of
@@ -285,7 +276,7 @@ class WeightedPortalSegmentCache {
     return PortalSegmentStoreStatus::Completed;
   }
 
-  template <typename World>
+  template <typename Class, typename World>
   [[nodiscard]] auto store_checked_for_class(std::uintptr_t identity,
                                              const World& world,
                                              PathRequest request,
@@ -300,7 +291,7 @@ class WeightedPortalSegmentCache {
       return PortalSegmentStoreStatus::CapacityExceeded;
     }
     bind_class(identity);
-    return store_checked(world, request, result);
+    return store_checked<Class>(world, request, result);
   }
 
   struct Entry {
@@ -510,6 +501,7 @@ class WeightedPortalSegmentCache {
 
 template <typename World, typename Class>
 /// Builds a weighted portal route while reusing class-bound cached segments.
+/// Waypoints can borrow storage from `scratch` or `product`.
 [[nodiscard]] auto build_weighted_portal_route_product(
     const World& world, PathRequest request, std::span<const Coord3> waypoints,
     PathScratch& scratch, WeightedPortalSegmentCache& cache,
@@ -527,6 +519,7 @@ template <typename World, typename Class>
   const auto source = product.stash_if_owned(waypoints, stash);
 
   product.clear();
+  product.template bind_build<World, Class>();
   product.request_ = request;
   product.waypoints_.assign(source.begin(), source.end());
   auto class_cache = cache.template for_class<Class>();
@@ -548,11 +541,11 @@ template <typename World, typename Class>
       total_cost += hit.cost;
       if (total_cost >= std::numeric_limits<std::uint32_t>::max()) {
         product.path_.clear();
-        product.status_ = PathStatus::CostOverflow;
         product.expanded_nodes_ = total_expanded;
         product.reached_nodes_ = total_reached;
         detail::capture_failure_dependencies<Shape>(
-            world, request, product.status_, product.dependencies_);
+            world, request, PathStatus::CostOverflow, product.dependencies_);
+        product.status_ = PathStatus::CostOverflow;
         return false;
       }
       return true;
@@ -565,51 +558,47 @@ template <typename World, typename Class>
     total_reached += result.reached_nodes;
     if (result.status != PathStatus::Found) {
       product.path_.clear();
-      product.status_ = result.status;
       product.expanded_nodes_ = total_expanded;
       product.reached_nodes_ = total_reached;
       // Same failure-dependency contract as build_weighted_route_product;
       // the failing segment's endpoints are the offending tiles.
       detail::capture_failure_dependencies<Shape>(
           world, segment_request, result.status, product.dependencies_);
+      product.status_ = result.status;
       return false;
     }
     total_cost += result.cost;
     if (total_cost >= std::numeric_limits<std::uint32_t>::max()) {
       product.path_.clear();
-      product.status_ = PathStatus::CostOverflow;
       product.expanded_nodes_ = total_expanded;
       product.reached_nodes_ = total_reached;
       detail::capture_failure_dependencies<Shape>(
-          world, request, product.status_, product.dependencies_);
+          world, request, PathStatus::CostOverflow, product.dependencies_);
+      product.status_ = PathStatus::CostOverflow;
       return false;
     }
     append_path(result.path.span());
     return true;
   };
 
-  for (const auto waypoint : source) {
+  for (const auto waypoint : product.waypoints_) {
     if (!append_segment(PathRequest{from, waypoint})) {
-      return PathResult{product.status_, 0, total_expanded, total_reached,
-                        product.path_};
+      return product.make_result(0, total_expanded, total_reached);
     }
     from = waypoint;
   }
   if (!append_segment(PathRequest{from, request.goal})) {
-    return PathResult{product.status_, 0, total_expanded, total_reached,
-                      product.path_};
+    return product.make_result(0, total_expanded, total_reached);
   }
 
-  product.status_ = PathStatus::Found;
   product.cost_ = static_cast<std::uint32_t>(total_cost);
   product.expanded_nodes_ = total_expanded;
   product.reached_nodes_ = total_reached;
-  for (const auto coord : product.path_) {
-    const auto key = tile_key<Shape>(coord);
-    product.dependencies_.add_chunk(world, chunk_key<Shape>(key));
-  }
-  return PathResult{product.status_, product.cost_, product.expanded_nodes_,
-                    product.reached_nodes_, product.path_};
+  detail::capture_path_dependencies<World, Class>(world, product.path_,
+                                                  product.dependencies_);
+  product.status_ = PathStatus::Found;
+  return product.make_result(product.cost_, product.expanded_nodes_,
+                             product.reached_nodes_);
 }
 
 }  // namespace tess

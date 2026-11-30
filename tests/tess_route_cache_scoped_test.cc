@@ -480,4 +480,37 @@ TEST(TessRouteCacheScoped, IdenticalSequencesProduceIdenticalTraces) {
   EXPECT_EQ(run(), run());
 }
 
+// One cache per world is the documented use. A cache that is nevertheless
+// read against a smaller world holds dependency keys that world does not
+// contain; revalidation must retire such an entry instead of reading the
+// missing chunk's metadata.
+TEST(TessRouteCacheScoped, EntryFromLargerWorldIsRetiredNotRead) {
+  using LargeShape =
+      tess::Shape<tess::Extent3{64, 64, 1}, tess::Extent3{4, 4, 1}>;
+  tess::AlwaysResidentWorld<LargeShape, Schema> large;
+  tess::AlwaysResidentWorld<TopDown2D, Schema> small;
+  fill_passable(large, true);
+  fill_passable(small, true);
+
+  tess::PathScratch scratch;
+  tess::UnitRouteCache cache;
+  cache.set_staleness(tess::UnitRouteStaleness::ScopedFeasible);
+  static_cast<void>(cache.refresh_if_world_changed(large));
+  constexpr auto start = tess::Coord3{0, 0, 0};
+  constexpr auto goal = tess::Coord3{7, 7, 0};
+  ASSERT_EQ(route(large, start, goal, scratch, cache).status,
+            tess::PathStatus::Found);
+  ASSERT_EQ(cache.stats().entries, 1u);
+
+  // Resizing the version snapshot arms revalidation of the stored entry,
+  // whose route entered a chunk key the small world does not have.
+  static_cast<void>(cache.refresh_if_world_changed(small));
+  const auto result = route(small, start, goal, scratch, cache);
+  expect_legal(small, result);
+  const auto stats = cache.stats();
+  EXPECT_EQ(stats.hits, 0u);
+  EXPECT_EQ(stats.retired_entries, 1u);
+  EXPECT_EQ(stats.scoped_survivals, 0u);
+}
+
 }  // namespace

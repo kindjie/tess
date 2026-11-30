@@ -410,6 +410,8 @@ class FieldProductCache {
            product.tile_count_ == key.tile_count &&
            product.chunk_count_ == key.chunk_count &&
            product.local_tile_count_ == key.local_tile_count &&
+           product.shape_size_ == key.shape_size &&
+           product.chunk_extent_ == key.chunk_extent &&
            product.model_lattice_identity_ == key.lattice_identity &&
            product.model_lattice_version_ == key.lattice_version &&
            product.model_step_identity_ == key.step_identity &&
@@ -849,8 +851,7 @@ template <typename World, typename Tag, typename Provider>
   const auto node_count = detail::tile_count<World>();
   if (scratch.distance_.size() != node_count) {
     TESS_DIAG_EVENT(path_initialize);
-    scratch.generation_.assign(node_count, 0);
-    scratch.distance_.assign(node_count, infinite_distance);
+    scratch.grow_nodes(node_count);
   }
 
   for (const auto goal : goals.goals()) {
@@ -1063,8 +1064,7 @@ template <typename World, typename Class, typename Provider>
 
   const auto node_count = detail::tile_count<World>();
   if (scratch.distance_.size() != node_count) {
-    scratch.generation_.assign(node_count, 0);
-    scratch.distance_.assign(node_count, infinite_distance);
+    scratch.grow_nodes(node_count);
   }
   for (const auto goal : goals.goals()) {
     const auto index = detail::tile_index<Shape>(goal);

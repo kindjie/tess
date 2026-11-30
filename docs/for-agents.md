@@ -9,8 +9,9 @@ description: >-
 tess is unusually verifiable for automated adopters (coding agents, CI
 bots, scripted evaluations): the documentation is contract-checked
 against compiled code, every example is a self-checking binary (the
-quickstart's stdout is additionally pinned byte-exact), and the
-simulation is deterministic. This page is the minimal adoption recipe.
+quickstart's stdout is additionally pinned byte-exact), and queued-operation
+results do not depend on worker count when kernels are deterministic and
+operation-local. This page is the minimal adoption recipe.
 
 ## Install and verify
 
@@ -54,16 +55,21 @@ and installed-package consumption is verified separately — see
 - **Header support follows the stability manifest.** Include the
   `<tess/tess.h>` umbrella, one of the aggregates such as
   `<tess/pathfinding.h>` or `<tess/simulation.h>`, or the narrowest header
-  that owns the API -- the last is preferable in compile-sensitive code,
-  and is what the quickstart does. Stable and optional-stable headers are the
+  that owns the API -- the last is preferable in compile-sensitive code.
+  The quickstart uses the `<tess/io.h>` and `<tess/pathfinding.h>`
+  aggregates. Stable and optional-stable headers are the
   supported 1.x source surface; experimental and implementation-only headers
   are not. See [installation](packaging.md). What
   `tools/check_public_surface.py` gates is the symbol MANIFEST, not an
   include policy: every namespace-scope public name must appear in
   `docs/architecture/surface.json`, so a symbol cannot ship undocumented.
-- **Determinism enables self-checks.** Fixed-step ticks with identical
-  inputs reproduce identical outputs, so generated integration tests can
-  assert exact costs, orders, and versions rather than tolerances.
+- **Determinism enables self-checks.** Queued operations with identical
+  inputs and deterministic, operation-local kernels reproduce identical
+  results at any worker count (see the
+  [determinism policy](integration-policy.md#determinism-across-thread-counts)),
+  so generated integration tests can assert exact costs, orders, and
+  versions rather than tolerances, provided the test's own code is
+  reproducible.
 - **Unshipped features are labeled.** The [roadmap](roadmap.md) lists
   designed-but-deferred APIs; do not generate code against them.
 

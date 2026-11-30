@@ -95,6 +95,8 @@ struct PathAgentAdvanceOptions {
  * request set. It is therefore valid only with `PathAgentRoutes` retention,
  * normally through the tick drivers. Direct callers that later advance from
  * `PathRequestRuntime` results must use `All`.
+ * The public submit/apply pair's `NeedsOnly` selection uses route state.
+ * The retained-route tick drivers also check retry budgets and pauses.
  */
 enum class PathSubmitScope : std::uint8_t {
   All,
@@ -226,17 +228,18 @@ inline void arrive_path_agent(
   clear_path_agent_goal(agent);
 }
 
-/// Rebuilds runtime requests according to `scope` and returns submit counts.
-inline auto submit_path_agents(
-    std::span<PathAgentState> agents, PathRequestRuntime& runtime,
-    PathSubmitScope scope = PathSubmitScope::All,
-    diagnostics::FlowAccounting* accounting = nullptr) -> PathAgentFrameStats {
+namespace detail {
+
+template <typename Skip>
+auto submit_path_agent_batch(std::span<PathAgentState> agents,
+                             PathRequestRuntime& runtime, Skip skip,
+                             diagnostics::FlowAccounting* accounting)
+    -> PathAgentFrameStats {
   PathAgentFrameStats stats;
   runtime.clear_requests();
 
   for (auto& agent : agents) {
-    if (scope == PathSubmitScope::NeedsOnly &&
-        detail::can_skip_scoped_path_submission(agent)) {
+    if (skip(agent)) {
       // Keeps its retained route and path_index; the runtime rebuild below
       // makes its old ticket stale, which nothing reads in the scoped flow.
       continue;
@@ -255,6 +258,22 @@ inline auto submit_path_agents(
   }
 
   return stats;
+}
+
+}  // namespace detail
+
+/// Rebuilds runtime requests according to `scope` and returns submit counts.
+inline auto submit_path_agents(
+    std::span<PathAgentState> agents, PathRequestRuntime& runtime,
+    PathSubmitScope scope = PathSubmitScope::All,
+    diagnostics::FlowAccounting* accounting = nullptr) -> PathAgentFrameStats {
+  return detail::submit_path_agent_batch(
+      agents, runtime,
+      [scope](const PathAgentState& agent) {
+        return scope == PathSubmitScope::NeedsOnly &&
+               detail::can_skip_scoped_path_submission(agent);
+      },
+      accounting);
 }
 
 /// Increments the result counter corresponding to `status`.
@@ -288,12 +307,12 @@ inline void record_path_agent_status(PathAgentFrameStats& stats,
   }
 }
 
-/// Applies runtime results to matching agent state and optional retained
-/// routes.
-inline auto apply_path_agent_results(std::span<PathAgentState> agents,
-                                     const PathRequestRuntime& runtime,
-                                     PathSubmitScope scope,
-                                     PathAgentRoutes* routes)
+namespace detail {
+
+template <typename Skip, typename OnResult>
+auto apply_path_agent_batch(std::span<PathAgentState> agents,
+                            const PathRequestRuntime& runtime, Skip skip,
+                            PathAgentRoutes* routes, OnResult on_result)
     -> PathAgentFrameStats {
   PathAgentFrameStats stats;
   if (routes != nullptr) {
@@ -304,8 +323,7 @@ inline auto apply_path_agent_results(std::span<PathAgentState> agents,
 
   for (std::size_t i = 0; i < agents.size(); ++i) {
     auto& agent = agents[i];
-    if (scope == PathSubmitScope::NeedsOnly &&
-        detail::can_skip_scoped_path_submission(agent)) {
+    if (skip(agent)) {
       // Not resubmitted by the matching scoped submit; its runtime ticket
       // is stale and its retained route stays as-is.
       continue;
@@ -317,6 +335,7 @@ inline auto apply_path_agent_results(std::span<PathAgentState> agents,
 
     const auto was_blocked = agent.phase == PathAgentPhase::Blocked;
     const auto result = runtime.result(agent.ticket);
+    on_result(agent);
     agent.last_result = result.status;
     agent.path_index = 0;
     if (result.status == PathStatus::Found) {
@@ -345,6 +364,24 @@ inline auto apply_path_agent_results(std::span<PathAgentState> agents,
   }
 
   return stats;
+}
+
+}  // namespace detail
+
+/// Applies runtime results to matching agent state and optional retained
+/// routes.
+inline auto apply_path_agent_results(std::span<PathAgentState> agents,
+                                     const PathRequestRuntime& runtime,
+                                     PathSubmitScope scope,
+                                     PathAgentRoutes* routes)
+    -> PathAgentFrameStats {
+  return detail::apply_path_agent_batch(
+      agents, runtime,
+      [scope](const PathAgentState& agent) {
+        return scope == PathSubmitScope::NeedsOnly &&
+               detail::can_skip_scoped_path_submission(agent);
+      },
+      routes, [](PathAgentState&) {});
 }
 
 /// Applies completed runtime results to every agent in the span.
@@ -402,11 +439,8 @@ inline auto advance_path_agents(
 }
 
 // Observer form: `on_commit(agent_index, from, to)` is invoked once per
-// successful commit_movement_intent, after the agent's position and the
-// world's occupancy fields are updated and before arrival handling. It is
-// never invoked for a failed validation (nothing was written to the world),
-// so external tile->entity mirrors that update inside the callback stay
-// synchronized with the occupancy field by construction.
+// successful commit_movement_intent, after updating position and occupancy
+// and settling any arrival. Observer exceptions propagate after the commit.
 template <typename World, typename ClassOrTag, typename OccupancyTag,
           typename ReservationTag, typename OnCommit>
   requires std::invocable<OnCommit&, std::size_t, Coord3, Coord3>
@@ -473,12 +507,16 @@ inline auto advance_path_agents_with_movement(
       ++agent.path_index;
       agent.position = to;
       detail::resume_path_agent(agent);
-      on_commit(agent_index, from, to);
       ++stats.advanced;
-      if (agent.position == agent.goal) {
+      // Settle the arrival first, then notify from one call site.
+      const bool arrived = agent.position == agent.goal;
+      if (arrived) {
         arrive_path_agent(agent, accounting);
         agent.last_result = PathStatus::Found;
         ++stats.arrived;
+      }
+      on_commit(agent_index, from, to);
+      if (arrived) {
         break;
       }
     }
@@ -614,7 +652,7 @@ inline auto advance_path_agents(
 template <typename World, typename ClassOrTag, typename OccupancyTag,
           typename ReservationTag, typename OnCommit>
   requires std::invocable<OnCommit&, std::size_t, Coord3, Coord3>
-/// Advances retained routes and reports each validated movement commit.
+/// Advances retained routes and reports each commit after any arrival settles.
 inline auto advance_path_agents_with_movement(
     World& world, std::span<PathAgentState> agents,
     const PathAgentRoutes& routes, PathAgentAdvanceOptions options,
@@ -668,12 +706,16 @@ inline auto advance_path_agents_with_movement(
       ++agent.path_index;
       agent.position = to;
       detail::resume_path_agent(agent);
-      on_commit(agent_index, from, to);
       ++stats.advanced;
-      if (agent.position == agent.goal) {
+      // Settle the arrival first, then notify from one call site.
+      const bool arrived = agent.position == agent.goal;
+      if (arrived) {
         arrive_path_agent(agent, accounting);
         agent.last_result = PathStatus::Found;
         ++stats.arrived;
+      }
+      on_commit(agent_index, from, to);
+      if (arrived) {
         break;
       }
     }

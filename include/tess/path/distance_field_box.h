@@ -59,14 +59,12 @@ template <typename World, typename Class, typename Provider>
   const auto node_count = space.capacity_hint();
   if (scratch.distance_.size() != node_count) {
     TESS_DIAG_EVENT(path_initialize);
-    scratch.generation_.assign(node_count, 0);
-    scratch.distance_.assign(node_count, infinite_distance);
+    scratch.grow_nodes(node_count);
   }
 
   const auto goal_offset = space.offset(goal_index);
   const auto model = Model{provider};
   scratch.goal_ = goal;
-  scratch.has_goal_ = true;
   scratch.template stamp_model<Model>(
       model, detail::transition_provider_instance_identity(provider));
   scratch.stamp_residency(world);

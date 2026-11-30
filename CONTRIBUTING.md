@@ -68,7 +68,7 @@ request rather than at release time, when it would block the release.
 At release, fold everything in and delete the fragments in one step:
 
 ```sh
-python3 tools/assemble_changelog.py --release 0.13.0 --date 2026-09-01
+python3 tools/assemble_changelog.py --release 1.1.0 --date 2027-01-15
 ```
 
 Assembly is all-or-nothing: if any fragment is invalid, nothing is
@@ -86,8 +86,8 @@ The `dev` preset also builds the examples (each a self-checking binary,
 smoke-run in CI). Other presets: `dev-werror`, `dev-asan`, `dev-tsan`,
 `release`, `bench`, `bench-profile`, `windows-msvc`, `dev-clang-tidy`,
 `dev-cppcheck`, and `dev-clang-tidy-advisory`. (The `consumer` preset is
-the user-facing install path documented in the README, not a dev
-preset.)
+the headers-only install path documented in
+[`docs/packaging.md`](docs/packaging.md), not a dev preset.)
 
 Install the local git hooks before your first commit:
 
@@ -108,15 +108,17 @@ uses `dev-werror` for the required GCC portability build.
 
 CI is tiered (see
 [`docs/planning/test-and-benchmark-redesign.md`](docs/planning/test-and-benchmark-redesign.md)
-section 5): pull requests block on the dev, GCC, hook-backstop, ASan,
-cppcheck, Windows, and benchmark compile+smoke jobs, plus a diff-scoped
-clang-tidy job (`tools/clang_tidy_changed.py`) and a TSan job that runs
-when concurrency-sensitive paths change (`tools/ci_changes.py`). Pushes
-to main retain the baseline plus unconditional TSan and advisory benchmark
-baselines per completed main run (cancellation can leave gaps). The weekly schedule and manual dispatch add werror,
-release, macOS, full-tree clang-tidy, compatibility floors, and benchmark
-threshold gates; a failed non-PR run files or extends a
-rolling `ci-failure` issue. A successful retry closes that issue only when the
+section 5): pull requests block on the dev, GCC, libc++, exception-free
+(Clang, GCC, and MSVC), hook-backstop, ASan, cppcheck, Windows, and
+benchmark compile+smoke jobs, plus a diff-scoped clang-tidy job
+(`tools/clang_tidy_changed.py`) and a TSan job that runs when
+concurrency-sensitive paths change (`tools/ci_changes.py`). Pushes to main
+retain the baseline plus unconditional TSan, and main pushes that change
+code also collect advisory benchmark baselines (cancellation can leave gaps).
+The weekly schedule and manual dispatch add the Clang werror build, release,
+macOS, full-tree clang-tidy, compatibility floors, and benchmark threshold
+gates; a failed non-PR run files or extends a rolling `ci-failure` issue.
+A successful retry closes that issue only when the
 bot's unedited report for an earlier attempt of the same run remains the latest
 issue activity; ambiguous or human-owned activity is left open. Full reruns
 reconcile in the CI workflow, while successful failed-job-only reruns of
@@ -267,7 +269,7 @@ done
 tools/coverage_gaps.py \
   --export build/bench-coverage/tess_bench-export.json \
   --export build/bench-coverage/tess_bench_diagnostics-export.json \
-  --include-root include/tess --cmake-lists CMakeLists.txt \
+  --include-root include/tess --headers-manifest cmake/tess-headers.json \
   --known-gaps tools/coverage_known_gaps.json
 ```
 
@@ -280,8 +282,9 @@ otherwise easy to read as "my pull request was checked by all of this":
   classifier selects it (`tools/ci_changes.py`).
 - **[scheduled]** runs weekly and on manual dispatch, not on PRs or main
   pushes. Main still runs baseline checks and unconditional TSan.
-- **[main]** advisory baseline collection per completed main run; retained for change-point
-  history rather than moved to a schedule that would lose commit attribution.
+- **[main]** advisory baseline collection on main pushes that change code;
+  retained for change-point history rather than moved to a schedule that would
+  lose commit attribution.
 - **[advisory]** runs but never blocks a merge.
 
 - **[PR]** Dev build and unit tests: `cmake --build --preset dev`,
@@ -295,7 +298,8 @@ otherwise easy to read as "my pull request was checked by all of this":
   (`tools/check_public_surface.py` against
   `docs/architecture/surface.json`; required since 2026-07-07)
 - **[PR]** Installed-header namespace-scope Doxygen gate: `tools/check_public_docs.py`
-- **[scheduled]** Warnings-as-errors build and tests: preset `dev-werror`
+- **[scheduled]** Clang warnings-as-errors build and tests: preset
+  `dev-werror` (pull requests already build it with GCC and libc++, below)
 - **[PR]** ASan/UBSan build and tests (UBSan findings are fatal): preset
   `dev-asan`
 - **[PR when triggered]** **[main and scheduled]** TSan build and tests
@@ -326,8 +330,8 @@ otherwise easy to read as "my pull request was checked by all of this":
   in exception-free mode
 - **[advisory]** Weekly clang-tidy profile: preset
   `dev-clang-tidy-advisory`
-- **[PR]** Required GCC compile-only portability check: preset
-  `dev-werror` built with GCC
+- **[PR]** Required GCC portability build and tests: preset `dev-werror`
+  built and tested with GCC 12 and GCC 14
 - **[PR]** Required libc++ compile-only portability check: preset
   `dev-werror` built with Clang and `-stdlib=libc++`. macOS also builds
   against libc++, but macOS is scheduled, so before this cell a
@@ -366,10 +370,11 @@ python3.12 -m venv .venv-docs
 .venv-docs/bin/mkdocs serve
 ```
 
-Generate the API reference locally with
-`cmake --preset consumer -DTESS_BUILD_DOCS=ON` followed by
-`cmake --build build/consumer --target tess_docs` (requires Doxygen);
-output lands in `build/consumer/docs/html`. Its theme is the vendored
+Generate the API reference locally in its own build tree, so the
+`consumer` tree keeps its headers-only cache:
+`cmake --preset consumer -B build/docs-api -DTESS_BUILD_DOCS=ON` followed by
+`cmake --build build/docs-api --target tess_docs` (requires Doxygen);
+output lands in `build/docs-api/docs/html`. Its theme is the vendored
 [doxygen-awesome-css](docs/doxygen-awesome/README.md).
 
 Documentation is CI-enforced, so adopter pages do not need to say so:

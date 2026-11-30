@@ -617,4 +617,132 @@ TEST(TessEcsEntt, SteadyStateTickIsAllocationFree) {
   EXPECT_EQ(counter.count(), 0u);
 }
 
+// A sparse world whose budget holds one chunk: materializing the second
+// chunk evicts the first through ordinary least-recently-used pressure, even
+// while an on-board agent still stands in it. The evicted page took the
+// agent's occupancy bit with it, so the lifecycle intents have nothing to
+// clear there and must not touch storage for that chunk.
+using Sparse2D = tess::Shape<tess::Extent3{16, 8, 1}, tess::Extent3{8, 8, 1}>;
+using SparseWorld = tess::SparseResidentWorld<Sparse2D, MovementSchema>;
+
+struct SparseSim {
+  static constexpr auto kHomeChunk = tess::ChunkKey{0};
+  static constexpr auto kOtherChunk = tess::ChunkKey{1};
+  static constexpr auto kHome = tess::Coord3{1, 1, 0};
+  static constexpr auto kOther = tess::Coord3{9, 1, 0};
+  static constexpr auto kDirty = tess::DirtyMask{1};
+
+  entt::registry registry;
+  SparseWorld world{tess::ResidencyConfig{1}};
+  tess::TileOccupancyIndex index;
+  tess::EnttPathAgentContext context;
+  tess::DeltaCollector collector;
+  entt::entity agent = entt::null;
+
+  // Spawns at kHome, then evicts its chunk by materializing the other one.
+  SparseSim() {
+    index.reserve(4);
+    context.reserve(4);
+    collector.reserve(8, 32, 16);
+    static_cast<void>(world.ensure_resident(kHomeChunk));
+    agent = tess::spawn_entt_path_agent<SparseWorld, OccupancyTag>(
+        registry, context, world, index, kHome);
+    static_cast<void>(world.ensure_resident(kOtherChunk));
+  }
+
+  [[nodiscard]] auto handle() const -> tess::EntityHandle {
+    return tess::EnttHandleAdapter::to_handle(agent);
+  }
+};
+
+TEST(TessEcsEntt, DespawnSucceedsAfterTheAgentChunkWasEvicted) {
+  SparseSim sim;
+  ASSERT_NE(sim.agent, static_cast<entt::entity>(entt::null));
+  ASSERT_EQ(sim.world.capacity(), 1u);
+  ASSERT_FALSE(sim.world.is_resident(SparseSim::kHomeChunk));
+  const auto handle = sim.handle();
+
+  ASSERT_TRUE((tess::despawn_entt_path_agent<SparseWorld, OccupancyTag>(
+      sim.registry, sim.world, sim.index, sim.agent, SparseSim::kDirty,
+      &sim.collector)));
+  EXPECT_FALSE(sim.registry.valid(sim.agent));
+  EXPECT_TRUE(sim.index.entity_at(SparseSim::kHome).is_null());
+  EXPECT_EQ(sim.index.size(), 0u);
+  // The intent changed no residency and marked nothing in the chunk it did
+  // not touch.
+  EXPECT_FALSE(sim.world.is_resident(SparseSim::kHomeChunk));
+  EXPECT_TRUE(sim.world.dirty_mask(SparseSim::kOtherChunk).empty());
+
+  const auto frame = sim.collector.publish();
+  ASSERT_EQ(frame.entities().size(), 1u);
+  EXPECT_EQ(frame.entities()[0].kind, tess::EntityDeltaKind::Despawned);
+  EXPECT_EQ(frame.entities()[0].entity, handle);
+  EXPECT_EQ(frame.entities()[0].to, SparseSim::kHome);
+
+  // A rematerialized page starts unoccupied, so the tile is free again.
+  static_cast<void>(sim.world.ensure_resident(SparseSim::kHomeChunk));
+  EXPECT_NE(
+      (tess::spawn_entt_path_agent<SparseWorld, OccupancyTag>(
+          sim.registry, sim.context, sim.world, sim.index, SparseSim::kHome)),
+      static_cast<entt::entity>(entt::null));
+}
+
+TEST(TessEcsEntt, ParkSucceedsAfterTheAgentChunkWasEvicted) {
+  SparseSim sim;
+  ASSERT_FALSE(sim.world.is_resident(SparseSim::kHomeChunk));
+
+  ASSERT_TRUE((tess::park_entt_path_agent<SparseWorld, OccupancyTag>(
+      sim.registry, sim.world, sim.index, sim.agent, SparseSim::kDirty,
+      &sim.collector)));
+  EXPECT_TRUE(sim.registry.all_of<tess::OffBoard>(sim.agent));
+  EXPECT_EQ(sim.index.size(), 0u);
+  EXPECT_FALSE(sim.world.is_resident(SparseSim::kHomeChunk));
+  EXPECT_TRUE(sim.world.dirty_mask(SparseSim::kOtherChunk).empty());
+
+  const auto frame = sim.collector.publish();
+  ASSERT_EQ(frame.entities().size(), 1u);
+  EXPECT_EQ(frame.entities()[0].kind, tess::EntityDeltaKind::Parked);
+  EXPECT_EQ(frame.entities()[0].to, SparseSim::kHome);
+
+  // The parked agent is whole: it can be placed on a resident tile.
+  ASSERT_TRUE((tess::place_entt_path_agent<SparseWorld, OccupancyTag>(
+      sim.registry, sim.world, sim.index, sim.agent, SparseSim::kOther)));
+  EXPECT_TRUE(sim.world.field<OccupancyTag>(SparseSim::kOther));
+  EXPECT_EQ(sim.index.entity_at(SparseSim::kOther), sim.handle());
+}
+
+TEST(TessEcsEntt, TeleportLeavesAnEvictedChunkAndRefusesANonResidentOne) {
+  SparseSim sim;
+  ASSERT_FALSE(sim.world.is_resident(SparseSim::kHomeChunk));
+
+  // Source evicted, destination resident: the move commits.
+  ASSERT_TRUE((tess::teleport_entt_path_agent<SparseWorld, OccupancyTag>(
+      sim.registry, sim.world, sim.index, sim.agent, SparseSim::kOther,
+      SparseSim::kDirty, &sim.collector)));
+  EXPECT_TRUE(sim.world.field<OccupancyTag>(SparseSim::kOther));
+  EXPECT_EQ(sim.index.entity_at(SparseSim::kOther), sim.handle());
+  EXPECT_TRUE(sim.index.entity_at(SparseSim::kHome).is_null());
+  EXPECT_EQ(sim.registry.get<tess::TilePosition>(sim.agent).coord,
+            SparseSim::kOther);
+  EXPECT_EQ(sim.world.dirty_mask(SparseSim::kOtherChunk), SparseSim::kDirty);
+  EXPECT_FALSE(sim.world.is_resident(SparseSim::kHomeChunk));
+
+  // Destination not resident: refused without mutation or a delta. The
+  // intent never materializes a chunk, because doing so could evict another.
+  EXPECT_FALSE((tess::teleport_entt_path_agent<SparseWorld, OccupancyTag>(
+      sim.registry, sim.world, sim.index, sim.agent, SparseSim::kHome,
+      SparseSim::kDirty, &sim.collector)));
+  EXPECT_FALSE(sim.world.is_resident(SparseSim::kHomeChunk));
+  EXPECT_TRUE(sim.world.field<OccupancyTag>(SparseSim::kOther));
+  EXPECT_EQ(sim.index.entity_at(SparseSim::kOther), sim.handle());
+  EXPECT_EQ(sim.registry.get<tess::TilePosition>(sim.agent).coord,
+            SparseSim::kOther);
+
+  const auto frame = sim.collector.publish();
+  ASSERT_EQ(frame.entities().size(), 1u);
+  EXPECT_EQ(frame.entities()[0].kind, tess::EntityDeltaKind::Teleported);
+  EXPECT_EQ(frame.entities()[0].from, SparseSim::kHome);
+  EXPECT_EQ(frame.entities()[0].to, SparseSim::kOther);
+}
+
 }  // namespace

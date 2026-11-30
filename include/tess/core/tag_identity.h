@@ -11,7 +11,8 @@ namespace tess::detail {
 // never returned, so 0 can mean "unbound".
 template <typename Tag>
 [[nodiscard]] inline auto tag_identity() noexcept -> std::uintptr_t {
-  static const auto token = std::uint8_t{0};
+  // Writable storage keeps different tags distinct under data folding.
+  static constinit auto token = std::uint8_t{0};
   return reinterpret_cast<std::uintptr_t>(&token);
 }
 

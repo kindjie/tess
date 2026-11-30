@@ -292,6 +292,19 @@ struct MisownedTransitions {
   }
 };
 
+constexpr auto kHopSource = tess::Coord3{1, 1, 0};
+constexpr auto kHopLanding = tess::Coord3{5, 5, 0};
+
+struct LongRangeTransitions {
+  template <typename WorldT, typename Sink>
+  void for_each_transition(const WorldT&, tess::ChunkKey chunk,
+                           Sink&& sink) const {
+    if (chunk == tess::ChunkKey{0}) {
+      sink(kHopSource, kHopLanding);
+    }
+  }
+};
+
 struct RevisionedBridgeTransitions {
   bool enabled = false;
   std::uint64_t revision = 0;
@@ -515,6 +528,47 @@ TEST(TessTopologyMovement, MisownedProviderTransitionsNeverAccumulate) {
   tess::build_region_graph<World, Walker>(world, scratch, reference,
                                           MisownedTransitions{});
   expect_graphs_equal(graph, reference);
+}
+
+TEST(TessTopologyMovement, LongRangeProviderLandingIsDropped) {
+  World world;
+  constexpr auto goal = tess::Coord3{5, 1, 0};
+  for (const auto tile : {kHopSource, kHopLanding, goal}) {
+    world.field<PassableTag>(tile) = 1;
+  }
+  tess::LocalTopologyScratch scratch;
+  tess::RegionGraph graph;
+  tess::build_region_graph<World, Walker>(world, scratch, graph,
+                                          LongRangeTransitions{});
+  ASSERT_TRUE(graph.portals().empty());
+
+  world.field<PassableTag>(kHopLanding) = 0;
+  const tess::ChunkKey dirty[] = {world.resolve(kHopLanding).chunk_key};
+  ASSERT_EQ((tess::update_region_graph<World, Walker>(
+                 world, scratch, graph, dirty, LongRangeTransitions{}))
+                .status,
+            tess::TopologyStatus::Built);
+  EXPECT_TRUE(graph.portals().empty());
+  tess::RegionGraphScratch reach;
+  EXPECT_EQ(tess::reachable<TopDown2D>(graph, {kHopSource, goal}, reach).status,
+            tess::ReachabilityStatus::Unreachable);
+}
+
+TEST(TessTopologyMovement, LongRangeMissingLandingDoesNotMarkMissingReach) {
+  using Sparse = tess::SparseResidentWorld<TopDown2D, Schema>;
+  Sparse world{tess::ResidencyConfig{2 * Sparse::page_byte_size}};
+  constexpr auto goal = tess::Coord3{5, 1, 0};
+  for (const auto tile : {kHopSource, goal}) {
+    world.ensure_resident(world.resolve(tile).chunk_key);
+    world.field<PassableTag>(tile) = 1;
+  }
+  tess::LocalTopologyScratch scratch;
+  tess::SparseRegionGraph graph;
+  tess::build_region_graph<Sparse, Walker>(world, scratch, graph,
+                                           LongRangeTransitions{});
+  tess::RegionGraphScratch reach;
+  EXPECT_EQ(tess::reachable<TopDown2D>(graph, {kHopSource, goal}, reach).status,
+            tess::ReachabilityStatus::Unreachable);
 }
 
 TEST(TessTopologyMovement, ProviderMismatchForcesFullRebuildOnUpdate) {

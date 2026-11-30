@@ -35,23 +35,32 @@ const auto frame = deltas.publish();
 
 The frame **borrows** the collector's storage; it does not own it. Its
 spans stay valid until the next `publish()` or `reserve()` on that
-collector — apply the frame, or copy what you need out of it, before
-publishing again. Its `header` is a value and outlives all of that, which
-is why version and gap checks are safe to keep.
+collector, or until the collector is moved or destroyed — apply the
+frame, or copy what you need out of it, before publishing again. Its
+`header` is a value and outlives all of that, which is why version and
+gap checks are safe to keep.
 
 A `DeltaCollector` is also not copyable, and a moved-from one behaves as
 if cleared: its next frame is truncated so your consumer resyncs rather
 than silently accepting an empty one. Reuse it by assigning a fresh
 collector, or by `clear()` and a baseline.
 
+When a baseline supersedes pending tile deltas, each baseline chunk record
+carries the combined mask of the baseline and the pending collections.
+
 That matters most for the branch this page recommends. "Different
 cadence, thread, or process" describes the *consumer*, not the frame: a
 `DeltaCollector` is externally synchronized like every other tess
 scratch, so what crosses a thread or socket is applied shadow state or a
 copy of the records — never the `DeltaFrame` itself, whose spans point
-into memory the simulation thread is about to refill. Holding a frame
-across a publish reads records that are being overwritten, and because
-that storage stays live and owned throughout, no sanitizer will flag it.
+into memory the simulation thread is about to refill. The frame itself
+checks for this: after a publish, reserve, move, or destruction of its
+collector, the record accessors (`chunks()`, `tiles()`, `entities()`,
+`overlays()`, `overlay_nodes()`) and `empty()` print a message and abort
+the process, in every build; `header` stays readable while the frame object
+lives. Tess performs no generation check on a span you already extracted
+(`frame.tiles()` and the like) and kept past the next publish: it reads
+records that are being cleared and refilled.
 
 ## Learn and specify
 

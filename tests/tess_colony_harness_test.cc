@@ -172,12 +172,15 @@ TEST(TessColonyHarness, ClearingRuntimeCachesDoesNotChangeResults) {
   const auto warm_run = NarrowColony(warm).run();
   const auto cold_run = NarrowColony(cold).run();
 
-  // Clearing the runtime caches on every world change must not move
-  // an agent. This is a smoke check, not section 3.2's cache
-  // differential: with distinct goals and the default cache policy,
-  // this scenario does not populate the product cache it clears, so
-  // a genuine warm-hit-versus-cold-miss comparison needs a
-  // repeated-goal workload it does not run.
+  // In this scenario, clearing the runtime caches on every world change
+  // does not move an agent. That is an observation about this workload
+  // (distinct goals, and a default policy that does not populate the
+  // product cache this clears), not a guarantee. The route cache promises
+  // cost-identical, legal routes; a same-goal suffix hit can return a
+  // different tile sequence than a fresh search, so a repeated-goal
+  // workload could legitimately differ here (see
+  // TessPathCache.CachedAStarSuffixHitMatchesFreshCostNotTileSequence).
+  // This is a smoke check, not section 3.2's cache differential.
   expect_same_outcome(warm_run, cold_run);
 }
 

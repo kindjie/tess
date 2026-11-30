@@ -463,13 +463,15 @@ deliberately drain-only, synchronous design:
   after the synchronous execute call returns, so the phase executor's join
   barrier supplies visibility. `drain_results(visitor)` visits every
   completed, not-yet-drained slot in handle (== enqueue) order as
-  `visit(OpHandle, const OpCompletion&, const T* value)` with a null value
+  `visit(OpHandle, OpCompletion&, T* value)` with a null value
   for `Failed` slots -- failures deliver reasons, never values -- and marks
-  them drained only after the visitor returns successfully (drain-once). If a
-  visitor throws, that slot remains retryable; earlier successful visits stay
-  consumed. A visitor may reserve more channel capacity before throwing
-  without invalidating retry state. A reentrant `clear()` ends the current
-  drain, and exception recovery never touches the retired generation.
+  them drained only after the visitor returns successfully (drain-once).
+  Visitor overload resolution and exception handling use these mutable
+  argument types. A visitor can accept const arguments for read-only access.
+  If a visitor throws, that slot remains retryable and earlier
+  successful visits stay consumed. A visitor can reserve more channel capacity
+  before throwing and the slot remains retryable. A reentrant `clear()` ends
+  the drain, and exception recovery leaves the retired generation alone.
   References passed to the visitor expire if it changes channel storage or
   lifecycle. `state()`/`completion()` lookups stay readable until `clear()`.
   `clear()` must pair with `OperationBatch::clear()`: handle

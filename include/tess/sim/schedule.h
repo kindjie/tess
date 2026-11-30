@@ -249,10 +249,8 @@ class Schedule {
   // now one pass instead of SimPhase::Count passes over every task) and
   // dirty/event subscription indexes. Trigger merges stop writing tasks that
   // never read the corresponding value. Storage is never reordered, so
-  // TaskIds remain valid for the schedule's lifetime. A contract-
-  // violating add_task after seal() asserts in debug builds; under NDEBUG
-  // the late task registers but never dispatches (it is absent from the
-  // frozen indexes).
+  // TaskIds remain valid for the schedule's lifetime. Registration and
+  // capacity reservation after seal() fail fast in every build.
   void seal() {
     // Idempotent: registration is frozen after the first seal, so there is
     // nothing to rebuild -- and a redundant seal() from inside a task
@@ -636,6 +634,8 @@ struct ScheduleFrameSummary {
 };
 
 /// Consumes one real-time frame and runs the schedule for every granted tick.
+/// If a task throws, the attempted tick is consumed and unattempted ticks
+/// remain banked for later frames.
 inline auto run_schedule_frame(Schedule& schedule, SimClock& clock,
                                FixedStepAccumulator& accumulator,
                                double real_delta_seconds,
@@ -645,9 +645,21 @@ inline auto run_schedule_frame(Schedule& schedule, SimClock& clock,
   summary.ticks = frame.ticks;
   summary.alpha = frame.alpha;
   summary.dropped_seconds = frame.dropped_seconds;
-  for (std::size_t i = 0; i < frame.ticks; ++i) {
-    summary.last_tick = schedule.run_tick(clock);
+  std::size_t attempted = 0;
+#if TESS_HAS_EXCEPTIONS
+  try {
+#endif
+    while (attempted < frame.ticks) {
+      ++attempted;
+      summary.last_tick = schedule.run_tick(clock);
+    }
+#if TESS_HAS_EXCEPTIONS
+  } catch (...) {
+    detail::FixedStepAccumulatorAccess::restore_unattempted_ticks(
+        accumulator, frame.ticks - attempted);
+    throw;
   }
+#endif
   return summary;
 }
 

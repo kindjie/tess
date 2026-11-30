@@ -17,3 +17,8 @@
   `std::vector` has it, and the weighted joint tick driver resolves a
   one-wide corridor head-on under `Permit` while deliberately keeping the
   wedge under `Forbid`;
+- The deadlock-cap case drives the tick driver, not the advance helper,
+  because only the driver's prepare pass saturates `blocked_retries` at the
+  budget. Its two-tile corridor leaves a swap as the only resolution; the
+  expected first-swap ticks encode the denied first tick plus one retry per
+  tick, and the default-budget row pins the uncapped behaviour.

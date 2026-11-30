@@ -358,17 +358,9 @@ struct RegionGraphSparseData {
 template <>
 struct RegionGraphSparseData<AlwaysResident> {};
 
-// Whether a provider transition emitted for `chunk` really originates there,
-// as the TransitionProvider contract requires. Shared so every enumeration
-// of a provider rejects a contract violation identically: the portal pass
-// dropping a misowned edge while the sparse missing-reach pass still honored
-// it would report Indeterminate where the other reports Unreachable.
 template <typename Shape>
-[[nodiscard]] constexpr bool provider_source_is_owned(Coord3 from,
-                                                      ChunkKey chunk) noexcept {
-  return contains<Shape>(from) &&
-         chunk_key<Shape>(chunk_coord<Shape>(from)).value == chunk.value;
-}
+[[nodiscard]] bool provider_transition_is_local(Coord3 from, Coord3 to,
+                                                ChunkKey chunk) noexcept;
 
 }  // namespace detail
 
@@ -577,8 +569,11 @@ class RegionGraphT {
 
     adjacency_starts_.assign(static_cast<std::size_t>(region_count()) + 1, 0);
     for (const auto& portal : portals_) {
-      ++adjacency_starts_[static_cast<std::size_t>(region_index(portal.from)) +
-                          1];
+      const auto from = region_index(portal.from);
+      if (from == invalid_region_index) {
+        detail::fail_fast("region graph portal source has no region index");
+      }
+      ++adjacency_starts_[static_cast<std::size_t>(from) + 1];
     }
     for (std::size_t i = 1; i < adjacency_starts_.size(); ++i) {
       adjacency_starts_[i] += adjacency_starts_[i - 1];
@@ -590,9 +585,13 @@ class RegionGraphT {
     for (std::size_t portal_index = 0; portal_index < portals_.size();
          ++portal_index) {
       const auto& portal = portals_[portal_index];
-      const auto from = static_cast<std::size_t>(region_index(portal.from));
+      const auto from = region_index(portal.from);
+      const auto to = region_index(portal.to);
+      if (from == invalid_region_index || to == invalid_region_index) {
+        detail::fail_fast("region graph portal endpoint has no region index");
+      }
       const auto edge = static_cast<std::size_t>(cursor[from]++);
-      adjacency_targets_[edge] = region_index(portal.to);
+      adjacency_targets_[edge] = to;
       adjacency_portals_[edge] = static_cast<std::uint32_t>(portal_index);
     }
 
@@ -686,16 +685,10 @@ class RegionGraphT {
       for (const auto& topology : local_topologies_) {
         provider.for_each_transition(
             world, topology.chunk(), [&](Coord3 from, Coord3 to) {
-              // Same ownership rejection the portal pass applies. Without
-              // it a misowned edge creates no portal yet still marks its
-              // source region as reaching missing topology, so reachable()
-              // answers Indeterminate where the portal pass implies
-              // Unreachable.
-              if (!detail::provider_source_is_owned<Shape>(from,
-                                                           topology.chunk())) {
-                return;
-              }
-              if (!contains<Shape>(to) ||
+              // Flagging a dropped edge here could report Indeterminate
+              // where the portal pass leaves the goal Unreachable.
+              if (!detail::provider_transition_is_local<Shape>(
+                      from, to, topology.chunk()) ||
                   has_chunk(chunk_key<Shape>(chunk_coord<Shape>(to)))) {
                 return;
               }
@@ -1078,10 +1071,19 @@ template <typename Shape>
   return is_neighbor;
 }
 
-// Appends one directed portal per provider transition originating in this
-// chunk whose endpoints both resolve to labeled regions, in enumeration
-// order. Out-of-shape or unlabeled endpoints contribute nothing; a sparse
-// non-resident landing is handled by the builder's reaches-missing pass.
+// The portal and sparse missing-reach passes accept the same neighborhood.
+template <typename Shape>
+[[nodiscard]] bool provider_transition_is_local(Coord3 from, Coord3 to,
+                                                ChunkKey chunk) noexcept {
+  return contains<Shape>(from) &&
+         chunk_key<Shape>(chunk_coord<Shape>(from)).value == chunk.value &&
+         contains<Shape>(to) && same_or_face_neighbor_chunk<Shape>(from, to);
+}
+
+// Appends directed portals in provider enumeration order. The source must
+// belong to this chunk and the landing to this chunk or a regular-step
+// neighbor. Both endpoints must resolve to labeled regions. In sparse
+// graphs, the missing-reach pass handles eligible non-resident landings.
 template <typename Shape, typename World, typename Residency, typename Provider>
 void append_provider_portals(const World& world,
                              const RegionGraphT<Residency>& graph,
@@ -1090,23 +1092,11 @@ void append_provider_portals(const World& world,
                              std::vector<RegionPortal>& portals) {
   provider.for_each_transition(
       world, topology.chunk(), [&](Coord3 from, Coord3 to) {
-        // Enforced, not asserted. The incremental erase keys removal on
-        // `portal.from.chunk`, so a portal whose source lies outside the
-        // enumerated chunk is never erased, while every update touching that
-        // chunk appends it again. A provider violating the documented
-        // ownership contract would therefore grow `portals_` without bound
-        // and make incremental output diverge from a full rebuild -- and
-        // only in builds with assertions compiled out, which is where it is
-        // hardest to notice. Dropping the transition keeps the graph
-        // well-formed in every build, and makes the behaviour testable
-        // rather than an abort.
-        if (!detail::provider_source_is_owned<Shape>(from, topology.chunk())) {
+        // Incremental rebuilds can invalidate only portals owned by the
+        // rebuilt chunks and their neighbors.
+        if (!provider_transition_is_local<Shape>(from, to, topology.chunk())) {
           return;
         }
-        if (!contains<Shape>(to)) {
-          return;
-        }
-        TESS_ASSERT((same_or_face_neighbor_chunk<Shape>(from, to)));
         const auto source = graph.template region_of<Shape>(from);
         if (source.region == invalid_local_region) {
           return;
@@ -1458,9 +1448,9 @@ template <typename World, typename ClassOrTag,
         }
 
         // Every invalidated portal originates from an affected chunk, because
-        // portals only span face-adjacent chunks. Drop them in one filtered
-        // pass, re-derive all portals of affected chunks in exit order, then
-        // stable-sort by from-chunk to restore the canonical build order.
+        // portals stay within the same or regular-step neighbor chunks.
+        // Drop them in one pass, re-derive affected portals in exit order,
+        // then stable-sort by from-chunk to restore canonical build order.
         std::erase_if(graph.portals_, [&](const RegionPortal& portal) {
           return affected[static_cast<std::size_t>(portal.from.chunk.value)] !=
                  0;

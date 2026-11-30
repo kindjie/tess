@@ -110,7 +110,7 @@ nav:
       - Block kernels: architecture/block.md
       - Exception-free builds: architecture/no-exceptions.md
       - Spatial queries: architecture/query.md
-      - Maintenance experiments: architecture/maintenance.md
+      - Maintenance scheduling: architecture/maintenance.md
       - Pathfinding: architecture/path.md
       - Composable navigation: architecture/navigation.md
       - Topology: architecture/topology.md

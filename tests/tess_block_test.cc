@@ -562,7 +562,7 @@ TEST(TessBlock, RuntimeInvalidWritePolicyFailsFast) {
             // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
             static_cast<tess::WritePolicy>(255), [](auto) {});
       },
-      ".*");
+      "tess: invalid WritePolicy");
 }
 
 TEST(TessBlock, RuntimeUniqueWritePoliciesDispatchMutableViews) {
@@ -1166,6 +1166,62 @@ TEST(TessBlock, NestedBoundaryPredicateIterationDoesNotAllocate) {
   EXPECT_EQ(boundary_count, 92u * keys.size());
   EXPECT_EQ(interior_count, 420u * keys.size());
   EXPECT_EQ(counter.count(), 0u);
+}
+
+using SparseWorld = tess::SparseResidentWorld<TopDown2D, Schema>;
+
+TEST(TessBlock, SparseWorldVisitsResidentChunksThroughCheckedLookup) {
+  SparseWorld world(tess::ResidencyConfig{SparseWorld::page_byte_size * 2});
+  static_cast<void>(world.ensure_resident(tess::ChunkKey{3}));
+  static_cast<void>(world.ensure_resident(tess::ChunkKey{1}));
+  ASSERT_TRUE(world.is_resident(tess::ChunkKey{3}));
+  ASSERT_TRUE(world.is_resident(tess::ChunkKey{1}));
+  world.mark_active(tess::ChunkKey{3}, ActiveFluid);
+  world.mark_active(tess::ChunkKey{1}, ActiveFluid);
+  const auto domain = tess::active_chunk_domain(world, ActiveFluid);
+
+  std::vector<tess::ChunkKey> visited;
+  tess::for_each_chunk<tess::WritePolicy::UniquePerChunk>(
+      world, domain.view(), [&](tess::ChunkView<SparseWorld> view) {
+        EXPECT_EQ(&view.page(), world.try_chunk(view.key()));
+        EXPECT_EQ(&view.meta(), world.try_meta(view.key()));
+        view.meta().entity_count = 7;
+        visited.push_back(view.key());
+      });
+
+  EXPECT_EQ(visited, (std::vector<tess::ChunkKey>{tess::ChunkKey{1},
+                                                  tess::ChunkKey{3}}));
+  EXPECT_EQ(world.meta(tess::ChunkKey{3}).entity_count, 7u);
+}
+
+// A domain is a snapshot of keys. Iterating one after a key in it stopped
+// being resident must stop with a diagnostic in every build, never index the
+// sparse page array with the directory's miss value.
+TEST(TessBlock, SparseDomainWithNonResidentChunkFailsFast) {
+  EXPECT_DEATH(
+      {
+        SparseWorld world(
+            tess::ResidencyConfig{SparseWorld::page_byte_size * 2});
+        static_cast<void>(world.ensure_resident(tess::ChunkKey{0}));
+        static_cast<void>(world.ensure_resident(tess::ChunkKey{1}));
+        world.mark_active(tess::ChunkKey{0}, ActiveFluid);
+        world.mark_active(tess::ChunkKey{1}, ActiveFluid);
+        const auto domain = tess::active_chunk_domain(world, ActiveFluid);
+        static_cast<void>(world.evict(tess::ChunkKey{1}));
+        tess::for_each_chunk<tess::WritePolicy::ReadOnly>(
+            world, domain.view(),
+            [](auto view) { static_cast<void>(view.meta().entity_count); });
+      },
+      "tess: block chunk view requires a resident chunk");
+  EXPECT_DEATH(
+      {
+        SparseWorld world(tess::ResidencyConfig{SparseWorld::page_byte_size});
+        const auto keys = std::vector<tess::ChunkKey>{tess::ChunkKey{2}};
+        tess::for_each_chunk(
+            world, tess::chunk_domain(keys), tess::WritePolicy::Unsafe,
+            [](auto view) { static_cast<void>(view.meta().entity_count); });
+      },
+      "tess: block chunk view requires a resident chunk");
 }
 
 TEST(TessBlock, Vertical2DChunkBoundsUseWorldAxes) {

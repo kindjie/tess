@@ -215,6 +215,27 @@ TEST(TessEventFlow, CopiesStartUnattachedAndCannotDoubleRetire) {
   EXPECT_TRUE(accounting.counters.retention_identity_holds());
 }
 
+TEST(TessEventFlow, DestroyingStreamLeavesUnreadEventsOutstanding) {
+  FlowAccounting accounting;
+  {
+    tess::EventStream<int> stream;
+    stream.reserve_events(2);
+    stream.set_flow_accounting(&accounting);
+    stream.observe_flow_tick(2);
+    ASSERT_TRUE(stream.publish(9, 1));
+    stream.observe_flow_tick(3);
+    ASSERT_TRUE(stream.publish(9, 2));
+    stream.observe_flow_tick(5);
+    EXPECT_EQ(accounting.counters.outstanding_current, 2u);
+  }
+  EXPECT_EQ(accounting.counters.completed, 0u);
+  EXPECT_EQ(accounting.counters.dropped_after_admission, 0u);
+  EXPECT_EQ(accounting.counters.outstanding_current, 2u);
+  EXPECT_EQ(accounting.counters.oldest_outstanding_age_ticks, 3u);
+  EXPECT_EQ(accounting.counters.residence_ticks_accumulated, 0u);
+  EXPECT_TRUE(accounting.counters.retention_identity_holds());
+}
+
 // Every other terminalization site routes through
 // FlowAccounting::record_left_outstanding, which floors at zero.
 // EventStream subtracted its batch size directly, so any state where the

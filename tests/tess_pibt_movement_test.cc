@@ -2,6 +2,7 @@
 #include <tess/tess.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -120,6 +121,50 @@ constexpr auto traveler_passable = [](const auto& world, tess::Coord3 c) {
   return world.template field<PassableTag>(c) &&
          !world.template field<SettledTag>(c);
 };
+
+TEST(TessPibtMovement, RejoiningRouteRestoresOverlayAndRetainedAdvance) {
+  using Diagonal =
+      tess::movement::MovementClass<tess::movement::Field<PassableTag>,
+                                    tess::movement::FieldCost<CostTag>,
+                                    tess::movement::DiagonalSteps<>>;
+  World world;
+  fill_world(world, true);
+  std::array<tess::PathAgentState, 1> agents{};
+  world.field<OccupancyTag>(agents[0].position) = true;
+  tess::set_path_agent_goal(agents[0], tess::Coord3{3, 0, 0});
+  tess::PathAgentTickState state;
+  tess::PathRequestRuntime runtime;
+  tess::PibtPriorities priorities;
+  tess::JointMoveScratch scratch;
+  const auto rank = [&](std::size_t i,
+                        tess::Coord3 candidate) -> std::uint32_t {
+    const auto preferred = agents[i].position.y == 0 ? tess::Coord3{0, 1, 0}
+                                                     : tess::Coord3{1, 0, 0};
+    return candidate == preferred ? 0u : 9u;
+  };
+  const auto stats =
+      tess::tick_weighted_path_agents_with_pibt<World, Diagonal, 4,
+                                                OccupancyTag, ReservationTag>(
+          state, world, agents, runtime, priorities, scratch, rank,
+          tess::PathAgentTickOptions{.max_steps = 2});
+  ASSERT_EQ(stats.movement.advanced, 2u);
+  ASSERT_EQ(agents[0].position, (tess::Coord3{1, 0, 0}));
+  EXPECT_EQ(agents[0].phase, tess::PathAgentPhase::Following);
+  EXPECT_EQ(agents[0].last_result, tess::PathStatus::Found);
+
+  tess::DeltaCollector collector;
+  collector.reserve(0, 0, 0, 1, 4);
+  const std::array handles{tess::EntityHandle{1}};
+  tess::collect_path_overlays(collector, agents, state.routes, handles);
+  EXPECT_EQ(collector.publish().overlays().size(), 1u);
+
+  const auto advanced =
+      tess::advance_path_agents_with_movement<World, Diagonal, OccupancyTag,
+                                              ReservationTag>(world, agents,
+                                                              state.routes);
+  EXPECT_EQ(advanced.advanced, 1u);
+  EXPECT_EQ(agents[0].position, (tess::Coord3{2, 0, 0}));
+}
 
 TEST(TessPibtMovement, SaturatedCursorClassifiesTheCommitAsOffRoute) {
   // The commit classifier asks whether the landed tile is the route's
@@ -1224,6 +1269,54 @@ TEST(TessPibtMovement, BoundedAttachmentArrivesWhereUnboundedParks) {
       EXPECT_LT(agents[0].position.x, 16)
           << "the lured agent should stay pressed against the west face";
     }
+  }
+}
+
+TEST(TessPibtMovement, TickDriverDeadlockThresholdIsCappedAtTheRetryBudget) {
+  // The PIBT tick driver shares the joint driver's cap (see the matching
+  // joint-movement test): `blocked_retries` stops at the budget, so a
+  // `deadlock_ticks` above it is met once the budget is spent. Two agents
+  // with crossed goals in a two-tile corridor resolve only by a swap.
+  for (const std::uint32_t budget : {2u, 0u}) {
+    World world;
+    fill_world(world, false);
+    world.field<PassableTag>(tess::Coord3{1, 1, 0}) = true;
+    world.field<PassableTag>(tess::Coord3{2, 1, 0}) = true;
+    tess::PathAgentTickState state;
+    std::vector<tess::PathAgentState> agents(2);
+    agents[0].position = {1, 1, 0};
+    agents[1].position = {2, 1, 0};
+    for (const auto& agent : agents) {
+      world.field<OccupancyTag>(agent.position) = true;
+    }
+    tess::set_path_agent_goal(state, agents[0], {2, 1, 0});
+    tess::set_path_agent_goal(state, agents[1], {1, 1, 0});
+    tess::PathRequestRuntime runtime;
+    tess::JointMoveScratch scratch;
+    tess::PibtPriorities priorities;
+    auto options = tess::PathAgentTickOptions{};
+    options.max_blocked_retries = budget;
+    const auto rank = [&](std::size_t agent, tess::Coord3 c) {
+      const auto goal = agents[agent].goal;
+      return static_cast<std::uint32_t>(std::abs(c.x - goal.x) +
+                                        std::abs(c.y - goal.y));
+    };
+
+    std::size_t swaps = 0;
+    for (int tick = 0; tick < 40 && swaps == 0; ++tick) {
+      tess::JointMoveStats stats;
+      (void)tess::tick_weighted_path_agents_with_pibt<
+          World, Walker, 4u, OccupancyTag, ReservationTag>(
+          state, world, agents, runtime, priorities, scratch, rank, options,
+          tess::JointMoveOptions{tess::SwapPolicy::PermitOnDeadlock, 4u},
+          nullptr, &stats);
+      swaps += stats.swaps;
+    }
+    EXPECT_EQ(swaps, 1u) << "budget " << budget;
+    EXPECT_EQ(agents[0].position, (tess::Coord3{2, 1, 0}))
+        << "budget " << budget;
+    EXPECT_EQ(agents[1].position, (tess::Coord3{1, 1, 0}))
+        << "budget " << budget;
   }
 }
 

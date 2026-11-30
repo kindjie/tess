@@ -35,8 +35,8 @@ Published on the documentation site:
 - [Colony composition](tutorial/colony-composition.md): an embedded walkthrough
   of queued edits, dirty topology, bounded planning, movement commit, and
   `DeltaFrame` presentation over the shared 128x128 colony model.
-- [Roadmap](roadmap.md): released vs landed-but-unreleased vs release-gated,
-  deferred, and out-of-scope work.
+- [Roadmap](roadmap.md): released work, what is open after 1.0 (including
+  deferred extensions), and out-of-scope work.
 - [Support](support.md): adopter help, issue, and compatibility guidance;
   the canonical 1.x source-compatibility contract.
 - [For agents](for-agents.md): machine-adoption recipe; `llms.txt` is

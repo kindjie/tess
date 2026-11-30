@@ -126,6 +126,21 @@ void ecs_mark_tile_dirty(World& world, Coord3 tile, DirtyMask mask) {
   }
 }
 
+// Releases the occupancy claim at an on-board agent's stored tile. A sparse
+// world can evict the chunk under an agent through ordinary
+// least-recently-used pressure. The claim ended with the evicted page and a
+// rematerialized page starts unoccupied, so a tile whose chunk is not
+// resident has nothing to clear and nothing to mark dirty.
+template <typename World, typename OccupancyTag>
+void ecs_release_tile(World& world, Coord3 tile, DirtyMask mask) {
+  auto* occupied = world.template try_field<OccupancyTag>(tile);
+  if (occupied == nullptr) {
+    return;
+  }
+  *occupied = false;
+  ecs_mark_tile_dirty(world, tile, mask);
+}
+
 }  // namespace detail
 
 /**
@@ -231,7 +246,9 @@ static_assert(PathAgentSink<EnttPathAgentSink<>>);
  * Creates and indexes an idle on-board agent at `position`.
  *
  * Returns `entt::null` without mutation when the tile cannot resolve or is
- * occupied according to either the world field or occupancy index.
+ * occupied according to either the world field or occupancy index. On a
+ * sparse world a tile whose chunk is not resident cannot resolve: the intent
+ * never changes residency, so make the chunk resident first.
  */
 template <typename World, typename OccupancyTag>
 [[nodiscard]] auto spawn_entt_path_agent(
@@ -285,6 +302,11 @@ template <typename World, typename OccupancyTag>
  *
  * Returns false without mutation when `entity` has no `PathState`. On-board
  * agents must use this operation rather than raw registry destruction.
+ *
+ * On a sparse world the chunk under the agent may have been evicted since
+ * the tile was claimed. That is not an error: the claim ended with the page,
+ * so the intent still succeeds, erases the index entry and records the
+ * despawn, and writes no occupancy or dirty mark for the absent chunk.
  */
 template <typename World, typename OccupancyTag>
 auto despawn_entt_path_agent(entt::registry& registry, World& world,
@@ -297,11 +319,10 @@ auto despawn_entt_path_agent(entt::registry& registry, World& world,
   }
   if (!registry.all_of<OffBoard>(entity)) {
     const auto position = state->agent.position;
-    world.template field<OccupancyTag>(position) = false;
+    detail::ecs_release_tile<World, OccupancyTag>(world, position, dirty_mask);
     const auto erased = index.erase(position);
     TESS_ASSERT(erased == EnttHandleAdapter::to_handle(entity));
     static_cast<void>(erased);
-    detail::ecs_mark_tile_dirty(world, position, dirty_mask);
     if (render_deltas != nullptr) {
       // A parked despawn records nothing: parking already released the
       // tile and recorded it.
@@ -318,6 +339,12 @@ auto despawn_entt_path_agent(entt::registry& registry, World& world,
  *
  * The goal component is retained for the next collection. Returns false
  * without mutation for parked agents or unavailable destinations.
+ *
+ * On a sparse world a destination whose chunk is not resident is
+ * unavailable. The intent never changes residency, because materializing
+ * the destination could evict another chunk; call `ensure_resident()` on it
+ * first. The source chunk need not be resident: if it was evicted, the old
+ * claim ended with the page and only the destination is written and marked.
  */
 template <typename World, typename OccupancyTag>
 auto teleport_entt_path_agent(entt::registry& registry, World& world,
@@ -334,14 +361,13 @@ auto teleport_entt_path_agent(entt::registry& registry, World& world,
     return false;
   }
   const auto from = state->agent.position;
-  world.template field<OccupancyTag>(from) = false;
+  detail::ecs_release_tile<World, OccupancyTag>(world, from, dirty_mask);
   world.template field<OccupancyTag>(to) = true;
   index.move(from, to, EnttHandleAdapter::to_handle(entity));
   auto fresh = PathAgentState{};
   fresh.position = to;
   state->agent = fresh;
   registry.get<TilePosition>(entity).coord = to;
-  detail::ecs_mark_tile_dirty(world, from, dirty_mask);
   detail::ecs_mark_tile_dirty(world, to, dirty_mask);
   if (render_deltas != nullptr) {
     render_deltas->record_teleport(EnttHandleAdapter::to_handle(entity), from,
@@ -355,6 +381,10 @@ auto teleport_entt_path_agent(entt::registry& registry, World& world,
  *
  * A retained goal remains inert until placement. Returns false for a missing
  * lifecycle component or an agent already parked.
+ *
+ * As with despawn, an agent whose sparse chunk was evicted parks normally:
+ * the index entry is erased and the park recorded, with no occupancy write
+ * or dirty mark for the absent chunk.
  */
 template <typename World, typename OccupancyTag>
 auto park_entt_path_agent(entt::registry& registry, World& world,
@@ -366,13 +396,12 @@ auto park_entt_path_agent(entt::registry& registry, World& world,
     return false;
   }
   const auto position = state->agent.position;
-  world.template field<OccupancyTag>(position) = false;
+  detail::ecs_release_tile<World, OccupancyTag>(world, position, dirty_mask);
   const auto erased = index.erase(position);
   TESS_ASSERT(erased == EnttHandleAdapter::to_handle(entity));
   static_cast<void>(erased);
   clear_path_agent_goal(state->agent);
   registry.emplace<OffBoard>(entity);
-  detail::ecs_mark_tile_dirty(world, position, dirty_mask);
   if (render_deltas != nullptr) {
     render_deltas->record_park(EnttHandleAdapter::to_handle(entity), position);
   }
@@ -383,7 +412,8 @@ auto park_entt_path_agent(entt::registry& registry, World& world,
  * Places a parked agent at an available tile and restores its occupancy claim.
  *
  * Returns false without mutation when the agent is not parked or the tile is
- * unavailable.
+ * unavailable, which on a sparse world includes a tile whose chunk is not
+ * resident.
  */
 template <typename World, typename OccupancyTag>
 auto place_entt_path_agent(entt::registry& registry, World& world,
