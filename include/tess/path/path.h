@@ -312,6 +312,7 @@ class ContentVersionDependencies {
 
   void clear() noexcept {
     chunks_.clear();
+    key_end_ = 0;
     generations_.clear();
   }
 
@@ -332,6 +333,9 @@ class ContentVersionDependencies {
   void add_chunk_unique(const World& world, ChunkKey key) {
     const auto version = snapshot(world, key, chunks_.size());
     chunks_.push_back(ContentVersionDependency{key, version});
+    // Saturate so the largest representable key cannot wrap to zero.
+    const auto end = key.value + 1;
+    key_end_ = std::max(key_end_, end == 0 ? key.value : end);
   }
 
   template <typename World>
@@ -363,9 +367,13 @@ class ContentVersionDependencies {
         }
       }
     } else {
+      // One bound check covers every recorded key, so the walk itself
+      // stays an unchecked compare per dependency.
+      if (key_end_ > World::chunk_count) {
+        return false;
+      }
       for (const auto chunk : chunks_) {
-        const auto* meta = world.try_meta(chunk.key);
-        if (meta == nullptr || meta->content_version != chunk.content_version) {
+        if (world.meta(chunk.key).content_version != chunk.content_version) {
           return false;
         }
       }
@@ -405,6 +413,9 @@ class ContentVersionDependencies {
   }
 
   std::vector<ContentVersionDependency> chunks_;
+  // One past the largest recorded chunk key, so a dense validation can
+  // reject a world that lacks any recorded key with a single compare.
+  std::uint64_t key_end_ = 0;
   // Parallel to chunks_ for sparse captures; unused (empty) on dense worlds.
   std::vector<ResidencyGeneration> generations_;
 };

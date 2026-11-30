@@ -152,6 +152,9 @@ TEST(TessPathRuntime, ReserveKeepsPublishedResultsAvailable) {
   EXPECT_EQ(result.path.data(), grown[0].path.data());
   const auto checked = runtime.try_result(ticket);
   ASSERT_TRUE(checked.has_value());
+  if (!checked.has_value()) {
+    return;
+  }
   EXPECT_EQ(checked->path.data(), result.path.data());
   EXPECT_EQ(runtime.result(invalid).status, tess::PathStatus::InvalidStart);
   EXPECT_TRUE(runtime.result(invalid).path.empty());

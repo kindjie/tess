@@ -11,6 +11,7 @@
 #include <tess/tess.h>
 
 #include <cstdio>
+#include <exception>
 #include <vector>
 
 namespace {
@@ -198,7 +199,7 @@ void disarm(World& world, tess::PathAgentTickState& tick_state,
 
 }  // namespace
 
-int main() {
+auto run_example() -> int {
   // The composed expression must still let the library prove the cost
   // range is safe. Omitting a maximum on a hand-rolled cost expression
   // degrades this to Unknown silently; this turns that into a compile
@@ -306,4 +307,18 @@ int main() {
               failures == 0 ? "OK" : "FAILURES", failures, scoped_total,
               arrived);
   return failures == 0 ? 0 : 1;
+}
+
+// When exceptions are enabled, report anything thrown at one boundary.
+int main() {
+#if TESS_HAS_EXCEPTIONS
+  try {
+    return run_example();
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "congestion_pricing failed: %s\n", error.what());
+    return 1;
+  }
+#else
+  return run_example();
+#endif
 }

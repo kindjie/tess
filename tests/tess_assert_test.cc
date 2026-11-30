@@ -650,8 +650,8 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(std::size_t{1},
                       static_cast<std::size_t>(SparseWorld::page_byte_size*
                                                    SparseWorld::chunk_count)),
-    [](const ::testing::TestParamInfo<std::size_t>& info) {
-      return info.param == 1 ? "Hashed" : "Direct";
+    [](const ::testing::TestParamInfo<std::size_t>& mode) {
+      return mode.param == 1 ? "Hashed" : "Direct";
     });
 
 // `IntentPayloadView::as<T>` is the one place the typed-intent surface
