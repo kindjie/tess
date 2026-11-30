@@ -305,7 +305,10 @@ class ContentVersionDependencies {
     ContentVersion content_version{};
   };
 
-  void reserve(std::size_t count) { chunks_.reserve(count); }
+  void reserve(std::size_t count) {
+    chunks_.reserve(count);
+    generations_.reserve(count);
+  }
 
   void clear() noexcept {
     chunks_.clear();
@@ -1065,6 +1068,14 @@ class DistanceFieldScratch {
   void touch_node(std::size_t offset, std::uint64_t index) {
     generation_[offset] = epoch_;
     touched_.push_back(index);
+  }
+
+  // distance_ is the size marker for generation_ too: empty it first and size
+  // it last, so a failed allocation leaves the scratch unsized for retry.
+  void grow_nodes(std::size_t node_count) {
+    distance_.clear();
+    generation_.assign(node_count, 0);
+    distance_.assign(node_count, std::numeric_limits<std::uint32_t>::max());
   }
 
   // Dense-only convenience (offset == index) for distance-field functions
@@ -2072,8 +2083,7 @@ template <typename WorldType, typename Tag>
   const auto node_count = space.capacity_hint();
   if (scratch.distance_.size() != node_count) {
     TESS_DIAG_EVENT(path_initialize);
-    scratch.generation_.assign(node_count, 0);
-    scratch.distance_.assign(node_count, infinite_distance);
+    scratch.grow_nodes(node_count);
   }
 
   const auto goal_index = detail::tile_index<Shape>(goal);
@@ -2356,8 +2366,7 @@ template <typename WorldType, typename Class, typename Provider>
   const auto node_count = space.capacity_hint();
   if (scratch.distance_.size() != node_count) {
     TESS_DIAG_EVENT(path_initialize);
-    scratch.generation_.assign(node_count, 0);
-    scratch.distance_.assign(node_count, infinite_distance);
+    scratch.grow_nodes(node_count);
   }
 
   const auto goal_offset = space.offset(goal_index);

@@ -1272,4 +1272,52 @@ TEST(TessPibtMovement, BoundedAttachmentArrivesWhereUnboundedParks) {
   }
 }
 
+TEST(TessPibtMovement, TickDriverDeadlockThresholdIsCappedAtTheRetryBudget) {
+  // The PIBT tick driver shares the joint driver's cap (see the matching
+  // joint-movement test): `blocked_retries` stops at the budget, so a
+  // `deadlock_ticks` above it is met once the budget is spent. Two agents
+  // with crossed goals in a two-tile corridor resolve only by a swap.
+  for (const std::uint32_t budget : {2u, 0u}) {
+    World world;
+    fill_world(world, false);
+    world.field<PassableTag>(tess::Coord3{1, 1, 0}) = true;
+    world.field<PassableTag>(tess::Coord3{2, 1, 0}) = true;
+    tess::PathAgentTickState state;
+    std::vector<tess::PathAgentState> agents(2);
+    agents[0].position = {1, 1, 0};
+    agents[1].position = {2, 1, 0};
+    for (const auto& agent : agents) {
+      world.field<OccupancyTag>(agent.position) = true;
+    }
+    tess::set_path_agent_goal(state, agents[0], {2, 1, 0});
+    tess::set_path_agent_goal(state, agents[1], {1, 1, 0});
+    tess::PathRequestRuntime runtime;
+    tess::JointMoveScratch scratch;
+    tess::PibtPriorities priorities;
+    auto options = tess::PathAgentTickOptions{};
+    options.max_blocked_retries = budget;
+    const auto rank = [&](std::size_t agent, tess::Coord3 c) {
+      const auto goal = agents[agent].goal;
+      return static_cast<std::uint32_t>(std::abs(c.x - goal.x) +
+                                        std::abs(c.y - goal.y));
+    };
+
+    std::size_t swaps = 0;
+    for (int tick = 0; tick < 40 && swaps == 0; ++tick) {
+      tess::JointMoveStats stats;
+      (void)tess::tick_weighted_path_agents_with_pibt<
+          World, Walker, 4u, OccupancyTag, ReservationTag>(
+          state, world, agents, runtime, priorities, scratch, rank, options,
+          tess::JointMoveOptions{tess::SwapPolicy::PermitOnDeadlock, 4u},
+          nullptr, &stats);
+      swaps += stats.swaps;
+    }
+    EXPECT_EQ(swaps, 1u) << "budget " << budget;
+    EXPECT_EQ(agents[0].position, (tess::Coord3{2, 1, 0}))
+        << "budget " << budget;
+    EXPECT_EQ(agents[1].position, (tess::Coord3{1, 1, 0}))
+        << "budget " << budget;
+  }
+}
+
 }  // namespace

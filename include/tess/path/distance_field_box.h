@@ -59,8 +59,7 @@ template <typename World, typename Class, typename Provider>
   const auto node_count = space.capacity_hint();
   if (scratch.distance_.size() != node_count) {
     TESS_DIAG_EVENT(path_initialize);
-    scratch.generation_.assign(node_count, 0);
-    scratch.distance_.assign(node_count, infinite_distance);
+    scratch.grow_nodes(node_count);
   }
 
   const auto goal_offset = space.offset(goal_index);

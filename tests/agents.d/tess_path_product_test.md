@@ -21,3 +21,5 @@
 - The cross-shape replay case leaves both worlds unedited on purpose: every
   content version is then equal, and the small world's chunk keys all exist
   in the large one, so only the product's shape binding can reject it.
+- The cross-shape store case uses a transposed shape so tile, chunk and
+  local-tile counts all match; only the shape and chunk extents differ.

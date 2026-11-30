@@ -13,3 +13,6 @@
   in that test's own comment.
 - Reattachment uses two passes within one tick so planning cannot restore
   the route result between the off-route step and the return.
+- The deadlock-cap case mirrors the joint one through the PIBT tick
+  driver; its two-tile corridor has no pocket, so inheritance cannot
+  resolve it without a swap.

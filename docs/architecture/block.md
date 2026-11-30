@@ -6,9 +6,11 @@ description: >-
 
 # Block Foundation
 
-The current block layer is a minimal serial domain executor over always-resident
-world storage. It lives in `include/tess/block/block.h` and is exported by
-`tess/tess.h`.
+The current block layer is a minimal serial domain executor over world
+storage. It compiles against always-resident and sparse worlds, and on a
+sparse world it visits only resident chunks (see
+[Sparse worlds](#sparse-worlds)). It lives in `include/tess/block/block.h`
+and is exported by `tess/tess.h`.
 
 ## Public Surface
 
@@ -23,7 +25,8 @@ world storage. It lives in `include/tess/block/block.h` and is exported by
 - `explicit_chunk_domain(span)` copies and sorts explicit keys in ascending
   `ChunkKey` order.
 - `dirty_chunk_domain(world, mask)` and `active_chunk_domain(world, mask)`
-  return owning domains using the current always-resident metadata queries.
+  return owning domains using the world's current dirty and active
+  metadata queries.
 - `BlockScratch` owns caller-reusable temporary storage backed by a heap
   `std::byte[]` buffer aligned for `std::max_align_t`. `reserve_bytes(bytes)`
   grows the backing store when needed by allocating a fresh buffer: growth
@@ -144,6 +147,7 @@ scans stay unordered. `dirty_chunks()`/`active_chunks()` return a newly
 allocated vector, so only the caller-owned
 `collect_dirty_chunks()`/`collect_active_chunks()` avoid allocating, and
 only when the output vector already has capacity.
+
 The hot executor path does not allocate when passed a prebuilt `ChunkDomain`.
 Policy-typed `ReadOnly` contexts enforce const page, metadata, and field span
 access at compile time. Prebuilt `BlockCtx` iteration is also allocation-free,
@@ -157,6 +161,17 @@ not define movement legality, neighbor ordering, direction enums, halo loading,
 transition providers, or cross-chunk field access. Topology and path systems
 use signed local candidates plus `contains_local` to decide whether a candidate
 remains inside the chunk or needs an explicit transition.
+
+## Sparse worlds
+
+A domain is a snapshot of chunk keys; the block layer neither loads nor pins
+chunks. On a sparse world each `ChunkView` resolves its key once with the
+world's checked lookup, and a key that is not resident when it is visited
+stops the process with a diagnostic in every build. Evicting a chunk,
+including through an `ensure_resident` call that triggers LRU eviction,
+therefore expires every domain that names it: build the domain after the
+residency changes and iterate it before the next. On an always-resident
+world the view binds with the unchecked lookup and pays no residency check.
 
 ## Remaining TDD Differences
 
@@ -176,12 +191,13 @@ layer built above it:
   conservative parallel ownership check for planned `UniquePerChunk` work.
 - Direct block iteration remains serial. Planned `UniquePerChunk` operations
   can run through the production worker-pool phase executor.
-- Domains are chunk-key spans over always-resident storage only; sparse
-  residency, tile subranges, and dynamic residency transitions are not covered.
+- Domains are chunk-key snapshots. On a sparse world the layer does not
+  manage residency: a key evicted after the snapshot fails fast rather than
+  being loaded or skipped. Tile subranges are not covered.
 - Field access stays on `ChunkPage` spans instead of introducing kernel
   parameter binding or generated accessors.
 
-Sparse block domains and tile subranges are not part of this layer. The shipped
+Residency management and tile subranges are not part of this layer. The shipped
 pipeline is deliberately an inlined serial composition layer over resolved
 block sources; worker ownership and phase scheduling remain in queued
 operations.

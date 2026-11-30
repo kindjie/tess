@@ -660,7 +660,8 @@ template <typename World, typename Class, std::uint32_t MaxCost,
   auto moved =
       advance_path_agents_with_pibt<World, Class, OccupancyTag, ReservationTag>(
           world, agents, state.routes, priorities, scratch,
-          std::forward<Ranking>(rank), pibt_options,
+          std::forward<Ranking>(rank),
+          detail::tick_driver_swap_options(pibt_options, options),
           PathAgentAdvanceOptions{options.max_steps,
                                   options.movement_dirty_mask},
           state.flow_accounting);

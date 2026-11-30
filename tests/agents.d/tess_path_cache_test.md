@@ -15,3 +15,9 @@
   capture, and its route crosses four chunks so that capture grows its
   storage more than once; a single-chunk route would leave an empty, already
   invalid dependency set and hide a status published too early.
+- The field-scratch growth case sizes each fresh scratch for the small world
+  before injecting failures into a build for the larger one, then rebuilds
+  for the small world: only that order lets a stale size marker skip
+  regrowth. libstdc++'s strongly exception-safe `vector::assign` hides the
+  defect, so the case can fail only on a standard library that frees before
+  it reallocates, such as libc++.

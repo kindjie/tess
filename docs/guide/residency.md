@@ -54,6 +54,14 @@ options (`use_unit_field_product_cache`,
 world. A sparse world ignores them: requests take the runtime's exact,
 non-product path, and the route cache keeps whole-world invalidation.
 
+Block iteration (`tess/block/block.h`) also compiles on both. A chunk
+domain is a snapshot of keys, and on a sparse world every key in it must
+still be resident when it is iterated: a key that is not stops the process
+with a diagnostic in every build. Evicting a chunk, including through an
+`ensure_resident` call that triggers LRU eviction, expires every domain
+that names it, so build the domain after residency changes and iterate it
+before the next.
+
 ## Thresholds
 
 The Tess-owned inline page-storage cost is a compile-time constant — print or

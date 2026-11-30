@@ -852,6 +852,42 @@ TEST(TessPathProduct, CacheNormalizesRawTagAndIdentityClass) {
       nullptr);
 }
 
+TEST(TessPathProduct, CacheRejectsStoringAProductUnderAnotherShape) {
+  // A transposed shape has the same tile, chunk and local-tile counts, so
+  // only the shape and chunk extents tell the two keys apart. Every reader
+  // rejects such a product; the store must too, rather than count it a hit.
+  using Wide = tess::Shape<tess::Extent3{16, 8, 1}, tess::Extent3{4, 4, 1}>;
+  using Tall = tess::Shape<tess::Extent3{8, 16, 1}, tess::Extent3{4, 4, 1}>;
+  using WideWorld = tess::AlwaysResidentWorld<Wide, Schema>;
+  using TallWorld = tess::AlwaysResidentWorld<Tall, Schema>;
+  static_assert(WideWorld::chunk_count == TallWorld::chunk_count);
+  static_assert(WideWorld::local_tile_count == TallWorld::local_tile_count);
+  WideWorld wide;
+  fill_passable(wide, true);
+  tess::DistanceFieldScratch scratch;
+  tess::GoalSet goals;
+  goals.add(tess::Coord3{1, 1, 0});
+  tess::FieldProductCache cache;
+
+  const auto build = [&](tess::DistanceFieldProduct& product) {
+    ASSERT_EQ((tess::build_distance_field_product<WideWorld, PassableTag>(
+                   wide, goals, product, scratch))
+                  .status,
+              tess::PathStatus::Found);
+  };
+  tess::DistanceFieldProduct product;
+  build(product);
+  EXPECT_FALSE((cache.store<TallWorld, PassableTag>(std::move(product))));
+  tess::DistanceFieldProduct reusing;
+  build(reusing);
+  EXPECT_EQ((cache.store_reusing<TallWorld, PassableTag>(reusing)), nullptr);
+  EXPECT_EQ(cache.stats().entries, 0u);
+
+  tess::DistanceFieldProduct matching;
+  build(matching);
+  EXPECT_TRUE((cache.store<WideWorld, PassableTag>(std::move(matching))));
+}
+
 TEST(TessPathProduct, ProviderProductAndCacheStampStairModel) {
   using StairSchema = tess::FieldSchema<tess::Field<PassableTag, bool>,
                                         tess::Field<CostTag, std::uint32_t>,

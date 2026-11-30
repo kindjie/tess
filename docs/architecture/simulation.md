@@ -84,7 +84,15 @@ of agents shifts one place), and swaps (the two-agent cycle) all fail
   `Forbid` (default; the standard multi-agent path finding constraint),
   `Permit`, or `PermitOnDeadlock`, which admits the exchange only after both
   members have been blocked for `JointMoveOptions::deadlock_ticks`
-  consecutive ticks. Permitting a swap means both agents traverse the same
+  consecutive ticks. The gate reads each member's `blocked_retries`, which
+  the tick drivers stop counting at `PathAgentTickOptions::max_blocked_retries`,
+  so the joint and PIBT tick drivers cap the threshold at that budget: an
+  agent that has exhausted its budget while blocked is deadlock evidence, the
+  pair exchanges on the tick the budget runs out (before `MarkUnreachable`
+  would terminalize it), and a zero budget admits the first mutual block as
+  `Permit` does. Called directly, the advance helpers compare the
+  caller-maintained counters with `deadlock_ticks` as given. Permitting a
+  swap means both agents traverse the same
   edge in opposite directions for one tick — a semantic decision, not a
   tuning knob. Cycles of length three or more involve no shared edge and are
   admitted under every policy.

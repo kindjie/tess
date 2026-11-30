@@ -60,8 +60,7 @@ template <typename World, typename Class, std::uint32_t MaxCost>
   const auto node_count = space.capacity_hint();
   if (scratch.distance_.size() != node_count) {
     TESS_DIAG_EVENT(path_initialize);
-    scratch.generation_.assign(node_count, 0);
-    scratch.distance_.assign(node_count, infinite_distance);
+    scratch.grow_nodes(node_count);
   }
   if (scratch.target_generation_.size() != node_count) {
     // The provider-aware heap builder shares distance_ but never uses settle

@@ -1021,6 +1021,120 @@ TEST(TessPathCache, SearchScratchGrowthFailureLeavesScratchRetryable) {
   });
 }
 
+// A distance-field build regrows the scratch's node arrays when the world's
+// node count differs from the previous build's. Whichever allocation fails
+// while growing for a larger world, a rebuild for the world the scratch was
+// already sized for must regrow every array, not write through one the
+// failed growth emptied. Every builder that sizes those arrays is covered.
+TEST(TessPathCache, FieldScratchGrowthFailureLeavesScratchRetryable) {
+  if (!tess_test::allocation_failure_injection_supported()) {
+    GTEST_SKIP() << "allocation failure injection is unavailable with this "
+                    "allocator/runtime configuration";
+  }
+
+  using Small = tess::AlwaysResidentWorld<TopDown2D, Schema>;
+  using Large = tess::AlwaysResidentWorld<Mid2D, Schema>;
+  Small small;
+  Large large;
+  fill_passable(small, true);
+  fill_cost(small, 1);
+  fill_passable(large, true);
+  fill_cost(large, 1);
+  constexpr auto policy = tess::MissingChunkPolicy::AssumeImpassable;
+  constexpr auto goal = tess::Coord3{1, 1, 0};
+  tess::GoalSet goals;
+  goals.add(goal);
+
+  const auto expect_retryable = [&](auto&& build) {
+    tess::DistanceFieldScratch reference_scratch;
+    const auto reference = build(small, reference_scratch);
+    ASSERT_EQ(reference.status, tess::PathStatus::Found);
+    auto saw_failure = false;
+    auto reached_success = false;
+    for (std::size_t failure_index = 0; failure_index < 64; ++failure_index) {
+      tess::DistanceFieldScratch scratch;
+      ASSERT_EQ(build(small, scratch).status, tess::PathStatus::Found);
+      auto threw = false;
+      {
+        tess_test::ScopedAllocationFailure failure{failure_index};
+        try {
+          static_cast<void>(build(large, scratch));
+        } catch (const std::bad_alloc&) {
+          threw = true;
+        }
+      }
+      if (!threw) {
+        reached_success = true;
+        break;
+      }
+      saw_failure = true;
+      const auto retry = build(small, scratch);
+      EXPECT_EQ(retry.status, reference.status);
+      EXPECT_EQ(retry.reached_nodes, reference.reached_nodes);
+    }
+    EXPECT_TRUE(saw_failure);
+    EXPECT_TRUE(reached_success);
+  };
+
+  expect_retryable([&](const auto& world, tess::DistanceFieldScratch& s) {
+    using W = std::remove_cvref_t<decltype(world)>;
+    return tess::build_distance_field<W, PassableTag>(world, goal, s, policy);
+  });
+  expect_retryable([&](const auto& world, tess::DistanceFieldScratch& s) {
+    using W = std::remove_cvref_t<decltype(world)>;
+    return tess::build_weighted_distance_field<W, WeightedMovement>(world, goal,
+                                                                    s, policy);
+  });
+  expect_retryable([&](const auto& world, tess::DistanceFieldScratch& s) {
+    using W = std::remove_cvref_t<decltype(world)>;
+    return tess::build_bounded_weighted_distance_field<W, WeightedMovement, 4u>(
+        world, goal, s, policy);
+  });
+  expect_retryable([&](const auto& world, tess::DistanceFieldScratch& s) {
+    using W = std::remove_cvref_t<decltype(world)>;
+    const auto box = tess::Box3{
+        tess::Coord3{0, 0, 0},
+        tess::ShapeTraits<typename W::shape_type>::size,
+    };
+    return tess::build_weighted_distance_field_in_box<W, WeightedMovement>(
+        world, goal, box, s, policy, tess::AdjacentTransitions{});
+  });
+  expect_retryable([&](const auto& world, tess::DistanceFieldScratch& s) {
+    using W = std::remove_cvref_t<decltype(world)>;
+    tess::DistanceFieldProduct product;
+    return tess::build_distance_field_product<W, PassableTag>(world, goals,
+                                                              product, s);
+  });
+  expect_retryable([&](const auto& world, tess::DistanceFieldScratch& s) {
+    using W = std::remove_cvref_t<decltype(world)>;
+    tess::DistanceFieldProduct product;
+    return tess::build_weighted_distance_field_product<W, WeightedMovement>(
+        world, goals, product, s);
+  });
+}
+
+// A sparse capture records each chunk's residency generation beside its
+// content version, so `reserve` must cover both arrays for a reserved
+// capture to stay allocation-free.
+TEST(TessPathCache, ReservedDependenciesCaptureSparseChunksWithoutAllocating) {
+  using World = tess::SparseResidentWorld<TopDown2D, Schema>;
+  World world{tess::ResidencyConfig{World::page_byte_size * 4}};
+  for (std::uint64_t key = 0; key < World::chunk_count; ++key) {
+    static_cast<void>(world.ensure_resident(tess::ChunkKey{key}));
+  }
+  tess::ContentVersionDependencies dependencies;
+  dependencies.reserve(World::chunk_count);
+  {
+    tess_test::ScopedAllocationCounter counter;
+    for (std::uint64_t key = 0; key < World::chunk_count; ++key) {
+      dependencies.add_chunk(world, tess::ChunkKey{key});
+    }
+    EXPECT_EQ(counter.count(), 0u);
+  }
+  EXPECT_EQ(dependencies.size(), World::chunk_count);
+  EXPECT_TRUE(dependencies.is_valid(world));
+}
+
 // A product becomes replayable only once its whole dependency set is
 // captured. Whichever allocation fails during a build, the abandoned product
 // must not replay: a partial set would keep serving the route after an edit
