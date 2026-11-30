@@ -345,11 +345,19 @@ if(TESS_BUILD_TESTING)
     set(_tess_corpus "${PROJECT_SOURCE_DIR}/tests/fuzz/corpus/world_archive")
     file(READ "${_tess_corpus}/canonical-v2.hex" _tess_seed)
     string(REPLACE "\r\n" "\n" _tess_seed "${_tess_seed}")
-    file(WRITE "${PROJECT_BINARY_DIR}/fuzz-seed-lf/canonical-v2.hex"
-         "${_tess_seed}")
-    string(REPLACE "\n" "\r\n" _tess_seed "${_tess_seed}")
-    file(WRITE "${PROJECT_BINARY_DIR}/fuzz-seed-crlf/canonical-v2.hex"
-         "${_tess_seed}")
+    # file(WRITE) translates line endings on Windows, which would turn a
+    # CRLF copy into CR CR LF. NEWLINE_STYLE writes the bytes named.
+    foreach(_tess_seed_style IN ITEMS LF CRLF)
+      string(TOLOWER "${_tess_seed_style}" _tess_seed_case)
+      file(
+        CONFIGURE
+        OUTPUT
+          "${PROJECT_BINARY_DIR}/fuzz-seed-${_tess_seed_case}/canonical-v2.hex"
+        CONTENT "${_tess_seed}"
+        @ONLY
+        NEWLINE_STYLE ${_tess_seed_style}
+      )
+    endforeach()
     foreach(_tess_seed_case IN ITEMS corpus lf crlf)
       if(_tess_seed_case STREQUAL "corpus")
         set(_tess_seed_dir "${_tess_corpus}")

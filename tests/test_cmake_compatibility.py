@@ -684,16 +684,20 @@ def test_an_embedding_parent_controls_tess_install_rules(tmp_path):
         )
         build = parent / "build"
         prefix = parent / "prefix"
-        subprocess.run(
+        # CI exports a compiler launcher that this job does not install.
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.endswith("_COMPILER_LAUNCHER")
+        }
+        for command in (
             ["cmake", "-S", str(parent), "-B", str(build), *options],
-            check=True,
-            capture_output=True,
-        )
-        subprocess.run(
             ["cmake", "--install", str(build), "--prefix", str(prefix)],
-            check=True,
-            capture_output=True,
-        )
+        ):
+            result = subprocess.run(
+                command, env=environment, capture_output=True, text=True
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
         return prefix
 
     # The default is unchanged: a vendored tess still installs itself.
