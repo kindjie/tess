@@ -508,14 +508,17 @@ inline auto advance_path_agents_with_movement(
       agent.position = to;
       detail::resume_path_agent(agent);
       ++stats.advanced;
-      if (agent.position == agent.goal) {
+      // Settle the arrival first, then notify from one call site.
+      const bool arrived = agent.position == agent.goal;
+      if (arrived) {
         arrive_path_agent(agent, accounting);
         agent.last_result = PathStatus::Found;
         ++stats.arrived;
-        on_commit(agent_index, from, to);
-        break;
       }
       on_commit(agent_index, from, to);
+      if (arrived) {
+        break;
+      }
     }
   }
 
@@ -704,14 +707,17 @@ inline auto advance_path_agents_with_movement(
       agent.position = to;
       detail::resume_path_agent(agent);
       ++stats.advanced;
-      if (agent.position == agent.goal) {
+      // Settle the arrival first, then notify from one call site.
+      const bool arrived = agent.position == agent.goal;
+      if (arrived) {
         arrive_path_agent(agent, accounting);
         agent.last_result = PathStatus::Found;
         ++stats.arrived;
-        on_commit(agent_index, from, to);
-        break;
       }
       on_commit(agent_index, from, to);
+      if (arrived) {
+        break;
+      }
     }
   }
 
