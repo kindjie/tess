@@ -26,3 +26,13 @@
   route differs in tiles from a fresh search, so identity is visibly not
   promised. That last assertion depends on the obstacle map leaving ties;
   an open grid yields no difference. It does not pin which requests differ.
+- The interrupted-build case throws an allocation failure out of every
+  statement of the chunk-portal builder. Clang 16 through 19 on Linux, at
+  any optimization level above `-O0`, miscompiled the unwind path of one of
+  them: copying the best candidate's waypoints inside the selection loop
+  handed the catch handler the candidate's score in place of the exception
+  pointer. GCC 12 to 14, a later Clang and AppleClang were unaffected. The
+  selection now exchanges the two waypoint buffers, which cannot throw. If
+  this case crashes inside the C++ runtime's catch entry on one compiler
+  only, look for a newly throwing statement in that loop before suspecting
+  the library's own unwinding.

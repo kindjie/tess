@@ -157,8 +157,10 @@ template <typename World, typename Class>
     if (!found_route || candidate.score < best_score) {
       found_route = true;
       best_score = candidate.score;
-      product.best_waypoints_.assign(product.candidate_waypoints_.begin(),
-                                     product.candidate_waypoints_.end());
+      // Each candidate rebuilds its buffer from empty, so exchanging the
+      // two buffers keeps the best candidate without a copy or an
+      // allocation.
+      product.best_waypoints_.swap(product.candidate_waypoints_);
     }
   }
   {
@@ -169,8 +171,7 @@ template <typename World, typename Class>
     if (candidate.found && (!found_route || candidate.score < best_score)) {
       found_route = true;
       best_score = candidate.score;
-      product.best_waypoints_.assign(product.candidate_waypoints_.begin(),
-                                     product.candidate_waypoints_.end());
+      product.best_waypoints_.swap(product.candidate_waypoints_);
     }
   }
   return found_route;
