@@ -139,8 +139,7 @@ void&#160;</td><td class="memItemRight"><b>reserve</b> (std::size_t entity_capac
 auto&#160;</td><td class="memItemRight"><b>insert</b> (<a class="el" href="structtess_1_1Coord3.html">Coord3</a> tile, <a class="el" href="structtess_1_1EntityHandle.html">EntityHandle</a> entity) -&gt; bool</td></tr>
 <tr class="memitem:a2973d08fea27d00190fdc76fb3553c48" id="r_a2973d08fea27d00190fdc76fb3553c48"><td class="memItemLeft"><a id="a2973d08fea27d00190fdc76fb3553c48" name="a2973d08fea27d00190fdc76fb3553c48"></a>
 auto&#160;</td><td class="memItemRight"><b>erase</b> (<a class="el" href="structtess_1_1Coord3.html">Coord3</a> tile) noexcept -&gt; <a class="el" href="structtess_1_1EntityHandle.html">EntityHandle</a></td></tr>
-<tr class="memitem:aa36dd01bea544a141423609d8ccff407" id="r_aa36dd01bea544a141423609d8ccff407"><td class="memItemLeft"><a id="aa36dd01bea544a141423609d8ccff407" name="aa36dd01bea544a141423609d8ccff407"></a>
-void&#160;</td><td class="memItemRight"><b>move</b> (<a class="el" href="structtess_1_1Coord3.html">Coord3</a> from, <a class="el" href="structtess_1_1Coord3.html">Coord3</a> to, <a class="el" href="structtess_1_1EntityHandle.html">EntityHandle</a> entity) noexcept</td></tr>
+<tr class="memitem:aa36dd01bea544a141423609d8ccff407" id="r_aa36dd01bea544a141423609d8ccff407"><td class="memItemLeft">void&#160;</td><td class="memItemRight"><a class="el" href="#aa36dd01bea544a141423609d8ccff407">move</a> (<a class="el" href="structtess_1_1Coord3.html">Coord3</a> from, <a class="el" href="structtess_1_1Coord3.html">Coord3</a> to, <a class="el" href="structtess_1_1EntityHandle.html">EntityHandle</a> entity) noexcept</td></tr>
 <tr class="memitem:a31be7b4081d5a15c4cb41bf0d61de53b" id="r_a31be7b4081d5a15c4cb41bf0d61de53b"><td class="memItemLeft"><a id="a31be7b4081d5a15c4cb41bf0d61de53b" name="a31be7b4081d5a15c4cb41bf0d61de53b"></a>
 auto&#160;</td><td class="memItemRight"><b>entity_at</b> (<a class="el" href="structtess_1_1Coord3.html">Coord3</a> tile) const noexcept -&gt; <a class="el" href="structtess_1_1EntityHandle.html">EntityHandle</a></td></tr>
 <tr class="memitem:ac61f58a546be8cbf244c79db3f735d87" id="r_ac61f58a546be8cbf244c79db3f735d87"><td class="memItemLeft"><a id="ac61f58a546be8cbf244c79db3f735d87" name="ac61f58a546be8cbf244c79db3f735d87"></a>
@@ -151,7 +150,43 @@ void&#160;</td><td class="memItemRight"><b>clear</b> () noexcept</td></tr>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Injective tile-to-entity index mirroring ECS agent occupancy.</p>
 <p>Reserve for the maximum population to keep steady-state insertions allocation-free. The index enforces one mapped entity per non-negative tile; mapped tiles must also be marked in the world's occupancy field. </p>
-</div><hr/>The documentation for this class was generated from the following file:<ul>
+</div><a name="doc-func-members" id="doc-func-members"></a><h2 id="header-doc-func-members" class="groupheader">Member Function Documentation</h2>
+<a id="aa36dd01bea544a141423609d8ccff407" name="aa36dd01bea544a141423609d8ccff407"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aa36dd01bea544a141423609d8ccff407">&#9670;&#160;</a></span>move()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">void tess::TileOccupancyIndex::move </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="structtess_1_1Coord3.html">Coord3</a></td>          <td class="paramname"><span class="paramname"><em>from</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="structtess_1_1Coord3.html">Coord3</a></td>          <td class="paramname"><span class="paramname"><em>to</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="structtess_1_1EntityHandle.html">EntityHandle</a></td>          <td class="paramname"><span class="paramname"><em>entity</em></span>&#160;)</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Moves a mapped entity without allocating or rehashing. Fails fast in every build if <span class="tt">from</span> lacks the expected non-null entity. With <span class="tt">TESS_ENABLE_ASSERTS</span>, checks that <span class="tt">to</span> is non-negative and that a destination distinct from <span class="tt">from</span> is empty. Moving to <span class="tt">from</span> keeps its mapping. </p>
+
+</div>
+</div>
+<hr/>The documentation for this class was generated from the following file:<ul>
 <li>include/tess/ecs/<a class="el" href="adapter_8h_source.html">adapter.h</a></li>
 </ul>
 </div><!-- contents -->

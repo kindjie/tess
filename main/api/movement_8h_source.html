@@ -325,11 +325,11 @@ document.addEventListener('DOMContentLoaded',() => { initNavTree('movement_8h_so
 <div class="line"><a id="l00195" name="l00195"></a><span class="lineno">  195</span>  }</div>
 <div class="line"><a id="l00196" name="l00196"></a><span class="lineno">  196</span>}</div>
 <div class="line"><a id="l00197" name="l00197"></a><span class="lineno">  197</span> </div>
-<div class="line"><a id="l00198" name="l00198"></a><span class="lineno">  198</span><span class="comment">// `ClassOrTag` is the mover&#39;s movement class OR a raw passable tag (normalized</span></div>
-<div class="line"><a id="l00199" name="l00199"></a><span class="lineno">  199</span><span class="comment">// exactly as in astar_path), so plan and commit share one vocabulary: every</span></div>
-<div class="line"><a id="l00200" name="l00200"></a><span class="lineno">  200</span><span class="comment">// step A* accepted for a class passes validation for that same class. The</span></div>
-<div class="line"><a id="l00201" name="l00201"></a><span class="lineno">  201</span><span class="comment">// from- and to-tiles may live on different pages; each is resolved and the</span></div>
-<div class="line"><a id="l00202" name="l00202"></a><span class="lineno">  202</span><span class="comment">// class predicate evaluated on its own page.</span></div>
+<div class="line"><a id="l00198" name="l00198"></a><span class="lineno">  198</span><span class="comment">// `ClassOrTag` is a movement class or a raw passable tag. Weighted planning</span></div>
+<div class="line"><a id="l00199" name="l00199"></a><span class="lineno">  199</span><span class="comment">// and commit should use the same class and provider. To compose unit planning</span></div>
+<div class="line"><a id="l00200" name="l00200"></a><span class="lineno">  200</span><span class="comment">// and commit, use a class with the intended predicate and step policy and</span></div>
+<div class="line"><a id="l00201" name="l00201"></a><span class="lineno">  201</span><span class="comment">// `movement::UnitCost` for both calls. Each endpoint&#39;s predicate is evaluated</span></div>
+<div class="line"><a id="l00202" name="l00202"></a><span class="lineno">  202</span><span class="comment">// on its own resolved page.</span></div>
 <div class="line"><a id="l00203" name="l00203"></a><span class="lineno">  203</span> </div>
 <div class="line"><a id="l00204" name="l00204"></a><span class="lineno">  204</span><span class="keyword">namespace </span>detail {</div>
 <div class="line"><a id="l00205" name="l00205"></a><span class="lineno">  205</span> </div>
@@ -391,7 +391,7 @@ document.addEventListener('DOMContentLoaded',() => { initNavTree('movement_8h_so
 <div class="line"><a id="l00261" name="l00261"></a><span class="lineno">  261</span>  <span class="keywordflow">if</span> (!Class::passable(to_page, resolved_to-&gt;local_tile_id)) {</div>
 <div class="line"><a id="l00262" name="l00262"></a><span class="lineno">  262</span>    <span class="keywordflow">return</span> fail(MovementStatus::ImpassableTo);</div>
 <div class="line"><a id="l00263" name="l00263"></a><span class="lineno">  263</span>  }</div>
-<div class="line"><a id="l00264" name="l00264"></a><span class="lineno">  264</span>  <span class="comment">// Exact search rejects a zero-entry-cost goal before enumerating either</span></div>
+<div class="line"><a id="l00264" name="l00264"></a><span class="lineno">  264</span>  <span class="comment">// Weighted search rejects a zero-entry-cost goal before enumerating either</span></div>
 <div class="line"><a id="l00265" name="l00265"></a><span class="lineno">  265</span>  <span class="comment">// regular or provider transitions. The source was a valid search endpoint</span></div>
 <div class="line"><a id="l00266" name="l00266"></a><span class="lineno">  266</span>  <span class="comment">// when the route was planned; commit checks its passability above while a</span></div>
 <div class="line"><a id="l00267" name="l00267"></a><span class="lineno">  267</span>  <span class="comment">// zero-cost destination must invalidate this planned step.</span></div>

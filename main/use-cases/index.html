@@ -1454,7 +1454,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2311,9 +2311,11 @@ keeps answering from the pre-edit snapshot. See
 <li><strong>Feasibility gate</strong> — the precheck rejects definitively unreachable
   goals without expanding the grid; only <code>Unreachable</code> is trusted, so it
   never wrongly fails a solvable query.</li>
-<li><strong>Reproducibility</strong> — ticks are fixed-step and deterministic: the same
-  edits in the same order produce the same plans, which makes experiment
-  runs repeatable and regressions bisectable.</li>
+<li><strong>Reproducibility</strong> — ticks are fixed-step, and with deterministic,
+  operation-local kernels the same edits in the same order produce the same
+  queued results on any worker count. Keep the model's own code
+  reproducible too, and experiment runs become repeatable and regressions
+  bisectable.</li>
 </ul>
 <p>The library is single-process and grid-based: it complements, rather than
 replaces, continuous-space planners and ROS-style middleware.</p>
@@ -2330,8 +2332,14 @@ foraging, and diffusion-style studies:</p>
 <li><strong>Population-scale routing</strong> — agents sharing a goal set amortize one
   field build; the <a href="../architecture/path/">pathfinding note</a> maps each
   workload shape to its API.</li>
-<li><strong>Determinism</strong> — identical seeds and schedules reproduce identical
-  runs, so results are citable and diffable.</li>
+<li><strong>Determinism</strong> — queued-operation results match for identical inputs,
+  serially or on any worker count, when the operation kernels are
+  deterministic and operation-local. Caller-owned tasks, entity iteration
+  order, and floating-point reductions remain the application's to make
+  reproducible, and determinism across machines, compilers, or standard
+  libraries is not claimed; the
+  <a href="../integration-policy/#determinism-across-thread-counts">integration policy</a>
+  states the scope and its conditions.</li>
 </ul>
 <h2 id="headless-simulation-servers-and-batch-runs">Headless simulation: servers and batch runs</h2>
 <p>Nothing in the core loop needs a window. A server or batch experiment

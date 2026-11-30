@@ -1459,7 +1459,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2653,16 +2653,36 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   exact hits but conservatively skip suffix reuse whose historical step-count
   arithmetic cannot recover cost.</li>
 <li><code>ContentVersionDependencies</code> records explicit chunk/content-version pairs
-  and can validate whether those chunks are unchanged. It is supporting
-  infrastructure for retained route products; current unit-route-cache hits
-  use conservative whole-cache invalidation by default.</li>
-<li><code>WeightedRouteProduct</code> stores one verified weighted route plus the chunk
-  content versions touched by that route. Replaying it succeeds only while
-  those chunk content versions are unchanged.</li>
+  and can validate whether those chunks are unchanged. Validation never reads
+  outside the queried world: a recorded key that world does not contain makes
+  the set invalid. On a sparse world each pair also records the chunk's
+  <abbr title="The identity of one interval during which a sparse chunk remains resident.">residency generation</abbr>, so a dependency on a chunk that was evicted, or
+  evicted and rematerialized, is invalid even when the new page reports the
+  old <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>; a chunk recorded while absent is valid only while it
+  stays absent. It is supporting infrastructure for retained route products;
+  current unit-route-cache hits use conservative whole-cache invalidation by
+  default.</li>
+<li><code>WeightedRouteProduct</code> stores one verified weighted route plus the content
+  versions of the chunks that route reads: every chunk the path enters and,
+  for a diagonal step that crosses a chunk boundary under a corner rule, the
+  chunks holding that step's two clearance tiles. Replaying it succeeds only
+  while those content versions are unchanged. Capture follows the path; it
+  does not scan the world. Built and replayed results report the resolved
+  model's <code>cost_scale</code>, as <code>weighted_astar_path</code> does. The product also
+  remembers the shape it was built for and is <code>NotComputed</code> against any
+  other shape; like the other content-version caches it cannot tell two
+  worlds of one shape apart, so keep one product per world. A build that an
+  exception interrupts leaves the product <code>NotComputed</code>: its status is
+  published only after the whole dependency set has been captured.</li>
 <li><code>WeightedPortalRouteProduct</code> stores a supplied-waypoint weighted route
   product. It stitches exact weighted A* segments through caller-provided
   portal waypoints, stores the resulting path, and validates content versions
-  on replay. It also supports an automatic chunk-boundary portal builder and
+  on replay with the same path-and-clearance dependency rule, shape
+  binding, publication order and <code>cost_scale</code> reporting as
+  <code>WeightedRouteProduct</code>. The builders copy the
+  waypoints before the first segment search, so the supplied span may view
+  the <code>PathScratch</code> passed to the same call or the product's own storage. It
+  also supports an automatic chunk-boundary portal builder and
   reports candidate and boundary-scan counters for
   that automatic builder.</li>
 <li><code>WeightedPortalSegmentCache</code> owns caller-managed weighted portal segment
@@ -2677,8 +2697,11 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   <code>SegmentHit</code> with the found flag, status, and cost. The cache never returns
   pointers or spans into its own storage, so <code>store()</code> growth cannot
   invalidate a previous lookup. Found segments record content-version
-  dependencies for the chunks touched by the segment path; cache hits are
-  reused only while those versions still match. Failed segments are not
+  dependencies for the chunks the segment path enters and for the clearance
+  chunks of its chunk-crossing diagonal steps; cache hits are reused only
+  while those versions still match. The class view accepts sparse worlds: a
+  segment misses once a chunk it depends on is evicted, and keeps missing
+  after that chunk is rematerialized. Failed segments are not
   cached, and stale hits leave the output storage untouched. Storage is
   bounded by a segment budget (<code>set_segment_budget</code>, default 256 entries).
   Lowering the budget immediately evicts the oldest entries and reclaims their
@@ -2715,7 +2738,12 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   or unpublished lookup; <code>result(ticket)</code> fails fast for those same conditions
   rather than manufacturing <code>NoPath</code>. A throwing provider leaves the new batch
   unpublished, including its result-status and path-node counters. Cache
-  counters continue to describe the retained cache state. Tickets remain valid
+  counters continue to describe the retained cache state. The published batch
+  survives reservation: when <code>reserve_path_nodes</code> grows path storage, the
+  runtime rebinds every published result to the new storage, so a result
+  fetched afterwards is valid. A <code>PathResult</code> copied before that growth, and a
+  <code>results()</code> or <code>requests()</code> span borrowed before <code>reserve_requests</code> grows
+  the batch arrays, must be fetched again. Tickets remain valid
   until <code>clear_requests()</code> starts a new request set. Tickets do not carry
   runtime identity, so passing a ticket from another runtime remains an
   unenforceable precondition when its index and generation happen to match.
@@ -2762,17 +2790,22 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   replan only those agents -- <code>Following</code> agents keep walking routes
   retained in <code>state.routes</code> (<code>PathAgentRoutes</code>; index-paired with the
   agents span, so reordering or removing agents requires a
-  <code>mark_pathing_dirty</code> -- see the struct comment). In the class forms ONE
-  <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> drives pathing, the precheck, and (for the
-  <code>_with_movement</code> variants) commit validation, so plan and commit provably
-  agree per class. Goals assigned through either <code>set_path_agent_goal</code>
+  <code>mark_pathing_dirty</code> -- see the struct comment). The combined unit tick
+  uses the supplied class's passability predicate and step policy, with unit
+  entry costs for both planning and commit. A passable tile with zero entry
+  cost in the supplied class is traversable. Use a weighted tick when zero
+  entry cost must block traversal. The runtime binds its caches and matches
+  a supplied region graph against the original class. For a manually
+  composed unit plan and commit, pass a class with the intended predicate
+  and step policy and <code>movement::UnitCost</code> to both calls. Goals assigned
+  through either <code>set_path_agent_goal</code>
   overload are picked up on the next tick. <code>Blocked</code> agents consume one retry
   per following movement-enabled tick until <code>options.max_blocked_retries</code> runs
-  out. The default <code>RemainBlocked</code> exhaustion policy then sleeps without
-  inventing <code>NoPath</code>; <code>MarkUnreachable</code> explicitly selects the historical
-  terminal transition. Occupied/reserved destinations retry the retained step
-  without processing because occupancy is intentionally absent from planning
-  passability; other transient failures request a re-search. Ticks with
+  out. The default <code>RemainBlocked</code> policy preserves the goal and last result
+  and skips exhausted retries on scoped passes. <code>MarkUnreachable</code> explicitly
+  selects the terminal transition. Occupied or reserved destinations retry
+  the retained step because planning excludes occupancy. Other transient
+  failures request a re-search. Ticks with
   <code>max_steps == 0</code> pause the retry budget without attempting movement.
   Successful movement resets the consecutive-block count.
   <code>mark_pathing_dirty(state)</code> remains the hook -- and the only correct one --
@@ -2914,7 +2947,26 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   build reported <code>Indeterminate</code>; an unreached or non-resident start preserves
   that <code>Indeterminate</code> outcome. Under <code>AssumeImpassable</code>, the corresponding
   outcomes are <code>NoPath</code> and <code>InvalidStart</code>. Mismatched scratch or an
-  inconsistent descent gradient is <code>NotComputed</code>, never a reachability claim.</li>
+  inconsistent descent gradient is <code>NotComputed</code>.
+  Scratch is mismatched when its last build finished for another goal,
+  resolved model, node layout, node-array size, or sparse resident set, or
+  did not finish because an exception left the flood; the unit and weighted
+  readers apply the same rule. The node layout is the world's shape together
+  with its residency policy: a dense world indexes labels by tile key and a
+  sparse world by resident slot. The node-array size is checked separately
+  because a sparse world sizes its arrays by residency capacity, not by
+  shape, so a field built on a sparse world is never read against a dense
+  one, nor against a sparse world of another capacity.
+  These checks do not identify the world object or its content, and scratch
+  fields carry no content versions. A field read against the same world
+  after an edit, or against another world with the same shape, residency
+  policy and capacity, is descended as it stands. Every step is still
+  checked against the queried world, so a <code>Found</code> route is legal there and
+  its cost is true, but it need not be the shortest route, and <code>NoPath</code> or
+  <code>Indeterminate</code> for an unreached start describes the world the field was
+  built on and can be false for the queried one. Rebuild the field after an
+  edit and keep one scratch per world; use a field product when replay must
+  be validated against content versions.</li>
 <li><code>build_distance_field_product&lt;World, PassableTag&gt;(world, goals, product,
   scratch)</code> builds a multi-source unit-cost product for an ordered <code>GoalSet</code>.</li>
 <li><code>distance_field_product_path&lt;World, PassableTag&gt;(world, start, product,
@@ -3029,8 +3081,16 @@ The cache assumes the caller runs its staleness entry point
 <code>invalidate_if_world_changed</code>) when passability or movement rules change.</p>
 <p>Staleness has two modes (<code>UnitRouteStaleness</code>). The default,
 <code>WholeWorldExact</code>, is deliberately conservative: when any chunk <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>
-changes the whole cache drops, and every served route is identical to fresh
-recomputation. The opt-in <code>ScopedFeasible</code> mode records each stored route's
+changes the whole cache drops. A served route is cost-identical to fresh
+recomputation and legal on the current world. An exact-key hit returns the
+stored route. A suffix hit can return a different tile sequence of the same
+cost than a fresh search from that start would, because the stored route was
+chosen by a search from another start, so routes can depend on what the
+cache has seen. A consumer that needs routes independent of cache history
+(lockstep or replay across peers, save and load) disables the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr> by
+setting <code>PathRuntimeCachePolicy::max_route_entries</code> to 0, so that no request
+is served from a stored route. The opt-in <code>ScopedFeasible</code> mode records each
+stored route's
 chunk footprint with captured content versions and validates it lazily at serve
 time: entries whose crossed chunks are unchanged survive edits elsewhere.
 Surviving routes are guaranteed legal with a truthful cost and were optimal
@@ -3040,9 +3100,13 @@ survivors remain optimal. The mode applies to unit-cost models without
 special transitions on dense worlds (the same condition as suffix reuse —
 those are the models whose accepted steps read only tiles on the path);
 other models' entries, and all sparse-world entries, keep whole-world
-sensitivity.</p>
+sensitivity. The cache is meant for one world. If it is read against
+another, a scoped entry that recorded a chunk the queried world does not
+hold is retired when it is next validated; its metadata is never read.</p>
 <p>Weighted route products are narrower than the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr>: they store one
-weighted path and the chunk content versions for chunks touched by that path.
+weighted path and the chunk content versions for the chunks that path reads
+(the chunks it enters and the clearance chunks of its chunk-crossing
+diagonal steps).
 They are safe for replaying that exact product while those chunks are
 unchanged. They do not prove that unrelated obstacle removals could not create
 a shorter route, so they support portal-route products rather than acting as a
@@ -3262,7 +3326,7 @@ as suitable for hundreds of independent agents per tick.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../maintenance/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Maintenance experiments">
+          <a href="../maintenance/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Maintenance scheduling">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -3272,7 +3336,7 @@ as suitable for hundreds of independent agents per tick.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Maintenance experiments
+                Maintenance scheduling
               </div>
             </div>
           </a>

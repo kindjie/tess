@@ -1454,7 +1454,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2945,9 +2945,9 @@ start then reconstructs a path from that field instead of running another A*.</p
 <p><span id="distance-fields-and-flow-fields"></span></p>
 <div class="admonition info">
 <p class="admonition-title">Distance fields and flow fields</p>
-<p>A <abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr> gives each reachable cell its remaining cost to the goal.
-A <abbr title="Per-tile movement directions derived from distance-to-goal data for repeated local steering; designed, not currently shipped.">flow field</abbr> adds a direction at each cell, usually pointing to a
-neighboring cell with a lower remaining cost. An agent can repeatedly
+<p>A <abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr> gives each reachable tile its remaining cost to the goal.
+A <abbr title="Per-tile movement directions derived from distance-to-goal data for repeated local steering; designed, not currently shipped.">flow field</abbr> adds a direction at each tile, usually pointing to a
+neighboring tile with a lower remaining cost. An agent can repeatedly
 sample those directions instead of requesting a complete path. Tess
 provides the distance data and full-path reconstruction shown here; it does
 not currently retain a separate direction field or run agents from one.

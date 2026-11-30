@@ -1454,7 +1454,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2097,10 +2097,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-experimental-namespace" class="md-nav__link">
+  <a href="#experimental-headers" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The experimental namespace
+        Experimental headers
       
     </span>
   </a>
@@ -2339,10 +2339,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-experimental-namespace" class="md-nav__link">
+  <a href="#experimental-headers" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The experimental namespace
+        Experimental headers
       
     </span>
   </a>
@@ -2555,9 +2555,16 @@ task.</p>
   not claimed</strong>. Counter goldens run in shadow mode and report drift;
   they do not gate.</li>
 <li>No floating-point reduction-order guarantee is made.</li>
-<li>Route-cache results depend on the configured staleness policy. The
-  default (<code>UnitRouteStaleness::WholeWorldExact</code>) serves routes
-  identical to fresh recomputation after any world change. The opt-in
+<li>Route-cache results depend on the configured staleness policy and on
+  what the cache has seen. Under the default
+  (<code>UnitRouteStaleness::WholeWorldExact</code>) a cached unit route is
+  cost-identical to recomputation and legal on the current world. An
+  exact-key hit returns the stored route. A suffix hit can return a
+  different tile sequence of the same cost than a fresh search would, so
+  routes can depend on cache history. A consumer that needs routes
+  independent of cache history (lockstep or replay across peers, save
+  and load) disables the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr> by setting
+  <code>PathRuntimeCachePolicy::max_route_entries</code> to 0. The opt-in
   <code>ScopedFeasible</code> mode is deterministic but weaker: served routes are
   legal at their stated cost and were optimal when stored, and a
   cost-lowering edit outside a route's chunk footprint can leave it
@@ -2635,35 +2642,60 @@ allocations: path A*, EnTT ECS, fields, and render delta.</p>
 <li>First touch and growth allocate. There is no global "never allocates
   after warmup" property, and claiming one would be false.</li>
 </ul>
-<h2 id="the-experimental-namespace">The experimental namespace</h2>
-<p><code>include/tess/experimental/</code> holds work whose shape is still being
-validated. Names there may change or be removed in any release, including
-a patch release, and they are excluded from whatever compatibility promise
-a future 1.0 makes. The stable maintenance contract — tasks, budgets,
-metrics, opaque handles, explicit results, the structural backend boundary,
-the registered scheduler, synchronous immediate execution, and the external
-chunk adapter — lives under <code>tess::maintenance</code> and is covered by
-<a href="../support/">support</a>. What remains experimental is the deferred
-maintenance machinery: the virtual <code>MaintenanceScheduler</code> interface and the
-<code>DirtyBitScheduler</code>, <code>FifoScheduler</code>, and <code>CoalescingScheduler</code> backends.
-Supplying one of those types to the stable facade explicitly does not make
-it stable.</p>
+<h2 id="experimental-headers">Experimental headers</h2>
+<p><code>cmake/tess-headers.json</code> classifies these installed headers as
+<code>experimental</code>:</p>
+<ul>
+<li><code>tess/experimental/maintenance.h</code>,
+  <code>tess/experimental/registered_maintenance.h</code>, and
+  <code>tess/experimental/chunk_maintenance.h</code> (maintenance definitions and the
+  deferred backends);</li>
+<li><code>tess/experimental/path_agent_replan_selection.h</code> (route-crossing
+  replan selection); and</li>
+<li><code>tess/navigation/domain.h</code>, <code>tess/navigation/grid.h</code>, and
+  <code>tess/navigation/query.h</code> (composable navigation). These declare names
+  directly in <code>namespace tess</code>, so a name's spelling does not mark it
+  experimental; the header classification does.</li>
+</ul>
+<p>Names that only these headers provide are outside the 1.x compatibility
+promise and may change or be removed in any release, including a patch
+release.</p>
+<p>The stable maintenance contract is the exception. Its tasks, budgets,
+metrics, opaque handles, explicit results, structural backend boundary,
+registered scheduler, synchronous immediate execution, and external chunk
+adapter are spelled through <code>tess::maintenance</code> aliases in
+<code>tess/maintenance.h</code> and <code>tess/maintenance/</code>, and are covered by
+<a href="../support/">support</a>. Those aliases name types defined in the
+experimental maintenance headers, so the documented members and semantics
+of every type a <code>tess::maintenance</code> alias names are part of the stable
+contract wherever the type is defined; changing them is a 1.x
+compatibility change, not an experimental one. Only the
+<code>tess::experimental::maintenance</code> spelling of those names is outside the
+promise. What remains experimental is the deferred maintenance machinery:
+the virtual <code>MaintenanceScheduler</code> interface and the <code>DirtyBitScheduler</code>,
+<code>FifoScheduler</code>, and <code>CoalescingScheduler</code> backends. Supplying one of
+those types to the stable facade explicitly does not make it stable.</p>
 <p>The template behind the queued experimental aliases,
 <code>detail::QueuedScheduler&lt;Coalescing&gt;</code>, is not a supported name: it
 lives in <code>detail</code>, which <code>docs/style.md</code> excludes from source compatibility,
 and it is spelled that way deliberately so an alias can be repointed without
 breaking callers who used the documented name.</p>
 <h2 id="residency-coverage">Residency coverage</h2>
-<p>Four families are dense-only. They <code>static_assert</code> on <code>AlwaysResident</code>
+<p>These families are dense-only. They <code>static_assert</code> on <code>AlwaysResident</code>
 and do not compile against a <code>SparseResidentWorld</code>:</p>
 <ul>
-<li>the queued-operations layer (<code>ops/queued.h</code>)</li>
-<li>the weighted distance-field product family
+<li>the queued-operations layer (<code>ops/queued.h</code>), and therefore
+  <code>AutoExecTask</code> (<code>sim/auto_exec.h</code>), which plans and executes through it</li>
+<li>the unit and weighted distance-field product family
   (<code>path/field_product_cache.h</code>)</li>
-<li>the portal-route product family (<code>path/portal_route.h</code>,
-  <code>path/portal_segment_cache.h</code>)</li>
+<li>the weighted route-product and portal-route product families
+  (<code>build_weighted_route_product</code> and <code>build_weighted_portal_route_product</code>
+  in <code>path/path.h</code>, <code>path/portal_route.h</code>, <code>path/portal_segment_cache.h</code>)</li>
 <li>the PIBT tier (<code>sim/pibt_movement.h</code>)</li>
 </ul>
+<p>The <a href="../guide/residency/#dense-only-subsystems">residency guide</a> lists the
+entry points and the path-runtime options that take effect only on dense
+worlds.</p>
 <p>This is a residency coverage boundary, not an experimental marker. These
 families are production-promoted and tested on dense worlds; what is
 missing is the sparse dimension. They stay in the ordinary public
@@ -2672,16 +2704,12 @@ relocating them would churn every consumer include to signal a maturity
 difference that is not the actual distinction.</p>
 <p>The header manifest, not directory placement alone, defines stability; see
 <a href="../support/">support</a>. The current dense queued-operation, field-product, and
-PIBT signatures are frozen for 1.x. Sparse residency support must use distinct
-entry points or additive overloads that leave those dense signatures and their
-existing call resolution unchanged. Such variants can accept the
+PIBT signatures are frozen for 1.x. Sparse residency support must use
+distinctly named entry points that leave those dense signatures and their
+existing call resolution unchanged; <a href="../support/">support</a> excludes new
+overloads of an existing callable. Such variants can accept the
 <code>MissingChunkPolicy</code> used by sparse-aware path entry points such as
-<code>astar_path</code> and <code>cached_astar_path</code>.</p>
-<p>Note that <code>weighted_path_batch</code> is residency-generic and <em>does</em> compile
-against a sparse world, but currently hardcodes <code>AssumeImpassable</code>: it
-answers <code>NoPath</code> across a missing chunk rather than <code>Indeterminate</code>.
-Adding a policy-aware variant there is open work and remains subject to the
-additive-entry-point rule above.</p>
+<code>astar_path</code>, <code>cached_astar_path</code>, and <code>weighted_path_batch</code>.</p>
 <p>Everything else in the public surface is residency-generic: it either
 works on both world kinds, or names the difference in its own
 documentation.</p>

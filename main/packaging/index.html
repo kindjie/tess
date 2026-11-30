@@ -1564,7 +1564,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2347,8 +2347,8 @@ is not the top-level project.</p>
 across thread counts, thread ownership, and steady-state allocations —
 is in the <a href="../integration-policy/">integration policy</a>.</p>
 <h2 id="portable-headers-archive">Portable headers archive</h2>
-<p>Tagged releases containing this capability provide three assets produced and
-tested together by the exact-commit release workflow:</p>
+<p>Each release since <code>v0.13.0</code> provides three assets, produced and tested
+together by the exact-commit release workflow:</p>
 <ul>
 <li><code>tess-&lt;version&gt;-headers.tar.gz</code></li>
 <li><code>tess-&lt;version&gt;-headers.zip</code></li>
@@ -2376,7 +2376,8 @@ compiler directly. In particular, use one exception mode and one value for
 <code>TESS_ENABLE_ASSERTS</code> and <code>TESS_ENABLE_DIAGNOSTICS</code> across every translation
 unit; see the <a href="../integration-policy/">integration policy</a>.</p>
 <h2 id="fetchcontent">FetchContent</h2>
-<p>Pin a release tag or immutable commit rather than a moving branch:</p>
+<p>Pin a release tag or immutable commit rather than a moving branch. The
+recipe below pins the release tag:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">include</span><span class="p">(</span><span class="s">FetchContent</span><span class="p">)</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nb">FetchContent_Declare</span><span class="p">(</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="s">tess</span>
@@ -2387,6 +2388,9 @@ unit; see the <a href="../integration-policy/">integration policy</a>.</p>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="nb">FetchContent_MakeAvailable</span><span class="p">(</span><span class="s">tess</span><span class="p">)</span>
 <a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="nb">target_link_libraries</span><span class="p">(</span><span class="s">my_target</span><span class="w"> </span><span class="s">PRIVATE</span><span class="w"> </span><span class="s">tess::tess</span><span class="p">)</span>
 </code></pre></div>
+<p>To pin a commit instead, replace the tag with the full commit hash and delete
+the <code>GIT_SHALLOW TRUE</code> line: CMake supports shallow clones only for branch and
+tag names, not for a commit hash.</p>
 <p>Because tess sees itself as a subproject, its tests and examples default off
 and no development dependency is downloaded. The same defaults apply when
 vendoring the source with <code>add_subdirectory</code>.</p>
@@ -2416,11 +2420,15 @@ version. Prerelease packages deliberately reject versioned requests; use
 unversioned discovery only when evaluating a release candidate.</p>
 <h2 id="choose-an-include-surface">Choose an include surface</h2>
 <p>The public CMake target is <code>tess::tess</code>. For a focused include surface, use
-<code>&lt;tess/pathfinding.h&gt;</code> for worlds and routing, <code>&lt;tess/simulation.h&gt;</code> for the
-full simulation stack, or <code>&lt;tess/tess.h&gt;</code> for the all-in-one compatibility
-umbrella. All three are dependency-free. The independently gated EnTT and
-Flecs adapters and the Dear ImGui panels are opt-in headers that consumers
-include after their corresponding third-party header; see
+<code>&lt;tess/pathfinding.h&gt;</code> for worlds and routing, <code>&lt;tess/simulation.h&gt;</code> for that
+plus queued operations, the schedule and phase executor, agents, movement,
+the custom-ECS interface, and <code>DeltaFrame</code>, or
+<code>&lt;tess/tess.h&gt;</code> for the all-in-one compatibility umbrella, which adds event
+streams, async work, spatial coordination, persistence, block pipelines, span
+queries, diagnostics, and GPU descriptors. All three are dependency-free.
+The independently gated EnTT and Flecs adapters and the Dear ImGui panels
+are opt-in headers that consumers include after their corresponding
+third-party header; see
 <a href="../architecture/ecs/">ECS integration</a> and
 <a href="../architecture/diagnostics/">Diagnostics</a>. Header support is defined by
 <code>cmake/tess-headers.json</code>: stable and optional-stable headers carry the 1.x

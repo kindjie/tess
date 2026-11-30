@@ -1594,7 +1594,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2774,7 +2774,9 @@ library behaviour.</p>
   wall painting.</li>
 <li><code>examples/congestion_pricing.cc</code> is the compile-checked, copyable
   implementation of the full protocol — signal, publish, replan
-  scoping, and restore — against public APIs only.</li>
+  scoping, and restore — against installed headers only. Its replan
+  scoping uses <code>tess::experimental::request_replans_for_route_crossings</code>,
+  which is outside the 1.x stability promise.</li>
 </ul>
 
 

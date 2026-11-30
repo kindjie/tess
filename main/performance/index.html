@@ -1454,7 +1454,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2282,10 +2282,27 @@
 
 
 <h1 id="performance">Performance</h1>
-<p>tess is performance-first: production benchmark families are gated in CI with
-calibrated per-benchmark ceilings. Exploratory <code>lab/</code> families and controlled
-hardware campaigns are recorded separately and do not become portable gates
-without machine-specific calibration.</p>
+<p>tess is performance-first, and CI measures it at three cadences:</p>
+<ul>
+<li><strong>Pull requests:</strong> no timing check blocks a merge. For code changes that
+  touch performance-relevant paths, a paired sentinel run times the base and
+  head builds on one runner and reports a verdict in shadow mode only.
+  Code changes also build the benchmarks and run their smoke tests; counter
+  goldens report drift without gating.</li>
+<li><strong>Scheduled and manually dispatched runs:</strong> per-benchmark time ceilings
+  gate the production benchmark families. Calibrated ceilings sit at twice
+  the maximum observed across ten main-branch baseline artifacts, with an
+  absolute floor of 25 ns for nanosecond-scale benchmarks; others are still
+  bootstrap values awaiting that recalibration. The
+  <a href="https://github.com/kindjie/tess/blob/main/docs/planning/benchmark-calibration.md">calibration history</a>, the threshold manifests' file-level
+  comments, and their per-entry notes say which is which. Ceilings this
+  generous catch gross regressions, not small ones.</li>
+<li><strong>Main-branch pushes that change code:</strong> baseline artifacts are collected
+  without gating, for calibration and the trend snapshot below.</li>
+</ul>
+<p>Exploratory <code>lab/</code> families and controlled hardware campaigns are recorded
+separately and do not become portable gates without machine-specific
+calibration.</p>
 <p>For paired A*, route-cache, batch, and distance-field workloads, start with the
 <a href="../pathfinding-strategy-comparison/">C++ grid pathfinding benchmark comparison</a>.</p>
 <p>Representative single-threaded medians from the benchmark suite:</p>
@@ -2306,7 +2323,7 @@ without machine-specific calibration.</p>
 <td style="text-align: right;">2.66 us</td>
 </tr>
 <tr>
-<td>One clean tick of 100 path agents with retained routes</td>
+<td>One warm tick of 100 path agents with retained routes, including a five-field reset of each agent</td>
 <td style="text-align: right;">354 ns</td>
 </tr>
 <tr>
@@ -2349,9 +2366,11 @@ without machine-specific calibration.</p>
 </tr>
 </tbody>
 </table>
-<p>These are one machine's numbers, not portable ceilings. The CI gates use
-per-benchmark thresholds calibrated on their own runners, and the
-handheld baseline below is a separate campaign.</p>
+<p>These are one machine's numbers, not portable ceilings. The run is recorded
+only in the description of the commit that published these figures; its raw
+samples are not retained in the repository. The CI gates use per-benchmark
+thresholds calibrated on their own runners, and the handheld baseline below is
+a separate campaign.</p>
 <p>Memory, not time, but enforced the same way: <code>examples/sparse_stream.cc</code>
 self-checks a 1,024-chunk world held to a 16-page residency budget — 64x
 less resident field storage than the dense equivalent (1 MiB vs 16 KiB
@@ -2412,7 +2431,11 @@ conditions, not portable constants.</p>
 </tr>
 <tr>
 <td>Pinning</td>
-<td>one worker per physical core, plus a CPU for the dispatcher</td>
+<td>a process-wide <code>taskset</code> mask of N+1 logical CPUs per point, N workers plus the dispatcher: physical cores were filled before SMT siblings, and the extra CPU was a sibling of a worker's core where one was free; individual threads were not bound</td>
+</tr>
+<tr>
+<td>Commit</td>
+<td><code>813dc9d</code></td>
 </tr>
 <tr>
 <td>World</td>
@@ -2449,7 +2472,7 @@ against another revision and not a new CI threshold calibration.</p>
 </thead>
 <tbody>
 <tr>
-<td>Clean tick, 100 unit-path agents</td>
+<td>Warm tick, 100 unit-path agents with retained routes, including agent reset</td>
 <td style="text-align: right;">0.78 us</td>
 </tr>
 <tr>
@@ -2533,7 +2556,7 @@ does not amortize dispatch at any measured width.</p>
 </tr>
 <tr>
 <td>Pinning</td>
-<td>Distinct physical cores through width 4; all logical CPUs at 8</td>
+<td>Process-wide <code>taskset</code> mask of distinct physical cores through width 4; all logical CPUs at 8</td>
 </tr>
 <tr>
 <td>Method</td>
@@ -2566,7 +2589,8 @@ campaign record and scaling caveats.</p>
 22:13 PDT. It is a point-in-time snapshot, not a live view: it is
 regenerated on the triggers listed in <a href="https://github.com/kindjie/tess/blob/main/CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>,
 so between regenerations it lags main by however many commits have landed
-since.</p>
+since. It was last regenerated on 2026-08-09, before the <code>v1.0.0-rc.1</code> and
+<code>v1.0.0</code> releases.</p>
 <p><img alt="Benchmark trend snapshot" src="../assets/benchmark-trends.svg" /></p>
 <table>
 <thead>
@@ -2598,9 +2622,9 @@ since.</p>
 </tr>
 </tbody>
 </table>
-<p>CI collects baseline artifacts on every main run; these medians come from
-those artifacts. Individual optimization experiments, rejected ideas, and
-deferred performance work are recorded in the
+<p>CI collects baseline artifacts on main-branch pushes that change code; these
+medians come from those artifacts. Individual optimization experiments,
+rejected ideas, and deferred performance work are recorded in the
 <a href="https://github.com/kindjie/tess/blob/main/docs/planning/optimization-log.md">optimization log</a>; threshold calibration methodology is
 recorded in the <a href="https://github.com/kindjie/tess/blob/main/docs/planning/benchmark-calibration.md">calibration history</a>. The regeneration
 workflow for this page lives in <a href="https://github.com/kindjie/tess/blob/main/CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>.</p>

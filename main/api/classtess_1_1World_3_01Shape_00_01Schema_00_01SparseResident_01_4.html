@@ -237,6 +237,7 @@ static constexpr std::size_t&#160;</td><td class="memItemRight"><b>page_byte_siz
 <div class="textblock"><div class="compoundTemplParams">template&lt;typename <a class="el" href="structtess_1_1Shape.html">Shape</a>, typename Schema&gt;<br />
 class tess::World&lt; Shape, Schema, SparseResident &gt;</div><p>Byte-budgeted owner of a sparse, least-recently-used chunk set.</p>
 <p>Only resident pages are materialized, so storage and iteration are bounded by the configured capacity rather than <span class="tt">chunk_count</span>. Residency is explicit: call <span class="tt"><a class="el" href="#a75c6c7f10ced476749980d1d6e86f919">ensure_resident()</a></span> before unchecked access. Eviction resets the page before reuse and logically invalidates all pointers, references, spans, slot indices, and handles associated with that chunk. Use a <span class="tt"><a class="el" href="structtess_1_1ResidencyHandle.html">ResidencyHandle</a></span> when validity must be checked across residency mutations.</p>
+<p>Every accessor that turns a chunk key or coordinate into page, metadata, mask, or field storage requires the chunk to be resident. That precondition is checked in every build: an accessor reached with a chunk that is not resident stops the process with a diagnostic and never indexes storage. A key held across <span class="tt"><a class="el" href="#a75c6c7f10ced476749980d1d6e86f919">ensure_resident()</a></span> or <span class="tt"><a class="el" href="#a154b4b8e0effad70b67aa99232b33264">evict()</a></span> may have lost its chunk; ask with <span class="tt"><a class="el" href="#a5130b73073bfb1c1c04297b4d3c1d6c5">is_resident()</a></span>, <span class="tt"><a class="el" href="#ada989574a284c7962801ae6c1da61dd7">resident_ref()</a></span>, or a <span class="tt">try_</span> accessor, which report absence instead of stopping.</p>
 <p>Construction allocates the fixed-capacity page and bookkeeping storage. Residency changes and hot accessors allocate no Tess-owned storage afterward; a field value's non-throwing default initializer may allocate. Instances are not internally synchronized: external synchronization is required when residency or content can mutate; concurrent reads require an unchanged world. </p>
 </div><a name="doc-constructors" id="doc-constructors"></a><h2 id="header-doc-constructors" class="groupheader">Constructor &amp; Destructor Documentation</h2>
 <a id="abb904edc2cc99a699ba8467ef6f9289a" name="abb904edc2cc99a699ba8467ef6f9289a"></a>
@@ -264,7 +265,7 @@ template&lt;typename <a class="el" href="structtess_1_1Shape.html">Shape</a>, ty
 </table>
 </div><div class="memdoc">
 <p>Allocates fixed-capacity storage from <span class="tt">config</span> without materializing chunks.</p>
-<p>Capacity is clamped to at least one page, even when the byte budget is smaller than <span class="tt">page_byte_size</span>. </p>
+<p>Capacity is clamped between one page and the world's chunk count. </p>
 
 </div>
 </div>
@@ -405,7 +406,7 @@ template&lt;typename <a class="el" href="structtess_1_1Shape.html">Shape</a>, ty
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Returns a resident page without runtime error recovery. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">key</span> is resident; debug builds assert this precondition. </dd></dl>
+<p>Returns a resident page without runtime error recovery. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">key</span> is resident. Every build checks this and stops the process with a diagnostic when it does not hold; <span class="tt"><a class="el" href="#aec3368f85a52a2fa9683a8510347f694">try_chunk()</a></span> reports absence. </dd></dl>
 
 </div>
 </div>
@@ -679,7 +680,7 @@ template&lt;typename Tag&gt; </div>
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Returns mutable field storage without runtime error recovery. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">coord</span> is in bounds, its chunk is resident, and <span class="tt">Tag</span> is in schema. </dd></dl>
+<p>Returns mutable field storage without runtime error recovery. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">coord</span> is in bounds, its chunk is resident, and <span class="tt">Tag</span> is in schema. Residency is checked in every build, as for <span class="tt"><a class="el" href="#aa387ad2ab7d3d8d233ae6178cf0a421f">chunk()</a></span>; the bounds precondition is asserted in debug builds only. <span class="tt"><a class="el" href="#a6b7212e49432319069b81ec47d6f8e3d">try_field()</a></span> checks both and reports failure. </dd></dl>
 
 </div>
 </div>
@@ -739,7 +740,7 @@ template&lt;typename Tag&gt; </div>
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Returns a resident chunk's contiguous field column without allocating. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">key</span> is resident and <span class="tt">Tag</span> belongs to the schema. </dd></dl>
+<p>Returns a resident chunk's contiguous field column without allocating. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">key</span> is resident and <span class="tt">Tag</span> belongs to the schema. Residency is checked in every build, as for <span class="tt"><a class="el" href="#aa387ad2ab7d3d8d233ae6178cf0a421f">chunk()</a></span>. </dd></dl>
 
 </div>
 </div>
@@ -825,7 +826,7 @@ template&lt;typename <a class="el" href="structtess_1_1Shape.html">Shape</a>, ty
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Returns resident metadata without runtime error recovery. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">key</span> is resident; debug builds assert this precondition. </dd></dl>
+<p>Returns resident metadata without runtime error recovery. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">key</span> is resident. Every build checks this and stops the process with a diagnostic when it does not hold; <span class="tt"><a class="el" href="#a94fa1e086636ca75efe8aa7b9f3ab53f">try_meta()</a></span> reports absence. </dd></dl>
 
 </div>
 </div>

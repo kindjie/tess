@@ -1608,7 +1608,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2421,8 +2421,12 @@
 compose: shapes, schemas, worlds, writes, pathfinding, topology, the
 schedule loop, and the render bridge. Each stage links the maintained
 architecture note and a runnable example. Every example is a
-self-checking binary built by the <code>examples</code> and <code>dev</code> presets (see the
-<a href="https://github.com/kindjie/tess/blob/main/CONTRIBUTING.md">contributor guide</a>).</p>
+self-checking binary. The dependency-free <code>examples</code> preset builds all of
+them except the EnTT and Flecs adapter examples, which need their ECS gates
+(the <code>dev</code> preset turns them on); the
+<a href="../#build-and-run-it">home page</a> has a complete first program and
+the commands that build and run it, and <a href="../examples/">Examples</a> lists the
+rest.</p>
 <p>The pieces form one dirty-driven data flow. Callers own the queue, schedule,
 agent storage, and presentation state; tess connects those objects without
 owning an engine loop.</p>
@@ -2512,10 +2516,13 @@ per chunk page, which is what the block kernels and path queries iterate.</p>
 and the right default for small or dense worlds. <code>SparseResidentWorld</code>
 (see <code>tess/storage/sparse_world.h</code>) materializes chunks on demand under
 a byte-budgeted residency manager for large or mostly-empty worlds.
-Construct the world inside the application lifecycle so allocation failures
-can be reported at its error boundary. Zero-initialized fields mean a fresh
-world is fully impassable for the identity <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> below: mark
-tiles passable before pathing.</p>
+Queued operations (rung 4), PIBT movement, and distance-field and route
+products compile only against <code>AlwaysResidentWorld</code>; the
+<a href="../guide/residency/#dense-only-subsystems">residency guide</a> lists every
+dense-only subsystem. Construct the world inside the application lifecycle so
+allocation failures can be reported at its error boundary. Zero-initialized
+fields mean a fresh world is fully impassable for the identity <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr>
+below: mark tiles passable before pathing.</p>
 <ul>
 <li>Architecture: <a href="../architecture/storage/"><code>architecture/storage.md</code></a></li>
 <li>Example: <code>examples/sparse_stream.cc</code> (budget-bounded residency and the
@@ -2619,8 +2626,9 @@ refreshes only the dirty chunks. Transition providers such as
 </code></pre></div>
 <!-- /tess-snippet -->
 
-<p><code>tess::Schedule</code> runs tasks in fixed phases (<code>PreUpdate</code>, <code>Topology</code>,
-<code>Movement</code>, ...) with per-task cadences: every tick, every N ticks, or
+<p><code>tess::Schedule</code> runs tasks in fixed phases (<code>Input</code>, <code>PreUpdate</code>, ...,
+<code>Movement</code>, <code>Commit</code>, <code>Topology</code>, ...) with per-task cadences: every tick,
+every N ticks, or
 <code>Cadence::on_dirty(mask)</code> to run exactly when matching edits landed.
 <code>tess::AutoExecTask</code> wraps the queued-operation pipeline (plan, execute,
 ack results) as a schedule task, and <code>tess::run_schedule_frame</code> drives
@@ -2645,9 +2653,9 @@ the whole thing under a fixed-step clock:</p>
 <p>Schedule tasks themselves run serially; the selectable parallel phase
 executor (see <code>tess/ops/phase_executor.h</code>) parallelizes the planned,
 write-policy-compatible queued operations a task submits. The worker pool
-is the production parallel backend; the scoped-thread executor is a
-address-stable per-dispatch alternative. Whether the pool pays off depends on how much
-work each chunk does — see
+is the production parallel backend; the scoped-thread executor is an
+address-stable per-dispatch alternative. Whether the pool pays off depends on
+how much work each chunk does — see
 <a href="../performance/#when-the-worker-pool-is-worth-it">performance</a>, which
 publishes measured four-worker figures and the crossover below which the
 pool loses. Declaring an honest <code>WritePolicy</code> on each operation is what
@@ -2670,8 +2678,12 @@ dirty-driven tile deltas and publishes immutable, versioned
 
 <p>Frame versions let a consumer detect gaps and request resynchronization.</p>
 <p>The frame borrows collector storage: its spans are valid until the next
-<code>publish()</code> or <code>reserve()</code>, so apply it or copy what you need before
-publishing again. The <code>header</code> is a value and stays valid regardless.</p>
+<code>publish()</code> or <code>reserve()</code>, or until the collector is moved or destroyed,
+so apply it or copy what you need before publishing again. After that,
+the record accessors (<code>chunks()</code>, <code>tiles()</code>, <code>entities()</code>, <code>overlays()</code>,
+<code>overlay_nodes()</code>) and <code>empty()</code> abort the process. The <code>header</code> is a value
+member and stays readable for as long as the frame object exists. Tess
+performs no generation check on a span already extracted from the frame.</p>
 <ul>
 <li>Architecture: <a href="../architecture/simulation/"><code>architecture/simulation.md</code></a></li>
 <li>Archived design:

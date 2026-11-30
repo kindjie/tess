@@ -1459,7 +1459,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2177,16 +2177,20 @@ within memory budget?"}
   Mem --&gt;|"No - huge or mostly empty"| Sparse["SparseResidentWorld
 + byte budget"]
   Dense --&gt; Edit{"Edits during simulation?"}
-  Sparse --&gt; Edit
+  Sparse --&gt;|"Any edits"| SparseDirect["ensure_resident, direct write,
+mark_dirty; report bits in the
+task result or notify_dirty
+(queued ops are dense-only)"]
   Edit --&gt;|"Setup only"| Direct["Direct field writes"]
   Edit --&gt;|"Sim-time"| Queued["OperationBatch -&gt; plan -&gt; execute"]
   Direct --&gt; Load{"Path workload shape?"}
+  SparseDirect --&gt; Load
   Queued --&gt; Load
   Load --&gt;|"Few one-off queries"| AStar["astar_path"]
   Load --&gt;|"Costs / unit rules"| Weighted["MovementClass +
 weighted_astar_path"]
   Load --&gt;|"Many agents,
-shared goals"| FieldP["distance field +
+shared goals (dense only)"| FieldP["distance field +
 FieldProductCache"]
   Load --&gt;|"Weighted batches,
 repeated goals"| Batch["weighted_path_batch"]
@@ -2197,10 +2201,14 @@ unchanged map"| Route["cached_astar_path"]
   FieldP --&gt; Pre
   Batch --&gt; Pre
   Route --&gt; Pre
-  Pre --&gt;|"Yes"| Graph["RegionGraph + precheck,
+  Pre --&gt;|"Yes, dense"| Graph["RegionGraph + precheck,
 OnDirty rebuild"]
+  Pre --&gt;|"Yes, sparse"| SGraph["SparseRegionGraph + precheck;
+update_region_graph after edits
+and after residency changes"]
   Pre --&gt;|"No"| NoPre["Skip the precheck"]
   Graph --&gt; Own{"Who owns agents?"}
+  SGraph --&gt; Own
   NoPre --&gt; Own
   Own --&gt;|"Plain structs"| NoEcs["PathAgentState directly"]
   Own --&gt;|"EnTT"| Entt["EnTT adapter"]
@@ -2215,10 +2223,13 @@ versioned DeltaFrames"]
   Show --&gt;|"No"| Headless["Headless - no render bridge"]</code></pre>
 <p>Jump to a decision:</p>
 <ul>
-<li><a href="residency/">Residency</a> — can the whole world stay resident?</li>
+<li><a href="residency/">Residency</a> — can the whole world stay resident, and
+  which subsystems need it to?</li>
 <li><a href="writes/">Writes</a> — direct writes or queued operations?</li>
 <li><a href="pathfinding/">Pathfinding strategy</a> — which path API fits the
   workload shape?</li>
+<li><a href="congestion/">Congestion pricing</a> — should crowded tiles cost more
+  to weighted planners?</li>
 <li><a href="topology/">Topology and precheck</a> — is a region graph worth its
   upkeep?</li>
 <li><a href="entities/">Entities and ECS</a> — who owns the agents?</li>

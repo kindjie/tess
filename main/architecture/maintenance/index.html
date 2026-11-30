@@ -27,7 +27,7 @@
     
     
       
-        <title>Maintenance experiments - tess</title>
+        <title>Maintenance scheduling - tess</title>
       
     
     
@@ -56,14 +56,14 @@
     
     <meta property="og:type" content="website">
   <meta property="og:site_name" content="tess">
-  <meta property="og:title" content="Maintenance experiments - tess">
+  <meta property="og:title" content="Maintenance scheduling - tess">
   <meta property="og:description" content="Maintenance scheduling in tess: registered tasks, deterministic budgets, handles, and the experimental scheduler backends.">
   <meta property="og:url" content="https://tess.owx.dev/main/architecture/maintenance/">
   <meta property="og:image" content="https://tess.owx.dev/main/assets/tess-social-preview.png">
   <meta property="og:image:width" content="2560">
   <meta property="og:image:height" content="1280">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Maintenance experiments - tess">
+  <meta name="twitter:title" content="Maintenance scheduling - tess">
   <meta name="twitter:description" content="Maintenance scheduling in tess: registered tasks, deterministic budgets, handles, and the experimental scheduler backends.">
   <meta name="twitter:image" content="https://tess.owx.dev/main/assets/tess-social-preview.png">
 
@@ -123,7 +123,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Maintenance experiments
+              Maintenance scheduling
             
           </span>
         </div>
@@ -1468,7 +1468,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1486,7 +1486,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2453,6 +2453,9 @@ explicit flush, and checked shutdown against only stable spellings.</p>
 <p>Queued backends allocate their pointer ring only during construction. A task
 must outlive its scheduler or a completed <code>flush()</code>. Destroying a scheduler
 with pending tasks drops the non-owning pointers without executing them.
+<code>has_pending()</code> includes queued tasks and the task claimed by a drain
+until it completes or throws. Claiming publishes the running state under
+the same lock that removes the task from the queue.
 Capacity exhaustion returns false; the authoritative dirty signal must remain
 set so the caller can retry. Tasks inspect content versions or dirty masks,
 clear only the state they actually rebuilt, and may schedule follow-up work
@@ -2472,7 +2475,9 @@ completes before publication or is rejected. Scheduling and draining are
 rejected before sealing, and post-seal registration is rejected. The registry
 stores non-owning pointers, so registered tasks must outlive the scheduler or
 a completed <code>flush()</code>. Destroying the scheduler drops pending bits without
-executing tasks. Allocation-sensitive callers must warm every producer and
+executing tasks. <code>has_pending()</code> includes outstanding tasks in a word
+claimed by the drain, including the one currently executing.
+Allocation-sensitive callers must warm every producer and
 drain thread with a successful schedule or task execution before entering the
 measured or allocation-prohibited region; <code>seal()</code> warms no thread. A thrown
 task consumes only its own claimed bit; other claimed or concurrently scheduled
@@ -2501,13 +2506,13 @@ workloads; the 4,096-task scaling result was inconclusive. The cross-hardware
 rule therefore keeps dirty-bit experimental. FIFO and queued coalescing remain
 experimental comparison machinery for the same reason.</p>
 <p>The stable adapter defaults to the measured immediate implementation. No
-measured implementation body, adapter body, MNT-3 campaign configuration,
+measured implementation body, adapter body, promotion-campaign configuration,
 compiler or benchmark flag, benchmark, or fixture changed during graduation,
 so the campaign remains representative. The generic paired-sentinel source map
 now identifies the stable alias directory as requiring the dedicated campaign;
-that CI metadata was not an MNT-3 measurement input. No scheduler is embedded
-in world storage, world construction is unchanged, and exact events and
-authoritative simulation paths remain outside maintenance. See the
+that CI metadata was not a promotion-campaign measurement input. No scheduler
+is embedded in world storage, world construction is unchanged, and exact
+events and authoritative simulation paths remain outside maintenance. See the
 optimization log and design-decision history for the retained measurements and
 authority decision.</p>
 

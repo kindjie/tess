@@ -1539,7 +1539,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2319,21 +2319,29 @@ missed frames detectable and recovery explicit rather than silent.</p>
 
 <p>The frame <strong>borrows</strong> the collector's storage; it does not own it. Its
 spans stay valid until the next <code>publish()</code> or <code>reserve()</code> on that
-collector — apply the frame, or copy what you need out of it, before
-publishing again. Its <code>header</code> is a value and outlives all of that, which
-is why version and gap checks are safe to keep.</p>
+collector, or until the collector is moved or destroyed — apply the
+frame, or copy what you need out of it, before publishing again. Its
+<code>header</code> is a value and outlives all of that, which is why version and
+gap checks are safe to keep.</p>
 <p>A <code>DeltaCollector</code> is also not copyable, and a moved-from one behaves as
 if cleared: its next frame is truncated so your consumer resyncs rather
 than silently accepting an empty one. Reuse it by assigning a fresh
 collector, or by <code>clear()</code> and a baseline.</p>
+<p>When a baseline supersedes pending tile deltas, each baseline chunk record
+carries the combined mask of the baseline and the pending collections.</p>
 <p>That matters most for the branch this page recommends. "Different
 cadence, thread, or process" describes the <em>consumer</em>, not the frame: a
 <code>DeltaCollector</code> is externally synchronized like every other tess
 scratch, so what crosses a thread or socket is applied shadow state or a
 copy of the records — never the <code>DeltaFrame</code> itself, whose spans point
-into memory the simulation thread is about to refill. Holding a frame
-across a publish reads records that are being overwritten, and because
-that storage stays live and owned throughout, no sanitizer will flag it.</p>
+into memory the simulation thread is about to refill. The frame itself
+checks for this: after a publish, reserve, move, or destruction of its
+collector, the record accessors (<code>chunks()</code>, <code>tiles()</code>, <code>entities()</code>,
+<code>overlays()</code>, <code>overlay_nodes()</code>) and <code>empty()</code> print a message and abort
+the process, in every build; <code>header</code> stays readable while the frame object
+lives. Tess performs no generation check on a span you already extracted
+(<code>frame.tiles()</code> and the like) and kept past the next publish: it reads
+records that are being cleared and refilled.</p>
 <h2 id="learn-and-specify">Learn and specify</h2>
 <ul>
 <li>Teach: <a href="../../getting-started/">getting-started §8</a>, rung 8;

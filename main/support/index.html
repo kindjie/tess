@@ -1454,7 +1454,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2137,6 +2137,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#deprecation-and-exceptional-corrections" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deprecation and exceptional corrections
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#toolchain-floors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2229,6 +2240,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#deprecation-and-exceptional-corrections" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deprecation and exceptional corrections
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#toolchain-floors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2266,10 +2288,12 @@ adoption questions and design conversations. Use
 and focused feature requests. Security reports should follow the repository's
 <a href="https://github.com/kindjie/tess/security/policy">security policy</a> rather than
 being filed publicly.</p>
-<p>All <code>0.x</code> releases are pre-stable. Public APIs and data layouts may change
-between minor versions while the design is validated. Release tags are the
-supported consumption points; pin a tag or commit rather than a branch. The
-<a href="../roadmap/">roadmap</a> records what is shipped, deferred, and out of scope.</p>
+<p>The <code>0.x</code> releases were pre-stable: their public APIs and data layouts
+changed between minor versions, and the <a href="../upgrade-1.0/">1.0 upgrade guide</a>
+lists the changes from the last of them. From 1.0.0 on, the contract below
+applies. Release tags are the supported consumption points; pin a tag or
+commit rather than a branch. The <a href="../roadmap/">roadmap</a> records what is
+shipped, deferred, and out of scope.</p>
 <h2 id="the-1x-compatibility-contract">The 1.x compatibility contract</h2>
 <p>Within the 1.x release line, tess preserves source compatibility for:</p>
 <ul>
@@ -2289,7 +2313,9 @@ registered handles and results, the structural backend boundary, and the
 external chunk adapter. It does not cover the experimental FIFO,
 queued-coalescing, dirty-bit, or virtual scheduler spellings, even when an
 application explicitly supplies one of those backend types to the stable
-facade.</p>
+facade. The stable maintenance names are aliases of types defined in
+experimental headers; the documented members and semantics of each aliased
+type are covered through its stable alias.</p>
 <p>Direct aggregate membership remains unconditional. Existing aggregate types
 remain aggregates, and public data-member sets on existing stable types remain
 fixed, so constructors, hidden state, or fields cannot break aggregate or
@@ -2320,10 +2346,21 @@ overloads.</p>
 <p>Compatibility is enforced in layers. Snapshots protect header classes, direct
 aggregate membership, and per-header documented public namespace-scope and
 <code>TESS_*</code> macro names. Installed and optional-integration builds, immutable
-source-consumer fixtures, archive fixtures, and release review cover C++
-semantics. The snapshot checker
+source-consumer fixtures (for the slice the
+<a href="../architecture/compatibility/">compatibility evidence</a> page lists), archive
+fixtures, and release review cover C++ semantics. The snapshot checker
 deliberately does not parse declaration signatures or model C++ semantics and
 is not represented as a complete proof of this policy.</p>
+<h2 id="deprecation-and-exceptional-corrections">Deprecation and exceptional corrections</h2>
+<p>A stable API may be deprecated in a 1.x minor release. Removal waits for the
+next major version unless the exceptional correction process applies.
+Deprecation notes must name the replacement and the earliest permitted major
+release for removal.</p>
+<p>Security fixes, removal of undefined behavior, and corrections to behavior
+that contradicts the documented contract may require an exceptional change.
+Such a change needs a decision-log entry, migration guidance, and the smallest
+practical compatibility break. SemVer must not be used to preserve a known
+memory-safety defect.</p>
 <h2 id="toolchain-floors">Toolchain floors</h2>
 <p>The required language baseline is C++20. Release evidence continuously builds
 and runs the stable surface with:</p>

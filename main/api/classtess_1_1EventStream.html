@@ -258,7 +258,7 @@ template&lt;typename T&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>Attaches caller-owned flow accounting; null detaches.</p>
-<p>Attach or detach only on an empty batch; the accountant must outlive the attachment. Events are retained inventory: publication admits, and <span class="tt"><a class="el" href="#ab959f5cc628469d6a8b4e9d939a4a8b8" title="Retires the batch as read: every event counts completed.">consume_all</a></span>/<span class="tt"><a class="el" href="#a28633819cea048f1e1e2047edfc0d7ce" title="Retires the batch unread: every event counts dropped.">discard_all</a></span>/<span class="tt"><a class="el" href="#ad8e0ebd83b649df4cc505961a6336665">clear</a></span> terminalize. </p>
+<p>Attach or detach only on an empty batch. Keep the accountant alive for calls that use the attachment. Destruction leaves unread events outstanding in the accountant. Call <span class="tt"><a class="el" href="#a28633819cea048f1e1e2047edfc0d7ce" title="Retires the batch unread: every event counts dropped.">discard_all()</a></span> before destruction to count them dropped, or <span class="tt"><a class="el" href="#ab959f5cc628469d6a8b4e9d939a4a8b8" title="Retires the batch as read: every event counts completed.">consume_all()</a></span> for events already read. </p>
 
 </div>
 </div>

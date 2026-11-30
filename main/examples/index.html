@@ -1598,7 +1598,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2405,7 +2405,7 @@ additionally need their ECS gates, which the <code>dev</code> preset turns on):<
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>./build/examples/examples/tess_quickstart
 </code></pre></div>
 <h2 id="guided-tutorials">Guided tutorials</h2>
-<p>The <a href="../tutorials/">tutorials index</a> connects related artifacts into five
+<p>The <a href="../tutorials/">tutorials index</a> connects related artifacts into
 learning paths instead of presenting each model, host, and article as a
 separate starting point:</p>
 <ul>
@@ -2521,8 +2521,10 @@ previews retain only the inexpensive live exponential averages.</p>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/ant_farm_vertical.cc"><code>ant_farm_vertical.cc</code></a> — many agents sharing a cached distance
   field in a degenerate-axis vertical world.</li>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/congestion_pricing.cc"><code>congestion_pricing.cc</code></a> — separate terrain and
-  congestion fields, affected-route replanning, and clean disable behavior
-  using public APIs.</li>
+  congestion fields, affected-route replanning, and clean disable behavior.
+  The replanning step uses the experimental
+  <code>tess::experimental::request_replans_for_route_crossings</code>, which is outside
+  the 1.x stability promise.</li>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/sparse_stream.cc"><code>sparse_stream.cc</code></a> — a 1,024-chunk world held to a 16-page
   budget whose query reports <code>Indeterminate</code> until required data is resident.</li>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/chunk_maintenance.cc"><code>chunk_maintenance.cc</code></a> — external ownership of a

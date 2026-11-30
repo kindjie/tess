@@ -135,8 +135,8 @@ document.addEventListener('DOMContentLoaded',() => { initNavTree('concepttess_1_
 <div class="line"><span class="keyword">concept </span><a class="code hl_concept" href="concepttess_1_1PathAgentSource.html">PathAgentSource</a> = <span class="keyword">requires</span>(S&amp; source, <a class="code hl_class" href="classtess_1_1PathAgentBatch.html">PathAgentBatch</a>&amp; batch) {</div>
 <div class="line">  { source.collect(batch) } -&gt; std::same_as&lt;PathAgentCollectInfo&gt;;</div>
 <div class="line">}</div>
-<div class="ttc" id="aclasstess_1_1PathAgentBatch_html"><div class="ttname"><a href="classtess_1_1PathAgentBatch.html">tess::PathAgentBatch</a></div><div class="ttdef"><b>Definition</b> adapter.h:70</div></div>
-<div class="ttc" id="aconcepttess_1_1PathAgentSource_html"><div class="ttname"><a href="concepttess_1_1PathAgentSource.html">tess::PathAgentSource</a></div><div class="ttdef"><b>Definition</b> adapter.h:116</div></div>
+<div class="ttc" id="aclasstess_1_1PathAgentBatch_html"><div class="ttname"><a href="classtess_1_1PathAgentBatch.html">tess::PathAgentBatch</a></div><div class="ttdef"><b>Definition</b> adapter.h:71</div></div>
+<div class="ttc" id="aconcepttess_1_1PathAgentSource_html"><div class="ttname"><a href="concepttess_1_1PathAgentSource.html">tess::PathAgentSource</a></div><div class="ttdef"><b>Definition</b> adapter.h:117</div></div>
 </div><!-- fragment --><a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Source that fills a batch in deterministic, replay-stable agent order.</p>
 <p>Native entity values and pool iteration order are not valid ordering keys; use a monotonic spawn identifier such as <span class="tt">AgentId</span>. </p>

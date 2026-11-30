@@ -1594,7 +1594,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2568,7 +2568,9 @@ the screened alternatives.</p>
 <p>Routing itself is optimal per agent — a route is planned without
 reference to where other agents are. Contention is resolved at <em>move</em>
 time instead, by two shipped tiers. Joint movement admits a tick's
-moves together so agents never stack, and by default
+moves together so agents never stack (on a sparse world, as long as
+occupancy is restored for a chunk that was evicted under an agent;
+see the <a href="../../architecture/ecs/#sparse-residency">ECS note</a>), and by default
 (<code>SwapPolicy::Forbid</code>) a mutually blocked pair stays blocked rather than exchanging
 tiles; <code>Permit</code> and <code>PermitOnDeadlock</code> relax that deliberately. The
 opt-in PIBT tier additionally lets a blocked agent yield <em>off</em> its

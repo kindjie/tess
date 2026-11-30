@@ -1561,7 +1561,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -2438,7 +2438,11 @@ policy for unchecked fast-path APIs:</p>
 <ul>
 <li>Checked entry points (<code>try_resolve</code>, <code>try_field</code>, plan validation) stay
   the runtime-validated API and never assert on bad input.</li>
-<li>Unchecked hot accessors keep <code>noexcept</code> and assert their preconditions.</li>
+<li>Unchecked hot accessors keep <code>noexcept</code> and assert their preconditions.
+  Sparse residency is the exception: a sparse world's unchecked accessors
+  check that the chunk is resident in every build and stop the process when
+  it is not, because the alternative is indexing storage with no slot (see
+  the <a href="../storage/#sparse-resident-world">storage note</a>).</li>
 <li>Asserts are enabled when <code>TESS_ENABLE_ASSERTS</code> is defined nonzero, and
   default to on exactly when <code>NDEBUG</code> is absent, so release and bench
   builds pay zero cost.</li>
