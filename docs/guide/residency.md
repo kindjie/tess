@@ -62,6 +62,16 @@ with a diagnostic in every build. Evicting a chunk, including through an
 that names it, so build the domain after residency changes and iterate it
 before the next.
 
+The same rule covers direct access. On a sparse world `chunk`, `meta`,
+`field`, `field_span`, the dirty and active mask readers, and the per-key
+`mark_*` and `clear_*` calls require a resident chunk and stop the process
+with a diagnostic, in every build, when it is not. A key or coordinate kept
+across an `ensure_resident` or `evict` call may have lost its chunk: ask
+with `is_resident`, `resident_ref`, or a `try_` accessor before using it.
+The ECS lifecycle intents do this for an agent's stored tile, so despawning,
+parking, or teleporting an agent whose chunk was evicted succeeds (see the
+[ECS note](../architecture/ecs.md#sparse-residency)).
+
 ## Thresholds
 
 The Tess-owned inline page-storage cost is a compile-time constant — print or

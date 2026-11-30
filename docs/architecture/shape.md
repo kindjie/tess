@@ -133,6 +133,10 @@ policy for unchecked fast-path APIs:
 - Checked entry points (`try_resolve`, `try_field`, plan validation) stay
   the runtime-validated API and never assert on bad input.
 - Unchecked hot accessors keep `noexcept` and assert their preconditions.
+  Sparse residency is the exception: a sparse world's unchecked accessors
+  check that the chunk is resident in every build and stop the process when
+  it is not, because the alternative is indexing storage with no slot (see
+  the [storage note](storage.md#sparse-resident-world)).
 - Asserts are enabled when `TESS_ENABLE_ASSERTS` is defined nonzero, and
   default to on exactly when `NDEBUG` is absent, so release and bench
   builds pay zero cost.

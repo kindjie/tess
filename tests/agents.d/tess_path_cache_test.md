@@ -21,3 +21,8 @@
   regrowth. libstdc++'s strongly exception-safe `vector::assign` hides the
   defect, so the case can fail only on a standard library that frees before
   it reallocates, such as libc++.
+- `CachedAStarSuffixHitMatchesFreshCostNotTileSequence` pins what a suffix
+  hit promises (cost and legality) and asserts that at least one served
+  route differs in tiles from a fresh search, so identity is visibly not
+  promised. That last assertion depends on the obstacle map leaving ties;
+  an open grid yields no difference. It does not pin which requests differ.

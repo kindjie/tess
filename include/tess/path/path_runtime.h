@@ -109,6 +109,9 @@ struct PathRuntimeCachePolicy {
   // shared cache and may evict retained unit products.
   std::size_t weighted_field_product_cache_byte_budget =
       std::numeric_limits<std::size_t>::max();
+  // Zero disables the unit route cache: nothing is stored, so no request
+  // is served from an earlier request's route (see UnitRouteStaleness for
+  // what a cached route does and does not promise).
   std::size_t max_route_entries = UnitRouteCache::default_max_entries;
   std::size_t max_route_path_nodes = UnitRouteCache::default_max_path_nodes;
   // Scoped staleness only: total budget for stored (chunk, content version)

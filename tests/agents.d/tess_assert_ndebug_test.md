@@ -13,3 +13,5 @@
   unbound read falls back to an empty span rather than reinterpreting the
   batch — the debug build aborts before reaching that path, so no other
   target can see it. Both branches are contract; neither alone states it.
+- The sparse residency death tests have their teeth here: an accessor that
+  only asserted residency would index storage instead of dying.

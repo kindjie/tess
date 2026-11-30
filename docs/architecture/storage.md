@@ -183,10 +183,23 @@ sparse_world.chunk(tess::ChunkKey{0})
 - `touch(key)` refreshes recency; `evict(key)` releases a chunk immediately.
 - `is_resident(key)` distinguishes a resident chunk from a `Missing` one;
   `contains(key)` reports only in-bounds-ness. Both differ from out-of-bounds.
-- Unchecked `chunk`/`meta` accessors require residency; `try_chunk`/`try_meta`
-  and `try_field` return `nullptr` for a non-resident (or out-of-bounds) chunk.
-  Residency-tolerant path readers use these accessors to apply their selected
-  missing-chunk policy.
+- Every accessor that turns a chunk key or coordinate into storage requires
+  residency: `chunk`, `meta`, `field`, `field_span`, the mask readers
+  (`dirty_mask`, `active_mask`, `dirty_bounds`, `chunk_activity`,
+  `active_category_count`, `observe_dirty`), and the per-key `mark_*` and
+  `clear_*` mutators. That precondition is checked in every build, with
+  assertions on or off: reaching one of them with a chunk that is not
+  resident stops the process with a diagnostic instead of indexing storage.
+  The check is one compare on the slot the directory lookup already
+  returned. Coordinate bounds on `resolve` and `field` remain a debug
+  assertion.
+- `try_chunk`/`try_meta` and `try_field` return `nullptr` for a non-resident
+  (or out-of-bounds) chunk, and `is_resident`, `resident_slot`, and
+  `resident_ref` report absence without stopping. They are the way to ask. A
+  key or coordinate held across `ensure_resident` or `evict` may have lost
+  its chunk, so code that stores one must ask again before using an
+  unchecked accessor. Residency-tolerant path readers use the checked
+  accessors to apply their selected missing-chunk policy.
 
 Eviction and rematerialization are generation-safe. Each residency assigns a
 world-monotonic generation that is never reused, so a `ResidencyHandle` taken
@@ -198,7 +211,8 @@ ended. `residency_generation(key)` returns an invalid
 
 `resident_chunk_keys()` enumerates exactly the resident set, and the
 dirty- and active-mask queries and `mark_*` helpers behave identically to the dense world
-but iterate only resident chunks. No accessor or query scans `0..chunk_count`,
+for resident chunks; the collecting queries iterate only resident chunks.
+No accessor or query scans `0..chunk_count`,
 preserving the "no hidden full-world scans" invariant at sparse scale. The
 directory uses a direct key-to-slot array when the residency capacity covers
 the bounded world's complete chunk key space. Larger key spaces use a

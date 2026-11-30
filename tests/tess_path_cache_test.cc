@@ -7,6 +7,7 @@
 #include <limits>
 #include <new>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "allocation_counter.h"
@@ -762,6 +763,90 @@ TEST(TessPathCache, CachedAStarSuffixFirstStoredEntryWins) {
               (tess::Coord3{3, y, 0}));
   }
   EXPECT_EQ(cache.stats().suffix_hits, 1u);
+}
+
+// What a suffix hit promises. It serves the tail of a route stored for a
+// different start, and the tail of an optimal unit-cost route is optimal,
+// so the served route costs exactly what a fresh search costs and every
+// step of it is legal. It is not the route a fresh search would return:
+// between two tiles there are usually several routes of that cost, the
+// stored one was chosen by a search from another start, and A* picks among
+// ties by its own expansion order. Routes therefore depend on what the
+// cache has seen. The last assertion exists to say so: it does not pin
+// which requests differ, only that identity is not part of the contract.
+// The map needs obstacles; on an open grid the two agree.
+TEST(TessPathCache, CachedAStarSuffixHitMatchesFreshCostNotTileSequence) {
+  constexpr auto map = std::array<std::string_view, 8>{
+      "........", ".##..#..", "....#...", ".#......",
+      "...##.#.", ".#......", "....#.#.", "........",
+  };
+  tess::AlwaysResidentWorld<TopDown2D, Schema> world;
+  std::vector<tess::Coord3> open;
+  for (std::int64_t y = 0; y < 8; ++y) {
+    for (std::int64_t x = 0; x < 8; ++x) {
+      const auto passable =
+          map[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)] == '.';
+      world.template field<PassableTag>(tess::Coord3{x, y, 0}) = passable;
+      if (passable) {
+        open.push_back(tess::Coord3{x, y, 0});
+      }
+    }
+  }
+  const auto legal_step = [&](tess::Coord3 from, tess::Coord3 to) {
+    const auto dx = from.x > to.x ? from.x - to.x : to.x - from.x;
+    const auto dy = from.y > to.y ? from.y - to.y : to.y - from.y;
+    return from.z == to.z && dx + dy == 1 && tess::contains<TopDown2D>(to) &&
+           static_cast<bool>(world.template field<PassableTag>(to));
+  };
+
+  tess::PathScratch cached_scratch;
+  tess::PathScratch fresh_scratch;
+  std::vector<tess::Coord3> stored;
+  std::vector<tess::Coord3> served;
+  std::size_t suffix_hits = 0;
+  std::size_t different_sequences = 0;
+  for (const auto goal : open) {
+    for (const auto start : open) {
+      // A default cache: WholeWorldExact staleness, one stored route.
+      tess::UnitRouteCache cache;
+      const auto first = tess::cached_astar_path<decltype(world), PassableTag>(
+          world, tess::PathRequest{start, goal}, cached_scratch, cache);
+      if (first.status != tess::PathStatus::Found) {
+        continue;
+      }
+      stored.assign(first.path.begin(), first.path.end());
+      // Every interior tile of the stored route is a new start whose
+      // request the cache answers from that route's tail.
+      for (std::size_t i = 1; i + 1 < stored.size(); ++i) {
+        const auto request = tess::PathRequest{stored[i], goal};
+        const auto before = cache.stats();
+        const auto hit = tess::cached_astar_path<decltype(world), PassableTag>(
+            world, request, cached_scratch, cache);
+        ASSERT_EQ(cache.stats().suffix_hits, before.suffix_hits + 1);
+        ASSERT_EQ(cache.stats().misses, before.misses);
+        served.assign(hit.path.begin(), hit.path.end());
+        const auto fresh = tess::astar_path<decltype(world), PassableTag>(
+            world, request, fresh_scratch);
+
+        ASSERT_EQ(hit.status, tess::PathStatus::Found);
+        ASSERT_EQ(hit.status, fresh.status);
+        ASSERT_EQ(hit.cost, fresh.cost);
+        ASSERT_EQ(served.size(), static_cast<std::size_t>(hit.cost) + 1);
+        ASSERT_EQ(served.front(), request.start);
+        ASSERT_EQ(served.back(), goal);
+        for (std::size_t step = 1; step < served.size(); ++step) {
+          ASSERT_TRUE(legal_step(served[step - 1], served[step]));
+        }
+        ++suffix_hits;
+        if (!std::equal(served.begin(), served.end(), fresh.path.begin(),
+                        fresh.path.end())) {
+          ++different_sequences;
+        }
+      }
+    }
+  }
+  EXPECT_GT(suffix_hits, 0u);
+  EXPECT_GT(different_sequences, 0u);
 }
 
 // Many entries whose coordinates share low bits (stride-8 lattice) must all

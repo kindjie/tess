@@ -204,13 +204,40 @@ Flecs-specific constraints are explicit:
   the ECS, world occupancy, or `next_agent_id`. An allocation failure at that
   boundary therefore leaves every authoritative store unchanged.
 
+## Sparse Residency
+
+The EnTT and Flecs lifecycle intents accept a `SparseResidentWorld`, where
+`ensure_resident` evicts the least-recently-used chunk when the budget is
+full. That can be the chunk under an on-board agent, and it is not a caller
+error. The intents never change residency themselves, because materializing
+a chunk could evict another one.
+
+- Claiming a tile needs its storage. `spawn_*_path_agent`,
+  `place_*_path_agent`, and the destination of `teleport_*_path_agent`
+  refuse a tile whose chunk is not resident, without mutation and without a
+  delta record. Make the chunk resident first.
+- Releasing a tile does not. `despawn_*_path_agent`, `park_*_path_agent`,
+  and the source of `teleport_*_path_agent` succeed when the agent's chunk
+  has been evicted: the index entry is erased or moved, the entity and its
+  components are updated, and the delta is recorded as usual. The occupancy
+  write and the dirty mark for the absent chunk are skipped, because the
+  claim ended with the evicted page.
+- A rematerialized page starts unoccupied. The occupancy index still maps
+  an on-board agent whose chunk was evicted, but the library does not write
+  its occupancy bit back, so the field mirror below holds only for resident
+  chunks. An application that keeps agents on board across eviction of
+  their chunk must set those occupancy bits again after rematerializing it,
+  or keep agent chunks resident.
+
 ## Invariants
 
 - Index/position sync: after any pipeline entry point returns,
   `index.entity_at(agent.position)` is the agent's handle for every
   on-board agent in the batch.
 - One-directional field mirror: a tile mapped in the index implies the
-  occupancy field is set. The converse is a consumer-side property only
+  occupancy field is set, for every tile whose chunk has stayed resident
+  since it was claimed (see Sparse Residency). The converse is a
+  consumer-side property only
   -- games may set occupancy from non-agent sources the index never
   sees.
 - Occupancy uniqueness is structural: `insert` refuses occupied tiles

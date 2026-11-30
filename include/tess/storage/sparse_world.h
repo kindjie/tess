@@ -1,6 +1,7 @@
 #pragma once
 
 #include <tess/core/assert.h>
+#include <tess/core/fail_fast.h>
 #include <tess/core/shape.h>
 #include <tess/storage/chunk_meta.h>
 #include <tess/storage/chunk_page.h>
@@ -150,6 +151,22 @@ class ChunkDirectory {
   std::size_t mask_ = 0;
 };
 
+// Stops the process when an unchecked sparse accessor is reached with a
+// chunk that is not resident. Out of line and cold, so each accessor carries
+// only a compare of the slot it already looked up and a branch that a
+// correct program never takes. MSVC needs its own spelling; Clang and GCC
+// share the GNU attribute.
+#if defined(_MSC_VER)
+[[noreturn]] __declspec(noinline) inline void
+#elif defined(__GNUC__) || defined(__clang__)
+[[noreturn]] __attribute__((noinline, cold)) inline void
+#else
+[[noreturn]] inline void
+#endif
+fail_non_resident_chunk() noexcept {
+  fail_fast("sparse world accessor requires a resident chunk");
+}
+
 }  // namespace detail
 
 /**
@@ -161,6 +178,14 @@ class ChunkDirectory {
  * before reuse and logically invalidates all pointers, references, spans, slot
  * indices, and handles associated with that chunk. Use a `ResidencyHandle` when
  * validity must be checked across residency mutations.
+ *
+ * Every accessor that turns a chunk key or coordinate into page, metadata,
+ * mask, or field storage requires the chunk to be resident. That
+ * precondition is checked in every build: an accessor reached with a chunk
+ * that is not resident stops the process with a diagnostic and never indexes
+ * storage. A key held across `ensure_resident()` or `evict()` may have lost
+ * its chunk; ask with `is_resident()`, `resident_ref()`, or a `try_`
+ * accessor, which report absence instead of stopping.
  *
  * Construction allocates the fixed-capacity page and bookkeeping storage.
  * Residency changes and hot accessors allocate no Tess-owned storage
@@ -411,19 +436,16 @@ class World<Shape, Schema, SparseResident> {
 
   /**
    * Returns a resident page without runtime error recovery.
-   * @pre `key` is resident; debug builds assert this precondition.
+   * @pre `key` is resident. Every build checks this and stops the process
+   * with a diagnostic when it does not hold; `try_chunk()` reports absence.
    */
   [[nodiscard]] auto chunk(ChunkKey key) noexcept -> page_type& {
-    const auto slot = directory_.find(key);
-    TESS_ASSERT(slot != detail::ChunkDirectory::npos);
-    return pages_[slot];
+    return pages_[resident_slot_checked(key)];
   }
 
   /** Const overload of `chunk()` with the same residency precondition. */
   [[nodiscard]] auto chunk(ChunkKey key) const noexcept -> const page_type& {
-    const auto slot = directory_.find(key);
-    TESS_ASSERT(slot != detail::ChunkDirectory::npos);
-    return pages_[slot];
+    return pages_[resident_slot_checked(key)];
   }
 
   /** Returns a resident page, or null for missing or out-of-bounds keys. */
@@ -447,18 +469,15 @@ class World<Shape, Schema, SparseResident> {
 
   /**
    * Returns resident metadata without runtime error recovery.
-   * @pre `key` is resident; debug builds assert this precondition.
+   * @pre `key` is resident. Every build checks this and stops the process
+   * with a diagnostic when it does not hold; `try_meta()` reports absence.
    */
   [[nodiscard]] auto meta(ChunkKey key) noexcept -> ChunkMeta& {
-    const auto slot = directory_.find(key);
-    TESS_ASSERT(slot != detail::ChunkDirectory::npos);
-    return metadata_[slot];
+    return metadata_[resident_slot_checked(key)];
   }
 
   [[nodiscard]] auto meta(ChunkKey key) const noexcept -> const ChunkMeta& {
-    const auto slot = directory_.find(key);
-    TESS_ASSERT(slot != detail::ChunkDirectory::npos);
-    return metadata_[slot];
+    return metadata_[resident_slot_checked(key)];
   }
 
   /** Returns resident metadata, or null when the key is not resident. */
@@ -490,8 +509,9 @@ class World<Shape, Schema, SparseResident> {
   }
 
   // Hot-scan SoA columns split out of ChunkMeta; read-only -- mutate through
-  // mark_/clear_/observe_. The chunk
-  // must be resident (same contract as meta()).
+  // mark_/clear_/observe_. The chunk must be resident: these readers and the
+  // mark_/clear_/observe_ mutators below share meta()'s contract and its
+  // every-build check.
   [[nodiscard]] auto dirty_mask(ChunkKey key) const noexcept -> DirtyMask {
     return dirty_masks_[resident_slot_checked(key)];
   }
@@ -643,6 +663,9 @@ class World<Shape, Schema, SparseResident> {
   /**
    * Returns mutable field storage without runtime error recovery.
    * @pre `coord` is in bounds, its chunk is resident, and `Tag` is in schema.
+   * Residency is checked in every build, as for `chunk()`; the bounds
+   * precondition is asserted in debug builds only. `try_field()` checks both
+   * and reports failure.
    */
   template <typename Tag>
   [[nodiscard]] auto field(Coord3 coord) noexcept
@@ -696,7 +719,8 @@ class World<Shape, Schema, SparseResident> {
 
   /**
    * Returns a resident chunk's contiguous field column without allocating.
-   * @pre `key` is resident and `Tag` belongs to the schema.
+   * @pre `key` is resident and `Tag` belongs to the schema. Residency is
+   * checked in every build, as for `chunk()`.
    */
   template <typename Tag>
   [[nodiscard]] auto field_span(ChunkKey key) noexcept {
@@ -809,11 +833,16 @@ class World<Shape, Schema, SparseResident> {
     }
   }
 
-  // Directory probe + the meta() residency contract, shared by the
-  // mutation/accessor paths that index the SoA columns by slot.
+  // The one directory probe behind every accessor that indexes page,
+  // metadata, or mask storage by resident slot. The absent-slot sentinel is
+  // not an index: using it would address memory before the pool, so a chunk
+  // that is not resident stops here in every build. The check is a compare
+  // on the slot the probe just returned; the diagnostic lives out of line.
   [[nodiscard]] std::size_t resident_slot_checked(ChunkKey key) const noexcept {
     const auto slot = directory_.find(key);
-    TESS_ASSERT(slot != detail::ChunkDirectory::npos);
+    if (slot == detail::ChunkDirectory::npos) [[unlikely]] {
+      detail::fail_non_resident_chunk();
+    }
     return slot;
   }
 

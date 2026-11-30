@@ -19,6 +19,7 @@ using TopDown2D =
 using TerrainField = tess::Field<TerrainTag, std::uint16_t>;
 using Schema = tess::FieldSchema<TerrainField>;
 using World = tess::AlwaysResidentWorld<TopDown2D, Schema>;
+using SparseWorld = tess::SparseResidentWorld<TopDown2D, Schema>;
 
 using PathSchema = tess::FieldSchema<tess::Field<PassableTag, bool>>;
 using PathWorld = tess::AlwaysResidentWorld<TopDown2D, PathSchema>;
@@ -56,6 +57,14 @@ TEST(TessAssert, UncheckedAccessorsStayNoexcept) {
   static_assert(noexcept(std::declval<World&>().resolve(tess::Coord3{})));
   static_assert(noexcept(std::declval<World&>().chunk(tess::ChunkKey{})));
   static_assert(noexcept(std::declval<World&>().meta(tess::ChunkKey{})));
+  // The sparse accessors check residency in every build by stopping the
+  // process, never by throwing.
+  static_assert(noexcept(std::declval<SparseWorld&>().chunk(tess::ChunkKey{})));
+  static_assert(noexcept(std::declval<SparseWorld&>().meta(tess::ChunkKey{})));
+  static_assert(
+      noexcept(std::declval<SparseWorld&>().field<TerrainTag>(tess::Coord3{})));
+  static_assert(noexcept(std::declval<SparseWorld&>().mark_dirty(
+      tess::ChunkKey{}, tess::DirtyMask{}, tess::Box3{})));
   SUCCEED();
 }
 
@@ -543,6 +552,107 @@ TEST(TessFailFastDeathTest, EventStreamRejectsMoveOverOutstandingAccounting) {
   EXPECT_DEATH(destination = std::move(source),
                "move assignment would orphan outstanding accounting");
 }
+
+// The sparse world's unchecked accessors index fixed-capacity storage by
+// resident slot, and a chunk that is not resident has no slot. Each accessor
+// family therefore stops with a diagnostic in every build instead of
+// indexing with the absent-slot sentinel. The fixture leaves chunk 0 evicted
+// and chunk 1 resident, once per directory representation: a budget of one
+// byte clamps to a single slot behind the hashed directory (so the least-
+// recently-used chunk is evicted by materializing another), and a budget
+// covering every chunk selects the direct slot array (explicit eviction).
+class TessSparseResidencyDeathTest
+    : public ::testing::TestWithParam<std::size_t> {
+ protected:
+  TessSparseResidencyDeathTest() : world_(tess::ResidencyConfig{GetParam()}) {
+    static_cast<void>(world_.ensure_resident(kEvicted));
+    static_cast<void>(world_.ensure_resident(tess::ChunkKey{1}));
+    static_cast<void>(world_.evict(kEvicted));
+  }
+
+  static constexpr auto kEvicted = tess::ChunkKey{0};
+  static constexpr auto kEvictedTile = tess::Coord3{0, 0, 0};
+  static constexpr auto kMessage =
+      "tess: sparse world accessor requires a resident chunk";
+
+  SparseWorld world_;
+};
+
+TEST_P(TessSparseResidencyDeathTest, ChunkRejectsNonResidentKey) {
+  ASSERT_FALSE(world_.is_resident(kEvicted));
+  EXPECT_DEATH(static_cast<void>(world_.chunk(kEvicted)), kMessage);
+  EXPECT_DEATH(static_cast<void>(std::as_const(world_).chunk(kEvicted)),
+               kMessage);
+}
+
+TEST_P(TessSparseResidencyDeathTest, MetaRejectsNonResidentKey) {
+  EXPECT_DEATH(static_cast<void>(world_.meta(kEvicted)), kMessage);
+  EXPECT_DEATH(static_cast<void>(std::as_const(world_).meta(kEvicted)),
+               kMessage);
+  EXPECT_DEATH(world_.mark_topology_rebuilt(kEvicted), kMessage);
+}
+
+TEST_P(TessSparseResidencyDeathTest, FieldRejectsNonResidentChunk) {
+  EXPECT_DEATH(world_.field<TerrainTag>(kEvictedTile) = 1, kMessage);
+  EXPECT_DEATH(
+      static_cast<void>(std::as_const(world_).field<TerrainTag>(kEvictedTile)),
+      kMessage);
+  EXPECT_DEATH(static_cast<void>(world_.field_span<TerrainTag>(kEvicted)),
+               kMessage);
+  EXPECT_DEATH(
+      static_cast<void>(std::as_const(world_).field_span<TerrainTag>(kEvicted)),
+      kMessage);
+}
+
+TEST_P(TessSparseResidencyDeathTest, MaskReadersRejectNonResidentKey) {
+  const auto& world = world_;
+  EXPECT_DEATH(static_cast<void>(world.dirty_mask(kEvicted)), kMessage);
+  EXPECT_DEATH(static_cast<void>(world.active_mask(kEvicted)), kMessage);
+  EXPECT_DEATH(static_cast<void>(world.dirty_bounds(kEvicted)), kMessage);
+  EXPECT_DEATH(static_cast<void>(world.chunk_activity(kEvicted)), kMessage);
+  EXPECT_DEATH(static_cast<void>(world.active_category_count(kEvicted)),
+               kMessage);
+  EXPECT_DEATH(
+      static_cast<void>(world.observe_dirty(kEvicted, tess::DirtyMask{1})),
+      kMessage);
+}
+
+TEST_P(TessSparseResidencyDeathTest, DirtyMutatorsRejectNonResidentKey) {
+  constexpr auto mask = tess::DirtyMask{1};
+  constexpr auto bounds = tess::Box3{kEvictedTile, tess::Extent3{1, 1, 1}};
+  EXPECT_DEATH(world_.mark_dirty(kEvicted, mask, bounds), kMessage);
+  EXPECT_DEATH(world_.mark_content_changed(kEvicted), kMessage);
+  EXPECT_DEATH(world_.mark_topology_dirty(kEvicted, mask, bounds), kMessage);
+  EXPECT_DEATH(world_.clear_dirty(kEvicted, mask), kMessage);
+  EXPECT_DEATH(static_cast<void>(world_.clear_dirty_observed(
+                   kEvicted, tess::DirtyObservation{})),
+               kMessage);
+}
+
+TEST_P(TessSparseResidencyDeathTest, ActiveMutatorsRejectNonResidentKey) {
+  constexpr auto mask = tess::ActiveMask{1};
+  EXPECT_DEATH(world_.mark_active(kEvicted, mask), kMessage);
+  EXPECT_DEATH(world_.clear_active(kEvicted, mask), kMessage);
+}
+
+// The checked accessors remain the way to ask: none of them stops.
+TEST_P(TessSparseResidencyDeathTest, CheckedAccessorsReportAbsence) {
+  EXPECT_EQ(world_.try_chunk(kEvicted), nullptr);
+  EXPECT_EQ(world_.try_meta(kEvicted), nullptr);
+  EXPECT_EQ(world_.try_field<TerrainTag>(kEvictedTile), nullptr);
+  EXPECT_EQ(world_.resident_ref(kEvicted).meta, nullptr);
+  EXPECT_EQ(world_.resident_slot(kEvicted), SparseWorld::npos_slot);
+  EXPECT_NE(world_.try_chunk(tess::ChunkKey{1}), nullptr);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    DirectoryModes, TessSparseResidencyDeathTest,
+    ::testing::Values(std::size_t{1},
+                      static_cast<std::size_t>(SparseWorld::page_byte_size*
+                                                   SparseWorld::chunk_count)),
+    [](const ::testing::TestParamInfo<std::size_t>& info) {
+      return info.param == 1 ? "Hashed" : "Direct";
+    });
 
 // `IntentPayloadView::as<T>` is the one place the typed-intent surface
 // checks a payload's type, and it used to answer a wrong-type query with

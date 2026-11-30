@@ -15,8 +15,17 @@ namespace tess {
 
 // How the unit route cache treats world edits between batches.
 //
-// WholeWorldExact: any content-version change anywhere drops every entry;
-// served routes are always identical to fresh recomputation.
+// WholeWorldExact: any content-version change anywhere drops every entry.
+// A served route is cost-identical to fresh recomputation and legal on the
+// current world. An exact (start, goal) hit returns the stored route. A
+// same-goal suffix hit returns the tail of a route stored for another
+// start, which can be a different tile sequence of the same cost than a
+// fresh search from that start would return, so routes can depend on what
+// the cache has seen. A consumer that needs routes independent of cache
+// history (lockstep or replay across peers, save and load) disables the
+// cache with a zero entry cap: PathRuntimeCachePolicy::max_route_entries
+// = 0 on the runtime, or set_caps() with a zero max_entries on a cache it
+// owns.
 //
 // ScopedFeasible: entries record the chunks their route crosses and are
 // retired only when one of those chunks changes. Surviving routes are

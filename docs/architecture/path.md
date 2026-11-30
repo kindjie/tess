@@ -698,8 +698,16 @@ The cache assumes the caller runs its staleness entry point
 
 Staleness has two modes (`UnitRouteStaleness`). The default,
 `WholeWorldExact`, is deliberately conservative: when any chunk content version
-changes the whole cache drops, and every served route is identical to fresh
-recomputation. The opt-in `ScopedFeasible` mode records each stored route's
+changes the whole cache drops. A served route is cost-identical to fresh
+recomputation and legal on the current world. An exact-key hit returns the
+stored route. A suffix hit can return a different tile sequence of the same
+cost than a fresh search from that start would, because the stored route was
+chosen by a search from another start, so routes can depend on what the
+cache has seen. A consumer that needs routes independent of cache history
+(lockstep or replay across peers, save and load) disables the route cache by
+setting `PathRuntimeCachePolicy::max_route_entries` to 0, so that no request
+is served from a stored route. The opt-in `ScopedFeasible` mode records each
+stored route's
 chunk footprint with captured content versions and validates it lazily at serve
 time: entries whose crossed chunks are unchanged survive edits elsewhere.
 Surviving routes are guaranteed legal with a truthful cost and were optimal
