@@ -1,5 +1,8 @@
 var NAVTREEINDEX3 =
 {
+"structtess_1_1debug_1_1imgui_1_1BoolFieldEditIntent.html":[5,0,0,0,0,0],
+"structtess_1_1debug_1_1imgui_1_1BoolFieldEditResult.html":[5,0,0,0,0,1],
+"structtess_1_1diagnostics_1_1AllocationCounters.html":[5,0,0,1,0],
 "structtess_1_1diagnostics_1_1DiagnosticsSnapshot.html":[5,0,0,1,2],
 "structtess_1_1diagnostics_1_1FlowAccounting.html":[5,0,0,1,3],
 "structtess_1_1diagnostics_1_1FlowAccounting.html#a80f8c47ad128cc85247b2e5b46d4aaa9":[5,0,0,1,3,0],

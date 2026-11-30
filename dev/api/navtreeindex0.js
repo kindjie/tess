@@ -40,8 +40,10 @@ var NAVTREEINDEX0 =
 "classtess_1_1ChunkPage_3_01Shape_00_01FieldSchema_3_01Fields_8_8_8_01_4_01_4.html#ab69bddd42f400befb2fe42779bbe1649":[5,0,0,38,7],
 "classtess_1_1ChunkPage_3_01Shape_00_01FieldSchema_3_01Fields_8_8_8_01_4_01_4.html#acf07f053b59e8df50b8005db2c7949fc":[5,0,0,38,1],
 "classtess_1_1ChunkView.html":[5,0,0,39],
+"classtess_1_1ChunkView.html#a9312c0e83b99f9efe2be05a5c7ca1c82":[5,0,0,39,0],
 "classtess_1_1ContentVersionDependencies.html":[5,0,0,42],
 "classtess_1_1DeltaCollector.html":[5,0,0,45],
+"classtess_1_1DeltaCollector.html#aadecb0627f02b17979a3d1ee73ee5b1e":[5,0,0,45,0],
 "classtess_1_1DeltaFrame.html":[5,0,0,48],
 "classtess_1_1DistanceFieldProduct.html":[5,0,0,52],
 "classtess_1_1DistanceFieldProduct.html#a09605aaeb611b95f5a6fe65b2be20011":[5,0,0,52,0],
@@ -221,6 +223,7 @@ var NAVTREEINDEX0 =
 "classtess_1_1TacticalAssignmentScratch.html":[5,0,0,224],
 "classtess_1_1TacticalAssignmentScratch.html#a6f6ece5cc78d95f24a4680467f04ba14":[5,0,0,224,0],
 "classtess_1_1TileOccupancyIndex.html":[5,0,0,232],
+"classtess_1_1TileOccupancyIndex.html#aa36dd01bea544a141423609d8ccff407":[5,0,0,232,0],
 "classtess_1_1UnitRouteCache.html":[5,0,0,240],
 "classtess_1_1UnitRouteCache.html#a4611f0d900f6f0efc6aa3e04209f0a98":[5,0,0,240,0],
 "classtess_1_1UnitRouteCache.html#aa95ff184a9767db00624e49b36b8d090":[5,0,0,240,1],
@@ -246,8 +249,5 @@ var NAVTREEINDEX0 =
 "classtess_1_1World_3_01Shape_00_01Schema_00_01AlwaysResident_01_4.html#a04ab83927034e0ac831165b4d3c08da8":[5,0,0,252,11],
 "classtess_1_1World_3_01Shape_00_01Schema_00_01AlwaysResident_01_4.html#a0aadbdbf4763d5ee819ef8ad6485e6da":[5,0,0,252,18],
 "classtess_1_1World_3_01Shape_00_01Schema_00_01AlwaysResident_01_4.html#a2677791c4f88625f05b503edc0f4e793":[5,0,0,252,8],
-"classtess_1_1World_3_01Shape_00_01Schema_00_01AlwaysResident_01_4.html#a39064d3806a7f2c2e2cd88bfc162c8a6":[5,0,0,252,10],
-"classtess_1_1World_3_01Shape_00_01Schema_00_01AlwaysResident_01_4.html#a3c1777e7c1bdb60cce9d327db586eff8":[5,0,0,252,26],
-"classtess_1_1World_3_01Shape_00_01Schema_00_01AlwaysResident_01_4.html#a3d35fb63f2335361822d5abe368e4a4e":[5,0,0,252,12],
-"classtess_1_1World_3_01Shape_00_01Schema_00_01AlwaysResident_01_4.html#a3f7f76a8a965181f45c6631b101600bb":[5,0,0,252,0]
+"classtess_1_1World_3_01Shape_00_01Schema_00_01AlwaysResident_01_4.html#a39064d3806a7f2c2e2cd88bfc162c8a6":[5,0,0,252,10]
 };

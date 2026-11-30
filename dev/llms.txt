@@ -18,8 +18,8 @@ https://tess.owx.dev/for-agents/
 - [Installation](https://tess.owx.dev/packaging/): portable headers,
   FetchContent / find_package, supported include surface
 - [Tutorials](https://tess.owx.dev/tutorials/): connected learning paths for
-  basic routing, colony composition, strategy selection, and congestion
-  pricing
+  basic routing, flow field steering, colony composition and diagnostics,
+  sparse streaming, strategy selection, and congestion pricing
 - [Examples](https://tess.owx.dev/examples/): annotated self-checking
   example catalog
 - [Use cases](https://tess.owx.dev/use-cases/): robotics, agent-based
