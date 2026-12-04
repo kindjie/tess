@@ -114,7 +114,8 @@ Always-resident worlds are unchanged by all four.
   retained-route tick drivers no longer search again for a blocked agent
   whose retry budget is spent, or whose tick is paused, just because
   another agent requests a route. A pass after `mark_pathing_dirty` still
-  replans it.
+  replans it. A paused tick also no longer spends the search-retry budget
+  of a blocked agent that has no route.
 - **PIBT restores `Found` when an agent rejoins its route.** A PIBT move
   onto the next retained waypoint makes the route available again to
   overlays and other movement tiers.
@@ -122,22 +123,30 @@ Always-resident worlds are unchanged by all four.
   arrival and its flow accounting already settled.
 - **Render baselines cover pending masks.** Each chunk record of a
   `DeltaFrame` baseline covers the requested mask together with the masks
-  already collected and pending, not the requested mask alone.
+  already collected and pending, not the requested mask alone, and
+  `collect_baseline` clears the dirty bits of that combined mask.
 - **Occupancy moves stop on a wrong source in every build.** An occupancy
   move whose source lacks the expected entity was checked only with
   assertions. An invalid runtime block write policy already stopped the
   process in 1.0.0 and now prints a diagnostic first.
 - **A throwing schedule task keeps its unattempted ticks.** The ticks of
   its frame grant that were not attempted stay banked for a later frame.
-- **`ResultChannel::drain_results` derives `noexcept` from the call it
-  makes.** The exception specification follows the visitor overload
-  selected with mutable completion and payload arguments.
+- **`ResultChannel::drain_results` checks the visitor overload it calls.**
+  Whether a visitor counts as non-throwing now follows the overload
+  selected with mutable `OpCompletion&` and `T*` arguments. A visitor whose
+  `const` overload is `noexcept` but whose selected overload throws used to
+  terminate the program. Now the exception propagates and the slot stays
+  undrained for a retry.
 - **Maintenance schedulers count claimed tasks as pending.** The FIFO,
   queued-coalescing, and dirty-bit schedulers report work as pending while a
   drain holds it.
 - **Region graphs drop out-of-neighbourhood provider landings.** A
   transition provider's landing outside the source chunk and its
   regular-step neighbours is discarded when the graph is built or updated.
+- **Runtime type identities stay distinct under identical-data folding.**
+  A linker that folds identical read-only data could merge the identity
+  tokens of two tags, which could make distinct movement classes or
+  providers compare equal. Each tag now has its own writable token.
 
 ## Build and packaging
 
@@ -155,6 +164,7 @@ Always-resident worlds are unchanged by all four.
 - Enabling tess tests or benchmarks in an embedding build no longer
   overwrites the parent's `INSTALL_GTEST`, `gtest_force_shared_crt`, or
   `BENCHMARK_ENABLE_*` cache choices.
+- The stable maintenance header now compiles on 32-bit targets.
 
 ## Archives
 
