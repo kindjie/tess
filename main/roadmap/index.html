@@ -1899,6 +1899,8 @@
       
         
       
+        
+      
     
     
     
@@ -2010,6 +2012,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../upgrade-1.0/" class="md-nav__link">
         
   
@@ -2098,10 +2128,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#released-in-v100" class="md-nav__link">
+  <a href="#released-in-the-1x-line" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Released in v1.0.0
+        Released in the 1.x line
       
     </span>
   </a>
@@ -2109,10 +2139,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-10-release" class="md-nav__link">
+  <a href="#the-10-and-11-releases" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The 1.0 release
+        The 1.0 and 1.1 releases
       
     </span>
   </a>
@@ -2262,10 +2292,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#released-in-v100" class="md-nav__link">
+  <a href="#released-in-the-1x-line" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Released in v1.0.0
+        Released in the 1.x line
       
     </span>
   </a>
@@ -2273,10 +2303,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#the-10-release" class="md-nav__link">
+  <a href="#the-10-and-11-releases" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The 1.0 release
+        The 1.0 and 1.1 releases
       
     </span>
   </a>
@@ -2353,9 +2383,10 @@ The <a href="../support/">support policy</a> governs
 stability; architecture documents describe the current checkout, the
 <a href="https://github.com/kindjie/tess/blob/main/docs/planning/roadmap-completion.md">completion record</a> preserves the historical v0.5-v0.12
 sequence, and the <a href="https://github.com/kindjie/tess/blob/main/docs/releasing.md">release process</a> owns publication checks.</p>
-<h2 id="released-in-v100">Released in v1.0.0</h2>
-<p><code>v1.0.0</code> provides the following tested machinery. The
-<a href="../architecture/">Concepts</a> pages document this released checkout.</p>
+<h2 id="released-in-the-1x-line">Released in the 1.x line</h2>
+<p>The 1.x line, currently <code>v1.1.0</code>, provides the following tested machinery.
+The <a href="../architecture/">Concepts</a> pages document this released
+checkout.</p>
 <ul>
 <li><strong>Worlds and storage:</strong> compile-time shapes and field schemas, and dense and
   sparse <a href="../guide/residency/">residency</a>.</li>
@@ -2408,11 +2439,16 @@ spellings documented in the <a href="../upgrade-1.0/">upgrade guide</a>, and cal
 budgeted-progress and maintenance evidence. The
 <a href="https://github.com/kindjie/tess/blob/main/docs/planning/budgeted-progress-benchmarks.md">budgeted-progress record</a> preserves its staged design and
 acceptance evidence.</p>
-<h2 id="the-10-release">The 1.0 release</h2>
+<h2 id="the-10-and-11-releases">The 1.0 and 1.1 releases</h2>
 <p>The <a href="https://github.com/kindjie/tess/blob/main/docs/planning/v0.13-to-v1.0-execution-plan.md">v0.13-to-v1.0 execution plan</a> records the completed
-prototype dispositions and the release checks. The RC.1 and 1.0.0
+prototype dispositions and the release checks. The RC.1, 1.0.0, and 1.1.0
 compatibility snapshots protect the stable surface. The 1.x compatibility
 promise is defined in the <a href="../support/">support policy</a>.</p>
+<p><code>v1.1.0</code> corrects memory-safety and wrong-result defects found by a full
+audit of 1.0.0, adds the <code>TESS_INSTALL</code> CMake option, and adds the
+experimental navigation headers. Its stable header and public-name inventory
+equals 1.0.0's. The <a href="../upgrade-1.1/">1.1 upgrade guide</a> lists the behaviour
+it corrected.</p>
 <h2 id="open-after-10">Open after 1.0</h2>
 <p>This list and the <a href="#future-and-deferred-extensions">future and deferred extensions</a>
 below together cover the work that tracked records leave open after <code>v1.0.0</code>:

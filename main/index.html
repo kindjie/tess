@@ -2045,6 +2045,8 @@
       
         
       
+        
+      
     
     
     
@@ -2133,6 +2135,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2417,7 +2447,7 @@ match for identical inputs, serially or on any worker count, when the
 operation kernels are deterministic and operation-local; the
 <a href="integration-policy/#determinism-across-thread-counts">integration policy</a>
 gives its scope.</p>
-<p class="tess-version">This site documents the <code>v1.0.0</code> release. The 1.x release line preserves
+<p class="tess-version">This site documents the <code>v1.1.0</code> release. The 1.x release line preserves
 the documented stable source API. See <a href="support/">support and compatibility</a>
 for the stability policy and the <a href="roadmap/">roadmap</a> for future work.</p>
 <p><a class="md-button md-button--primary" href="getting-started/">Get started</a>
@@ -2553,9 +2583,9 @@ it yourself:</p>
 <p>In a POSIX shell, with the release's portable header archive and a supported
 C++20 compiler invoked as <code>c++</code> (verify the download against <code>SHA256SUMS</code> as
 <a href="packaging/">Installation</a> shows):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/kindjie/tess/releases/download/v1.0.0/tess-1.0.0-headers.tar.gz
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>tar<span class="w"> </span>-xzf<span class="w"> </span>tess-1.0.0-headers.tar.gz
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>c++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-Itess-1.0.0/include<span class="w"> </span>main.cc<span class="w"> </span>-o<span class="w"> </span>quickstart
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/kindjie/tess/releases/download/v1.1.0/tess-1.1.0-headers.tar.gz
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>tar<span class="w"> </span>-xzf<span class="w"> </span>tess-1.1.0-headers.tar.gz
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>c++<span class="w"> </span>-std<span class="o">=</span>c++20<span class="w"> </span>-Itess-1.1.0/include<span class="w"> </span>main.cc<span class="w"> </span>-o<span class="w"> </span>quickstart
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>./quickstart
 </code></pre></div>
 <p>Or from a clone of the repository (<code>git clone
