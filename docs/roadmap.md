@@ -12,10 +12,11 @@ stability; architecture documents describe the current checkout, the
 [completion record][completion-plan] preserves the historical v0.5-v0.12
 sequence, and the [release process][release-process] owns publication checks.
 
-## Released in v1.0.0
+## Released in the 1.x line
 
-`v1.0.0` provides the following tested machinery. The
-[Concepts](architecture/README.md) pages document this released checkout.
+The 1.x line, currently `v1.1.0`, provides the following tested machinery.
+The [Concepts](architecture/README.md) pages document this released
+checkout.
 
 - **Worlds and storage:** compile-time shapes and field schemas, and dense and
   sparse [residency](guide/residency.md).
@@ -69,12 +70,18 @@ budgeted-progress and maintenance evidence. The
 [budgeted-progress record][budgeted-progress] preserves its staged design and
 acceptance evidence.
 
-## The 1.0 release
+## The 1.0 and 1.1 releases
 
 The [v0.13-to-v1.0 execution plan][pre-rc-plan] records the completed
-prototype dispositions and the release checks. The RC.1 and 1.0.0
+prototype dispositions and the release checks. The RC.1, 1.0.0, and 1.1.0
 compatibility snapshots protect the stable surface. The 1.x compatibility
 promise is defined in the [support policy](support.md).
+
+`v1.1.0` corrects memory-safety and wrong-result defects found by a full
+audit of 1.0.0, adds the `TESS_INSTALL` CMake option, and adds the
+experimental navigation headers. Its stable header and public-name inventory
+equals 1.0.0's. The [1.1 upgrade guide](upgrade-1.1.md) lists the behaviour
+it corrected.
 
 ## Open after 1.0
 

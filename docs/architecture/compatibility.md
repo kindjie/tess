@@ -33,7 +33,9 @@ exercises dense `AlwaysResidentWorld` storage, movement classes including
 archive save and load. Its archive consumer loads dense and sparse archive
 fixtures. Both are built in one default configuration against the installed
 package by the release compatibility job of release-mode CI; ordinary CI runs
-the snapshot checker.
+the snapshot checker. The 1.1.0 snapshot reuses the 1.0.0 consumer sources
+unchanged, because 1.1.0 added no stable header or documented public name;
+its archive fixtures were produced by 1.1.0.
 
 No frozen consumer exercises queued operations or executors, simulation,
 maintenance, block kernels, spatial queries, ECS, GPU, diagnostics, the path

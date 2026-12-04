@@ -73,7 +73,7 @@ include(FetchContent)
 FetchContent_Declare(
   tess
   GIT_REPOSITORY https://github.com/kindjie/tess.git
-  GIT_TAG v1.0.0
+  GIT_TAG v1.1.0
   GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(tess)
@@ -117,7 +117,7 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="$HOME/.local"
 Then consume the exported target:
 
 ```cmake
-find_package(tess 1.0 CONFIG REQUIRED)
+find_package(tess 1.1 CONFIG REQUIRED)
 target_link_libraries(my_target PRIVATE tess::tess)
 ```
 
@@ -162,7 +162,7 @@ before anything is proposed to a central registry:
   `CMakeDeps` without `CMakeToolchain` must now use the toolchain, or point
   `tess_DIR` at the package's `lib/cmake/tess`. Its test package checks the
   version against `TESS_EXPECTED_VERSION`, so a local run needs it set, for
-  example `TESS_EXPECTED_VERSION=1.0.0 conan create .`.
+  example `TESS_EXPECTED_VERSION=1.1.0 conan create .`.
 - `ports/tess/` — a checkout-based vcpkg overlay port. Use it with
   this command from the repository root:
 

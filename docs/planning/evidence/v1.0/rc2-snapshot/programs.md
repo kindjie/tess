@@ -187,3 +187,21 @@ wire format as 2. The historical RC.1 snapshot remains byte-for-byte intact.
 This is preparation provenance, not exact-commit release evidence. The
 release-mode workflow must compile and run both snapshots against the final
 candidate installation before publication.
+
+## 1.1.0 snapshot preparation: 2026-12-03
+
+The `compatibility/1.1.0` manifest and consumer CMake project were generated
+with the recorded Python program above after setting the version to 1.1.0.
+Its stable and optional-stable header lists, aggregate membership, and
+per-header public names equal the 1.0.0 manifest's. The source and archive
+consumer programs are copied unchanged from 1.0.0 for that reason. The
+archive fixtures were freshly produced by the recorded C++ generator compiled
+against a staged 1.1.0 installation. Each differs from its 1.0.0 counterpart
+only in the recorded library minor version and the archive checksum. The
+RC.1, 1.0.0, and 1.1.0 consumer projects each configured, built, and passed
+both tests against that installation. The earlier snapshots remain
+byte-for-byte intact.
+
+This is preparation provenance, not exact-commit release evidence. The
+release-mode workflow must compile and run all three snapshots against the
+final candidate installation before publication.
