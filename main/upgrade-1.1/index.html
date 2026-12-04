@@ -2483,7 +2483,8 @@ has the reasoning.</p>
   retained-route tick drivers no longer search again for a blocked agent
   whose retry budget is spent, or whose tick is paused, just because
   another agent requests a route. A pass after <code>mark_pathing_dirty</code> still
-  replans it.</li>
+  replans it. A paused tick also no longer spends the search-retry budget
+  of a blocked agent that has no route.</li>
 <li><strong>PIBT restores <code>Found</code> when an agent rejoins its route.</strong> A PIBT move
   onto the next retained waypoint makes the route available again to
   overlays and other movement tiers.</li>
@@ -2491,22 +2492,30 @@ has the reasoning.</p>
   arrival and its flow accounting already settled.</li>
 <li><strong>Render baselines cover pending masks.</strong> Each chunk record of a
   <code>DeltaFrame</code> baseline covers the requested mask together with the masks
-  already collected and pending, not the requested mask alone.</li>
+  already collected and pending, not the requested mask alone, and
+  <code>collect_baseline</code> clears the dirty bits of that combined mask.</li>
 <li><strong>Occupancy moves stop on a wrong source in every build.</strong> An occupancy
   move whose source lacks the expected entity was checked only with
   assertions. An invalid runtime block write policy already stopped the
   process in 1.0.0 and now prints a diagnostic first.</li>
 <li><strong>A throwing schedule task keeps its unattempted ticks.</strong> The ticks of
   its frame grant that were not attempted stay banked for a later frame.</li>
-<li><strong><code>ResultChannel::drain_results</code> derives <code>noexcept</code> from the call it
-  makes.</strong> The exception specification follows the visitor overload
-  selected with mutable completion and payload arguments.</li>
+<li><strong><code>ResultChannel::drain_results</code> checks the visitor overload it calls.</strong>
+  Whether a visitor counts as non-throwing now follows the overload
+  selected with mutable <code>OpCompletion&amp;</code> and <code>T*</code> arguments. A visitor whose
+  <code>const</code> overload is <code>noexcept</code> but whose selected overload throws used to
+  terminate the program. Now the exception propagates and the slot stays
+  undrained for a retry.</li>
 <li><strong>Maintenance schedulers count claimed tasks as pending.</strong> The FIFO,
   queued-coalescing, and dirty-bit schedulers report work as pending while a
   drain holds it.</li>
 <li><strong>Region graphs drop out-of-neighbourhood provider landings.</strong> A
   transition provider's landing outside the source chunk and its
   regular-step neighbours is discarded when the graph is built or updated.</li>
+<li><strong>Runtime type identities stay distinct under identical-data folding.</strong>
+  A linker that folds identical read-only data could merge the identity
+  tokens of two tags, which could make distinct movement classes or
+  providers compare equal. Each tag now has its own writable token.</li>
 </ul>
 <h2 id="build-and-packaging">Build and packaging</h2>
 <ul>
@@ -2524,6 +2533,7 @@ has the reasoning.</p>
 <li>Enabling tess tests or benchmarks in an embedding build no longer
   overwrites the parent's <code>INSTALL_GTEST</code>, <code>gtest_force_shared_crt</code>, or
   <code>BENCHMARK_ENABLE_*</code> cache choices.</li>
+<li>The stable maintenance header now compiles on 32-bit targets.</li>
 </ul>
 <h2 id="archives">Archives</h2>
 <p>Archive format v2 is unchanged. The 1.0.0-rc.1 and 1.0.0 archive fixtures
