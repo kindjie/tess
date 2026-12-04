@@ -143,8 +143,10 @@ when the maintainer calls for a candidate. Prepare the release in one pull
 request:
 
 1. Set `TESS_VERSION`, the version in `ports/tess/vcpkg.json`, and the
-   version the tests pin in `tests/tess_smoke.cc` and
-   `tests/test_doc_versions.py`.
+   version the tests pin: `tests/tess_smoke.cc`,
+   `tests/test_doc_versions.py`, and the golden archive literal in
+   `tests/tess_persistence_test.cc`, which records the library version and
+   the checksum that covers it.
 2. For a minor release, add the `compatibility/<version>` snapshot with the
    [recorded programs](planning/evidence/v1.0/rc2-snapshot/programs.md) and
    compare its inventory with the previous snapshot. A patch release adds
