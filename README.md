@@ -174,9 +174,9 @@ C++20 compiler invoked as `c++` (verify the download against `SHA256SUMS` as
 the [installation guide](https://tess.owx.dev/packaging/) shows):
 
 ```sh
-curl -LO https://github.com/kindjie/tess/releases/download/v1.0.0/tess-1.0.0-headers.tar.gz
-tar -xzf tess-1.0.0-headers.tar.gz
-c++ -std=c++20 -Itess-1.0.0/include main.cc -o quickstart
+curl -LO https://github.com/kindjie/tess/releases/download/v1.1.0/tess-1.1.0-headers.tar.gz
+tar -xzf tess-1.1.0-headers.tar.gz
+c++ -std=c++20 -Itess-1.1.0/include main.cc -o quickstart
 ./quickstart
 ```
 
@@ -216,7 +216,7 @@ exact cells. Choose the integration that fits your project.
 The [installation guide](https://tess.owx.dev/packaging/) has the exact
 commands and archive verification steps.
 
-The latest release is `v1.0.0`. This checkout documents the `v1.0.0` release,
+The latest release is `v1.1.0`. This checkout documents the `v1.1.0` release,
 including its portable `.zip` and `.tar.gz` header archives. The 1.x release
 line preserves the documented stable source API. See
 [support and compatibility](https://tess.owx.dev/support/) and the

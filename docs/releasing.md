@@ -135,6 +135,33 @@ After pushing a release tag, dispatch `.github/workflows/pages.yml` from
 "Documentation publication" below. Verify the dispatched deployment rather
 than treating a successful build as publication.
 
+## Minor and patch releases
+
+A 1.x minor or patch release is cut from `main`. The candidate and
+observation steps above were written for 1.0; a later release uses them only
+when the maintainer calls for a candidate. Prepare the release in one pull
+request:
+
+1. Set `TESS_VERSION`, the version in `ports/tess/vcpkg.json`, and the
+   version the tests pin in `tests/tess_smoke.cc` and
+   `tests/test_doc_versions.py`.
+2. For a minor release, add the `compatibility/<version>` snapshot with the
+   [recorded programs](planning/evidence/v1.0/rc2-snapshot/programs.md) and
+   compare its inventory with the previous snapshot. A patch release adds
+   none.
+3. Check the token headroom of the three assembled logs, archive old
+   sections if needed, and run `tools/assemble_changelog.py --release`.
+4. Update the release statements that `tools/check_doc_versions.py` checks
+   in the README, the documentation home page, and the packaging guide.
+5. When the release carries an exceptional correction, write or extend the
+   upgrade guide for that minor line; it is the migration guidance the
+   [support policy](support.md#deprecation-and-exceptional-corrections)
+   requires.
+
+After the merge, run release mode against the exact merged commit, then tag,
+publish, and verify as described under "Exact-SHA release mode", and
+dispatch the Pages workflow with `publish_tag`.
+
 ## Documentation publication
 
 The published site is the `gh-pages` branch; the Pages deployment only

@@ -34,6 +34,207 @@ entries from 2026-07-13 through 2026-07-31 are in
 entries from 2026-07-12 and earlier are in
 [`optimization-log-archive-2026-06-07.md`](optimization-log-archive-2026-06-07.md).
 
+## 2026-11-29 - Hot-path cost of the audit fixes
+
+**Decision:** accept the measured costs below. Two regressions found by
+the measurements were removed before merging; one small residual is
+accepted without an explanation.
+
+Method: `paired-bench.yml` dispatched in confirm mode on hosted runners,
+head against the merge base, interleaved rounds on one host per run, with
+suspects chosen from the benchmarks on the changed paths. Five runs; the
+figures are median paired differences with the run's adjusted interval.
+No ceiling or baseline was recalibrated.
+
+Accepted:
+
+- **Residency check in every sparse accessor.** `residency/resident_lookup`
+  +0.3% and -0.0% in two runs (2 to 3 ns); the sparse resident weighted
+  batch planner +0.9% to +1.4%. This is the price of stopping instead of
+  indexing with an absent slot.
+- **Dependency capture per chunk crossing.** Cached segments record a
+  chunk when the path enters it instead of once per tile:
+  `path/weighted_portal_segment_cache_room_portals_512x512` -47%, its
+  batch form -3.4% to -3.8%.
+- **Region graph.** Build flat; single-chunk update -0.9% and -6.0%.
+
+Found and removed:
+
+- **Per-dependency bounds check in dense validation.** The first fix
+  checked each recorded key against the world's chunk count.
+  `path/field_product_cache_hit_replay_room_portals_512x512` read +1.5%.
+  Recording one past the largest key at capture and checking it once per
+  call brought that to +0.1% and +0.2%.
+- **Two call sites for the commit observer.** Settling an arrival before
+  notifying the observer was written as two calls in the advance loops.
+  `ecs/tick_raw_span_1k` read +8.4% [+8.4%, +8.6%], the 10k form +5.8%,
+  `ecs/tick_entt_1k` +4.2%. With one call site: +1.9%, -1.3% and -0.2%.
+
+Residual, accepted:
+
+- `path/weighted_field_product_replay_open_512x512` stays +2.4% to +2.6%
+  (about 200 ns on 8 µs) after the bounds-check change. The cause was not
+  isolated.
+- `ecs/tick_raw_span_1k` +1.9% [+1.6%, +2.3%] (about 0.5 ns per agent).
+- `ecs/tick_entt_10k` read between +0.3% and +5.6% across runs, and -2.0%
+  [-3.9%, -1.5%] in a control run whose head changed nothing on its path.
+  That spread is this benchmark's run-to-run variation on hosted runners,
+  not evidence either way.
+
+Not measured: local quiet-machine timings, and any benchmark outside the
+selected suspects other than the standing sentinel set.
+
+## 2026-10-09 - Composable navigation scale qualification workloads
+
+**Decision:** keep the exact Dijkstra baseline and the advisory status of
+`lab/navigation/`; add the `scale_*` cells as the qualification fixture that
+future hierarchical-cache or admission work must beat on controlled hardware.
+No timing threshold is set, no paired baseline is claimed, and the directory
+stays unrepresented in paired sentinels.
+
+The earlier composed workload compared full routes against cost-only reads.
+The new cells extract complete ordered transitions in both cases. Equivalence
+here means: for the same requests, both cases extract complete, legal,
+oracle-optimal ordered transitions with equal per-request cost; they often
+follow different equal-cost paths.
+One heterogeneous composition joins a 32x32 unit yard (16x16 chunks, scale
+4, pillar obstacles), a 32x32 weighted rubble grid with diagonal steps (8x8
+chunks, scale 1, hashed weights with about 10% blocked), a fully resident
+16x16 sparse cellar (8x8 chunks, scale 3, one wall with two gaps) and a
+64-node directed road graph (ring, chords, one cheaper parallel edge, one
+blocked edge) through 41 directed attachments with asymmetric costs and one
+blocked parallel seam: 2368 positions, 2199 legal states. Limits are
+{2560, 16384, 2560} except the refusal cells. Populations are 32/256/1024
+requests over 4/16/64 distinct goals, request i targeting goal i mod goals,
+drawn by a fixed generator over all legal states.
+
+An independent oracle materializes the authored edges from coordinate
+arithmetic and the documented cost rules (destination entry cost times step
+multiplier times scale; diagonals need both corners clear; grid edge ids are
+the geometric candidate ordinals) and runs an array/heap Dijkstra per goal
+outside every timed loop. After timing, every route and every guidance walk
+is re-extracted and checked step by step for chaining, original endpoints,
+id, key, cost, legal availability, seam flag, termination at the goal and
+total cost, and every shared field is checked label by label against the
+oracle distances. The timed consumption folds each transition and request
+total into an order-sensitive hash that must equal the checked pass's fold,
+so a timed loop that skips or shortens extraction aborts. Five compiled
+mutants were rejected by that pass while the unmodified source passed:
+shortened timed walk, skipped timed route extraction, remaining cost consumed
+as step cost, grid edge ids offset by 10000, and exported downstream costs
+off by one.
+
+Deterministic counters (independent of timing): repeated routes used
+236,015 / 2,172,853 / 7,952,619 work items for 32/256/1024 requests and
+extracted 1,180 / 9,561 / 39,785 transitions; shared guidance used 75,847 /
+303,594 / 1,214,736 for 4/16/64 fields and its walks extracted 1,178 / 9,561
+/ 39,782 transitions. Per-request costs are equal and oracle-optimal in both
+cases, but a request-by-request comparison shows 19 of 32, 135 of 256 and
+619 of 1024 requests following different equal-cost paths (449 / 2,116 /
+10,398 positional transition mismatches, zero cost mismatches). Logical
+retained payload was 844,416 / 3,377,664 / 13,510,656 bytes for the fields
+versus a peak of 5,312 to 6,336 bytes for one retained route at a time.
+Admission refusal under {256, 256, 256} spent 42,972 work items on 32 routes
+plus one field and published no partial product; on an open 256x256 unit
+grid, the corner-to-corner route needed 392,960 work items with room for
+65,536 labels, while a 4,096-label cap refused after 23,860. Both refusal
+cells assert that refusal work stays under a bound derived from the
+configured limits and a conservative degree cap (186,021 and 40,965
+items, 4.3x and 1.7x the observed refusal work), so a refusal that
+approached a full search would fail the benchmark.
+Cold cells also time release of the previous iteration's retained snapshot
+and fields; the phase cells partition the cold cells without double counting,
+with production route reconstruction inside the query phase.
+
+Allocator counts from the diagnostics hooks (an allocator measurement, not
+payload and not process RSS): a cold 32-request route cell made 37,825
+allocations totalling 22.6 MB, about 0.7 MB per route query, dominated by the
+reserved frontier and route ceilings; the cold 32-request shared cell made
+18,156 allocations totalling 3.9 MB. Warm walks and extraction allocate
+nothing. The hooks subtract nothing for an unsized delete, so peak and
+retained live bytes are upper bounds; on this host's AppleClang 21 they equal
+the cumulative total because the compiler does not enable sized deallocation
+by default, whereas GCC and upstream Clang 19 and later do. With
+`-fsized-deallocation` added to the diagnostics build for this measurement
+(for example through `CMAKE_CXX_FLAGS` when configuring the `bench` preset,
+then running `tess_bench_diagnostics` on `^lab/navigation/scale_`), peak live
+bytes were at most 0.87 MB for route cells at every population (one query's
+reservations) against at most 1.8 / 5.2 / 18.7 MB for shared cells, whose
+retained fields were at most 1.16 / 4.5 / 18.1 MB against 0.84 / 3.4 / 13.5
+MB of logical payload; the prepared snapshot and worlds retain about 32 KB.
+The shared_replace cell releases its stale fields inside the scope by design,
+so the hook's clamp drops the replacement snapshot's 32 KB from its retained
+figure (4,505,344 bytes against 4,537,728 for the cold shared cell).
+
+Timings were collected in a single unrepeated run on a 16-core host at load
+averages between 87 and 159; per-iteration CPU means ranged from about 27 ms
+(32 cold routes) to 0.87 s (1024 cold routes, one iteration) against 9 ms to
+141 ms for the shared cells, and warm walks took 45 us to 2.8 ms. These
+numbers are inconclusive for performance.
+
+**Deferred:** controlled paired timing of the unchanged standalone grid
+sentinels and of these cells on an idle host. The heterogeneous composition
+was not scaled in world size: every composition cell uses the same 2,368
+positions and only the request and goal counts grow, and the comparison of
+repeated routes with shared guidance exists only at that one geometry. World
+size scales only in the single-grid, single-request admission cells. Also
+deferred: larger worlds than 256x256, chunk-eviction residency states,
+hierarchical or cached guidance, and downstream journey execution.
+
+## 2026-10-08 - Exact composable navigation baseline
+
+**Decision:** retain exact resumable Dijkstra as the experimental correctness
+baseline. Defer hierarchical caches until representative composed-world
+measurements demonstrate their need. No timing acceptance threshold is set by
+this screening run.
+
+The new advisory workloads use an explicit 256-node graph with 510 directed
+edges. Route end-to-end includes graph/snapshot preparation and a retained
+255-transition route. Shared-goal construction includes preparation, retained
+reverse guidance and 256 reads. Checked results were cost 255 and guidance
+cost sum 32640, respectively. Query counters were 1408 / 1284 work items and
+16320 / 24576 logical payload bytes; these exclude shared snapshot storage and
+allocator overhead.
+
+Three short repetitions on an Apple Silicon development machine produced CPU
+medians of approximately 218 / 240 microseconds. Concurrent load exceeded the
+available CPU count substantially; elapsed medians were approximately 1.8 /
+3.2 milliseconds. These measurements are **inconclusive for performance** and
+are not release or downstream scale qualification.
+
+Unchanged standalone diagonal, hex and stair-provider workloads were compiled
+against the fetched baseline and the experimental checkout with the same
+compiler/options. Their cost, expanded-node and path-node counters matched
+exactly across three repetitions. Contended CPU medians were approximately
+27.7 / 26.0, 30.8 / 30.7 and 2989 / 2981 microseconds (baseline / candidate).
+No regression or improvement claim follows from those short timings.
+
+A second workload joins two native 16x16 grids with different field schemas
+and costs through a two-node directed graph and zero-cost connections. Both
+cases include one snapshot preparation and 32 requests to one destination.
+Sixteen unique origins are each requested twice. Independent Manhattan
+arithmetic gives an aggregate cost of 2800 in both cases. Routes materialize
+full paths while the shared case reads only starting costs from its field;
+this compares remaining-cost answers, not equal journey extraction/execution.
+Repeated routes used 97280 deterministic work items; shared guidance
+used 3474. Those counts exclude setup and guidance lookup work.
+Peak logical retained payload was 4032 bytes for one route at a time
+versus 49344 bytes for the shared field. These counters demonstrate reuse on
+this small uniform fixture, not whole-process memory or city-scale behavior.
+Warnings-as-errors compilation and all benchmark correctness checks passed.
+
+Three short repetitions gave CPU medians approximately 8.86 ms / 0.247 ms
+for repeated routes / shared guidance. Load averages remained above 76; these
+are still advisory screening timings, not a calibrated speedup claim.
+
+**Deferred:** controlled paired timing; representative heterogeneous mixtures;
+large-population shared-destination amortization; retained/transient peak
+memory; large-world admission; platform and actual downstream journey
+qualification.
+The lab workloads remain advisory and the new experimental directory is
+explicitly unrepresented in paired sentinels until suitable calibration exists.
+Existing shared infrastructure retains its prior sentinel selection.
+
 ## 2026-09-14 - Separate merge CI from broad periodic campaigns
 
 - **Hypothesis:** repeating the complete analysis and platform matrix after

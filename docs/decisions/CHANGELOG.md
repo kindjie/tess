@@ -10,6 +10,320 @@ entries from 2026-07-09 through 2026-07-10 are in
 older entries are in [`CHANGELOG-archive.md`](CHANGELOG-archive.md) and
 [`CHANGELOG-archive-2026-06.md`](CHANGELOG-archive-2026-06.md).
 
+## 2026-12-03 - Release 1.1.0 from main without a release candidate
+
+- The audit corrections ship as 1.1.0 cut from `main`. `main` also carries
+  the `TESS_INSTALL` option and the experimental navigation headers, so a
+  release cut from it is a minor release. A maintenance branch off `v1.0.0`
+  carrying only the corrections was not created: nothing requires the
+  corrections without the additions, and a second release line would need
+  its own protection and release path.
+- No release candidate or observation window precedes it. That process was
+  written for 1.0. The stable header and public-name inventory equals
+  1.0.0's, the support policy says versioning must not preserve a known
+  memory-safety defect, and exact-SHA release mode still gates the tag.
+- The behaviour the corrections change is collected in a 1.1 upgrade guide,
+  which is the migration guidance the exceptional-correction rule requires.
+- The release-facing changelog keeps `1.0.0-rc.1` and later. Earlier
+  sections moved unchanged to an archive file so the changelog stays under
+  the 24,000-token file limit after assembly.
+
+## 2026-11-29 - Cap the deadlock threshold at the retry budget
+
+- `SwapPolicy::PermitOnDeadlock` gates on `blocked_retries`, which the tick
+  drivers stop counting at `max_blocked_retries`. The joint and PIBT tick
+  drivers now gate on the smaller of `deadlock_ticks` and that budget,
+  computed once per tick, so the per-agent check stays one compare.
+- A separate deadlock streak was rejected: `PathAgentState` is a public
+  aggregate whose members are fixed in 1.x, `JointMoveScratch` documents
+  that it carries no per-agent state between calls, and the lifecycle
+  helpers that reset `blocked_retries` cannot reach either object.
+- An agent that has exhausted its budget while blocked counts as deadlock
+  evidence. A zero budget therefore admits the first mutual block, as
+  `Permit` does. The advance helpers called directly keep comparing the
+  caller-maintained counters with `deadlock_ticks` unchanged.
+
+## 2026-11-29 - Restore the deprecation and exceptional-correction rules
+
+- The support policy shipped with 1.0.0 without the deprecation and
+  exceptional-correction rules the 1.0 stabilization design specified. They
+  are restored verbatim: a stable API may be deprecated in a 1.x minor
+  release, removal waits for the next major version, and deprecation notes
+  name the replacement and the earliest major release that may remove it.
+  Security fixes, removal of undefined behavior, and corrections to behavior
+  that contradicts the documented contract may break compatibility through
+  an exceptional change that needs a decision-log entry, migration guidance,
+  and the smallest practical break.
+- No deprecation mechanism (attribute macro or warning policy) was chosen;
+  that remains open.
+- The stable `tess::maintenance` aliases are documented as covering the
+  members and semantics of the types they name, wherever those types are
+  defined. Only the `tess::experimental::maintenance` spelling is outside the
+  1.x promise.
+
+## 2026-11-29 - Sparse accessors check residency in every build
+
+- The sparse world's unchecked accessors index fixed storage by resident
+  slot, and a chunk that is not resident has no slot. Residency was a
+  debug-only assertion, which left each caller responsible for re-checking
+  any key or coordinate it held across an eviction; a caller that missed
+  one corrupted memory in a release build. The check now lives in the
+  accessors: one shared slot lookup stops the process with a diagnostic
+  when the chunk is absent. The cost is one compare and a never-taken
+  branch on the slot the lookup already returned, with the diagnostic out
+  of line. Always-resident worlds have no such state and are unchanged.
+- This is a contract correction, not a new recoverable error. The accessors
+  stay `noexcept` and unchecked in the sense that they offer no recovery;
+  `try_chunk`, `try_meta`, `try_field`, `is_resident`, and `resident_ref`
+  remain the way to ask. Coordinate bounds on `resolve` and `field` remain
+  a debug assertion.
+- Eviction under an on-board ECS agent is ordinary sparse behaviour, so the
+  EnTT and Flecs lifecycle intents treat it as a defined state rather than
+  a precondition. Releasing a tile (`despawn`, `park`, the source of
+  `teleport`) succeeds when the agent's chunk is gone and skips the
+  occupancy write and dirty mark, since the claim ended with the page.
+  Claiming a tile (`spawn`, `place`, the destination of `teleport`) is
+  refused without mutation when the chunk is not resident: an intent never
+  materializes a chunk, because doing so could evict another one, possibly
+  the one the caller is about to use.
+- The library does not write an agent's occupancy bit back when its chunk
+  is rematerialized. The occupancy index stays authoritative for where
+  agents are; the field mirror is guaranteed only for chunks that stayed
+  resident.
+
+## 2026-11-29 - Keep simulation state consistent across movement and recovery
+
+- The combined unit and ECS unit ticks commit with the passability predicate
+  and step policy used in the unit plan, including when the class's cost
+  expression would return zero. The planner retains the original class
+  identity for cache and topology precheck reuse.
+- Retained-route tick drivers select scoped submissions and apply results
+  using the same retry budget. Charging at result application keeps the
+  final retry eligible. World-dirty passes still reconsider active goals.
+  The public `NeedsOnly` pair uses route state for selection.
+- A PIBT move that rejoins the next retained waypoint restores `Found`, which
+  makes the route available to overlays and retained-route movement.
+- A baseline replaces pending tile records using the union of the requested
+  and pending masks. Every baseline chunk record covers the same mask as the
+  header at collection time.
+- Movement observers run after arrival accounting. A schedule task failure
+  consumes the attempted tick and refunds the unattempted grant.
+- Event streams retire unread inventory explicitly through `discard_all()`.
+  Destruction is safe after the accountant has gone out of scope.
+- A result-channel drain preserves mutable visitor dispatch and derives
+  exception handling from the invocation.
+
+## 2026-11-29 - Suffix reuse stays; the route cache promises cost, not tiles
+
+- The unit route cache answers a request whose start lies on a stored
+  same-goal route with that route's tail. The tail is optimal, so the
+  served route has the cost a fresh search would find and every step is
+  legal. It is not always the tile sequence a fresh search from that start
+  would return: several routes share the optimal cost, the stored one was
+  chosen by a search from another start, and A* breaks ties by its own
+  expansion order. The documentation promised identity; the code never
+  delivered it on a map with obstacles.
+- Suffix reuse stays. It is a measured speed-up for agents converging on a
+  shared goal, and the route it serves is as good as the fresh one by every
+  measure the planner optimizes. Removing it, or re-searching to confirm
+  identity, would give up the reuse to preserve a property most consumers
+  do not need.
+- The contract is corrected instead. A cached unit route is cost-identical
+  to recomputation and legal on the current world; an exact-key hit returns
+  the stored route; a suffix hit can return a different tile sequence of
+  the same cost, so routes can depend on what the cache has seen.
+- A consumer that needs routes independent of cache history (lockstep or
+  replay across peers, save and load) sets
+  `PathRuntimeCachePolicy::max_route_entries` to 0. A zero cap stores
+  nothing, and lowering the cap drops existing entries before the next
+  lookup, so no request is served from a stored route. No separate
+  suffix-reuse switch was added: it would be new configuration for a need
+  the existing cap already meets.
+
+## 2026-11-29 - Path products validate what a replay reads
+
+- Segment caching stays available on sparse worlds and is made correct
+  there, instead of being constrained to dense worlds at compile time. The
+  class view of `WeightedPortalSegmentCache` has always accepted any world
+  type, so a static restriction would stop existing sparse callers from
+  compiling within the 1.x line. `ContentVersionDependencies` now records a
+  residency generation beside each sparse dependency and validates through
+  the checked metadata lookups. Rematerialization restarts a chunk's content
+  version, so the version alone cannot identify a page; the generation can.
+  Dense validation gains one bounds compare per call: the set records one
+  past its largest key at capture, so a world that lacks any recorded key
+  is rejected before the walk and the walk itself stays unchecked. Sparse
+  validation keeps its single directory probe per dependency and adds one
+  generation compare. The generations live in a parallel vector that stays
+  empty for dense captures, so each dependency set grows by one vector
+  header and one integer, and dense captures allocate nothing more.
+- Route, portal-route and cached-segment dependencies follow the path: each
+  chunk the path enters, plus the clearance chunks of a diagonal step only
+  where that step crosses a chunk boundary, because a diagonal inside one
+  chunk reads both side tiles from that chunk. The clearance tiles come from
+  the candidate enumeration the search itself uses, so the capture cannot
+  drift from the model. The field-product collector's whole-neighborhood
+  rule was not reused as written: it marks a per-chunk `seen` array sized to
+  the world and would invalidate a route on edits to chunks it only passes
+  beside. Deduplication remains the existing newest-first scan of the
+  dependency list, bounded by chunk crossings times distinct chunks.
+- A distance-field scratch is bound to the node layout and node-array
+  size it was built with, not to a world object or to world content. The
+  layout is the shape together with the residency policy: a dense world
+  indexes labels by tile key and a sparse world by resident slot. The size
+  is checked separately because the shape does not decide it; a sparse
+  world sizes its arrays by residency capacity, so a dense world of the
+  same shape would otherwise index past a sparse build. The readers pay
+  one identity compare and one size compare per read. Binding to the
+  world's address would reject a legitimate read after a world is moved or
+  copied, and binding to content would need a per-read scan of content
+  versions, so neither was added. A field read after an edit, or against
+  another world with the same shape, residency policy and capacity, is
+  therefore still descended as it stands. Every step is checked against
+  the queried world, which keeps a `Found` route legal and its cost true,
+  but the route may not be the shortest and an unreached start can report
+  a `NoPath` that is false for the queried world. The architecture note
+  states that hazard and no longer says such scratch makes no reachability
+  claim.
+- Route and portal products carry a shape identity beside their
+  dependencies. Chunk keys and content versions do not identify a shape:
+  untouched worlds agree on every version and a small world's keys exist
+  in a larger one. One compare per replay rejects another shape. The same
+  compare was not extended to world identity, for the reason given for
+  scratch fields.
+- Product builders publish their status after dependency capture returns,
+  including for failure results. Capture allocates, and a status published
+  first would leave a replayable product guarded by a partial dependency
+  set if that allocation failed.
+- `UnitRouteCache` scoped validation uses the checked metadata lookup and
+  retires an entry whose recorded chunk the queried world does not hold.
+  One cache per world remains the documented use; the change only makes
+  the misuse fail safely.
+- A field build becomes readable at one point, when it publishes its final
+  status. The readers already tested that flag, so a build abandoned by an
+  exception is rejected without a new check on the read path.
+- `PathRequestRuntime::reserve_path_nodes` rebinds the published batch
+  after growth rather than documenting reserve as invalidating it. Hosts
+  size the next frame's reserve from the current statistics before they
+  finish consuming results, and the rebinding pass is linear in the result
+  count and runs only when storage actually moves.
+- `PathScratch` uses one of its four parallel arrays as the readiness
+  marker, emptied before growth and sized last. This keeps the per-query
+  check at the single size compare it already was.
+
+## 2026-11-29 - Foundation runtime contracts
+
+- Region-graph builds and incremental updates discard out-of-neighborhood
+  provider transitions during derivation. The same rule governs sparse
+  missing-topology flags. Adjacency construction fails fast if a stored
+  portal endpoint has no valid region index.
+- FIFO, queued coalescing, and dirty-bit drains publish claimed tasks.
+  Pending observations include those tasks until each completes, throws,
+  or returns to pending storage.
+- Occupancy moves fail fast when the source lacks the expected non-null
+  entity. Destination preconditions use debug assertions. Runtime block
+  dispatch fails fast for invalid write policies and incompatible views.
+- Sparse capacity is bounded by the shape's chunk count. The requested
+  byte budget remains available through `byte_budget()`.
+- Type identity uses a writable, constant-initialized byte per tag so
+  linkers can fold read-only data without merging the tokens.
+
+## 2026-11-29 - CI gates prove the evidence they report
+
+- Hosted jobs build and test at the runner's logical core count, capped at
+  four and read on the runner, because private-repository runners have two.
+  Sanitizer test steps run two tests at a time until a hosted run has
+  measured their memory and timing in parallel. The four cases that used 60
+  per cent or more of their timeout when run alone under TSan are marked
+  `RUN_SERIAL` rather than given longer timeouts. This keeps parallel load
+  off the slowest cases; it does not rule out timing flakes elsewhere.
+- An optimized GCC Release job runs as an advisory tier first. It joins the
+  required gate only after it has a stable record, like other new tiers.
+- Every test preset fails when it selects no tests, and an inventory check
+  compares the registered test targets with the runnable tests CTest
+  discovered, because a catalogue that mirrors CMake cannot see a target
+  that runs nothing. Gates that run a filtered selection check that
+  selection for each suite they depend on.
+- Long steps in jobs outside the required gate time out a few minutes
+  before their job does, so a hang arrives at the failure reporter as a
+  failure. The reporter treats a run as superseded only when GitHub
+  annotated its cancelled jobs as concurrency cancellations, not merely
+  because a newer run exists.
+- The current Pages workflow does not run on tag pushes. A dispatch from
+  `main` resolves the tag to one commit that both the build and the branch
+  writer use, and the writer runs in the Pages environment, so that
+  environment's branch rule applies to this workflow's write as well as the
+  deployment. A tag on an older commit still runs that commit's workflow,
+  and a direct push can still update `gh-pages`; only repository rules
+  close those paths.
+- Conan consumers load the shipped native CMake config, which is the only
+  definition that carries the C++20 usage requirement and the version rules.
+
+## 2026-11-29 - Block iteration checks sparse residency per chunk
+
+- The block layer keeps compiling against sparse worlds; restricting it to
+  always-resident worlds at compile time would break code that builds
+  today. Each `ChunkView` instead resolves a sparse key once with the
+  world's checked lookup and fails fast with a diagnostic, in every build,
+  on a key that is not resident. That is one compare per chunk and nothing
+  per tile; an always-resident world binds with the unchecked lookup.
+- A chunk domain is a snapshot of keys. Evicting a chunk it names expires
+  it, and iterating it afterwards stops the process rather than loading or
+  skipping the chunk, so a stale domain cannot silently change a kernel's
+  result.
+
+## 2026-11-29 - Benchmark evidence fails closed on incomplete input
+
+- Paired confirmation treats an expected sentinel missing from either
+  side as `inconclusive`, not a pass. Expected means declared for the
+  compared binary in `bench/sentinels.json`; a test derives each
+  declaration from the bench build's source lists.
+  `--allow-unregistered` is the explicit opt-in for revisions whose
+  registrations differ.
+- Paired runs set a floor on rounds from one rule. With n independent
+  rounds from a continuous distribution, the sample range covers the
+  median with probability 1 - 2^(1-n), so a two-sided level 1 - alpha
+  needs n >= 1 + log2(1/alpha), with alpha taken after the Bonferroni
+  adjustment in confirm mode. That gives 6 rounds for one comparison at
+  95%, 10 for the fourteen shipped sentinels and 12 at the 64-suspect
+  cap. Fewer rounds produce an `inconclusive` report. The floor is a
+  necessary condition for any distribution-free interval at that level;
+  the bootstrap percentile interval reported inside it remains a
+  heuristic estimate, not a coverage guarantee.
+- Ceiling checks recompute the gated aggregate from validated raw
+  repetitions (distinct indices, the declared count, measurement status)
+  rather than trusting the reported aggregate, because Google Benchmark
+  computes aggregates only over successful runs.
+- The change-point expected set is the union of baseline and candidate
+  names. Intentional removals are declared in
+  `bench/retired-benchmarks.json`, with a reason, rather than inferred
+  from absence. The window is anchored to the triggering run.
+- Changelog assembly keeps no state between runs. It renders every output
+  from one snapshot, installs each with an atomic replace, and removes
+  only fragments whose bytes still equal the snapshot. A failure after
+  the first install names the replaced files for restoration with git,
+  rather than resuming from a journal that could consume an entry it
+  never installed.
+- Benchmark correctness checks run after timing, so the timed work, its
+  history and its ceilings do not change. Where a check cannot observe a
+  timed iteration directly, the benchmark states why its untimed repeat
+  stands for it. The 128-entry cache benchmark's totals confirm the fill
+  state and eviction count, not occupancy at every timed scan.
+
+## 2026-10-08 - Native composition uses retained immutable snapshots
+
+- Chose an additive experimental indexed-domain interface and exact forward or
+  reverse Dijkstra. Native grids remain implicit; graph edges retain identity.
+- Conservative snapshot identity invalidates all optimality claims when any
+  policy, content, topology or residency input changes. Physical interpretation
+  and execution remain caller-owned.
+- Existing push-style providers cannot ensure bounded high-degree work. Initial
+  grid composition accepts regular movement and host edge vetoes; explicit
+  graph edges represent other transitions. No consumer implementation namespace
+  specialization is required.
+- Hierarchical acceleration is deferred until measured against the exact
+  baseline; downstream-cost shared guidance remains functional scope.
+
 ## 2026-09-14 - Preserve RC.1 observation for unchanged library headers
 
 - Accepted: for v1.0.0 only, retain the observation window of the published
