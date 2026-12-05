@@ -1131,8 +1131,9 @@ class DistanceFieldScratch {
   std::vector<std::uint32_t> target_generation_;
   std::vector<std::uint64_t> touched_;
   std::vector<Coord3> path_;
-  // Per-chunk seen marks for build_distance_field_product's blocked-frontier
-  // dependency pass; sized to the world's chunk count on use.
+  // Per-chunk seen marks for the dense field-product builders' dependency
+  // passes (reached chunks, then the blocked frontier); sized to the world's
+  // chunk count on use.
   std::vector<std::uint8_t> chunk_seen_;
   Coord3 goal_{};
   bool has_goal_ = false;

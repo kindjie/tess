@@ -712,8 +712,9 @@ namespace detail {
 
 // Records the chunk of one flooded tile. A flood reports many tiles per
 // chunk, so the builders test a per-chunk mark instead of paying
-// add_chunk's duplicate scan once per tile. `seen` must be zeroed and sized
-// to the world's chunk count before the first call of a build.
+// add_chunk's duplicate scan once per tile. Before the first call of a
+// build, `seen` must be zeroed and sized to the world's chunk count and
+// `dependencies` must be empty: the append does not look for a duplicate.
 template <typename World>
 void add_reached_chunk(const World& world, ChunkKey key,
                        std::vector<std::uint8_t>& seen,
