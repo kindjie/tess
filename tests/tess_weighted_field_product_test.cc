@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 #include "allocation_counter.h"
 
@@ -349,6 +350,64 @@ TEST(TessWeightedFieldProduct,
   world.mark_dirty(tess::ChunkKey{1}, tess::DirtyMask{1u},
                    tess::Box3{{4, 0, 0}, {1, 1, 1}});
   EXPECT_FALSE(product.is_valid(world));
+}
+
+// The builders record a flooded chunk through a per-chunk mark held in the
+// scratch. The recorded set must hold each reached chunk exactly once when
+// the flood alternates between chunks, and a rebuild must not inherit marks
+// from the build before it.
+TEST(TessWeightedFieldProduct, ScatteredGoalsRecordEachReachedChunkOnce) {
+  using WideShape =
+      tess::Shape<tess::Extent3{16, 4, 1}, tess::Extent3{4, 4, 1}>;
+  using WideWorld = tess::AlwaysResidentWorld<WideShape, Schema>;
+  WideWorld world;
+  fill_open(world);
+  for (std::int64_t y = 0; y < 4; ++y) {
+    for (std::int64_t x = 8; x < 12; ++x) {
+      world.template field<PassableTag>({x, y, 0}) = false;
+    }
+  }
+  tess::GoalSet scattered;
+  scattered.add({0, 0, 0});
+  scattered.add({7, 3, 0});
+  scattered.add({1, 2, 0});
+  scattered.add({6, 1, 0});
+  tess::GoalSet single;
+  single.add({1, 1, 0});
+  const auto sorted_keys = [](const tess::DistanceFieldProduct& product) {
+    std::vector<std::uint64_t> keys;
+    for (const auto dependency : product.dependencies()) {
+      keys.push_back(dependency.key.value);
+    }
+    std::sort(keys.begin(), keys.end());
+    return keys;
+  };
+  // Chunks 0 and 1 are flooded; chunk 2 is the blocked face neighbor;
+  // chunk 3 lies behind it and is neither.
+  const auto expected = std::vector<std::uint64_t>{0, 1, 2};
+
+  {
+    tess::DistanceFieldScratch scratch;
+    tess::DistanceFieldProduct product;
+    for (const auto* goals : {&scattered, &single}) {
+      ASSERT_EQ((tess::build_distance_field_product<WideWorld, PassableTag>(
+                     world, *goals, product, scratch)
+                     .status),
+                tess::PathStatus::Found);
+      EXPECT_EQ(sorted_keys(product), expected);
+    }
+  }
+  {
+    tess::DistanceFieldScratch scratch;
+    tess::DistanceFieldProduct product;
+    for (const auto* goals : {&scattered, &single}) {
+      ASSERT_EQ((tess::build_weighted_distance_field_product<WideWorld, Walker>(
+                     world, *goals, product, scratch)
+                     .status),
+                tess::PathStatus::Found);
+      EXPECT_EQ(sorted_keys(product), expected);
+    }
+  }
 }
 
 TEST(TessWeightedFieldProduct, ReservedWarmRebuildDoesNotAllocate) {

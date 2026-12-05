@@ -710,6 +710,22 @@ class FieldProductCache {
 
 namespace detail {
 
+// Records the chunk of one flooded tile. A flood reports many tiles per
+// chunk, so the builders test a per-chunk mark instead of paying
+// add_chunk's duplicate scan once per tile. Before the first call of a
+// build, `seen` must be zeroed and sized to the world's chunk count and
+// `dependencies` must be empty: the append does not look for a duplicate.
+template <typename World>
+void add_reached_chunk(const World& world, ChunkKey key,
+                       std::vector<std::uint8_t>& seen,
+                       ContentVersionDependencies& dependencies) {
+  auto& mark = seen[static_cast<std::size_t>(key.value)];
+  if (mark == 0) {
+    mark = 1;
+    dependencies.add_chunk_unique(world, key);
+  }
+}
+
 template <typename World, typename Model>
 void capture_field_product_dependencies(
     const World& world, std::span<const std::uint64_t> touched,
@@ -982,11 +998,14 @@ template <typename World, typename Tag, typename Provider>
   }
 
   product.distance_.assign(node_count, infinite_distance);
+  scratch.chunk_seen_.assign(static_cast<std::size_t>(World::chunk_count), 0);
   for (const auto index : scratch.touched_) {
     const auto offset = static_cast<std::size_t>(index);
     product.distance_[offset] = scratch.distance_[offset];
-    const auto key = tile_key<Shape>(detail::tile_coord<Shape>(index));
-    product.dependencies_.add_chunk(world, chunk_key<Shape>(key));
+    detail::add_reached_chunk<World>(
+        world,
+        chunk_key<Shape>(tile_key<Shape>(detail::tile_coord<Shape>(index))),
+        scratch.chunk_seen_, product.dependencies_);
   }
   // The flood never touches a node inside a fully-blocked chunk, but an edit
   // that opens one changes reachability, so capture the entire frontier too.
@@ -1129,12 +1148,14 @@ template <typename World, typename Class, typename Provider>
   }
 
   product.distance_.assign(node_count, infinite_distance);
+  scratch.chunk_seen_.assign(static_cast<std::size_t>(World::chunk_count), 0);
   for (const auto index : scratch.touched_) {
     const auto offset = static_cast<std::size_t>(index);
     product.distance_[offset] = scratch.distance_[offset];
-    product.dependencies_.add_chunk(
+    detail::add_reached_chunk<World>(
         world,
-        chunk_key<Shape>(tile_key<Shape>(detail::tile_coord<Shape>(index))));
+        chunk_key<Shape>(tile_key<Shape>(detail::tile_coord<Shape>(index))),
+        scratch.chunk_seen_, product.dependencies_);
   }
   detail::capture_field_product_dependencies<World, Model>(
       world, scratch.touched_, scratch.chunk_seen_, product.dependencies_,
