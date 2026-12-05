@@ -117,6 +117,14 @@ template <typename World, typename Class, std::uint32_t MaxCost,
     -> std::span<const PathResult>;
 
 namespace detail {
+// The descent behind the unit distance_field_path, entered once the field
+// has been accepted for the querying world and the start is known to be
+// passable.
+template <typename World, typename Tag>
+[[nodiscard]] auto unit_distance_field_descent(const World& world, Coord3 start,
+                                               DistanceFieldScratch& scratch)
+    -> PathResult;
+
 // Core behind weighted_distance_field_path; verify_residency lets
 // weighted_path_batch skip the O(resident_count) fingerprint recompute for
 // fields it reads against the same const world it just built them from.
@@ -899,6 +907,12 @@ class DistanceFieldScratch {
   template <typename World, typename Tag>
   friend auto distance_field_path(const World& world, PathRequest request,
                                   DistanceFieldScratch& scratch) -> PathResult;
+
+  template <typename World, typename Tag>
+  friend auto detail::unit_distance_field_descent(const World& world,
+                                                  Coord3 start,
+                                                  DistanceFieldScratch& scratch)
+      -> PathResult;
 
   // The weighted friends name the movement-class cores.
   template <typename WorldType, typename Class>
@@ -2201,7 +2215,6 @@ template <typename World, typename Tag>
   using Class = movement::movement_class_of<Tag>;
   using UnitClass = movement::detail::UnitMovementClass<Class>;
   using Model = ResolvedTransitionModel<World, UnitClass>;
-  constexpr auto infinite_distance = std::numeric_limits<std::uint32_t>::max();
 
   if constexpr (Model::cost_scale != 1) {
     return detail::weighted_distance_field_path_core<World, UnitClass>(
@@ -2235,8 +2248,28 @@ template <typename World, typename Tag>
     return PathResult{PathStatus::InvalidStart, 0, 0, 0, scratch.path_};
   }
 
+  return detail::unit_distance_field_descent<World, Tag>(world, request.start,
+                                                         scratch);
+}
+
+// Kept apart from distance_field_path so that the compiler's choices for the
+// loop do not depend on the checks ahead of it. With both in one function,
+// Clang 19 estimated the loop as rarely reached once enough early returns
+// preceded it, treated the path append as a cold call site, and stopped
+// inlining it, which cost a call per path node.
+template <typename World, typename Tag>
+[[nodiscard]] auto detail::unit_distance_field_descent(
+    const World& world, Coord3 start, DistanceFieldScratch& scratch)
+    -> PathResult {
+  using Shape = typename World::shape_type;
+  using Space = detail::NodeIndexSpace<World>;
+  using Class = movement::movement_class_of<Tag>;
+  using UnitClass = movement::detail::UnitMovementClass<Class>;
+  using Model = ResolvedTransitionModel<World, UnitClass>;
+  constexpr auto infinite_distance = std::numeric_limits<std::uint32_t>::max();
+
   const Space space{world};
-  const auto start_index = detail::tile_index<Shape>(request.start);
+  const auto start_index = detail::tile_index<Shape>(start);
   auto current = start_index;
   auto current_offset = space.offset(current);
   auto current_distance =
@@ -2246,7 +2279,7 @@ template <typename World, typename Tag>
                       scratch.touched_.size(), scratch.path_};
   }
 
-  scratch.path_.push_back(request.start);
+  scratch.path_.push_back(start);
   TESS_DIAG_EVENT(path_reconstruct_node);
   const auto model = Model{};
   while (current_distance > 0) {
