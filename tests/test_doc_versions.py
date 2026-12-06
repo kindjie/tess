@@ -336,5 +336,5 @@ def test_repository_targets_v013_release():
     encoding="utf-8"
   )
 
-  assert "set(TESS_VERSION 1.1.0)" in source
+  assert "set(TESS_VERSION 1.2.0)" in source
   assert cdv.check_repository() == []

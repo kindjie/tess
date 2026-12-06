@@ -142,17 +142,20 @@ observation steps above were written for 1.0; a later release uses them only
 when the maintainer calls for a candidate. Prepare the release in one pull
 request:
 
-1. Set `TESS_VERSION`, the version in `ports/tess/vcpkg.json`, and the
-   version the tests pin: `tests/tess_smoke.cc`,
-   `tests/test_doc_versions.py`, and the golden archive literal in
-   `tests/tess_persistence_test.cc`, which records the library version and
-   the checksum that covers it.
+1. Set `TESS_VERSION`, clear `TESS_VERSION_PRERELEASE`, and set the version
+   in `ports/tess/vcpkg.json` and the version the tests pin:
+   `tests/tess_smoke.cc`, `tests/test_doc_versions.py`, and the golden
+   archive literal in `tests/tess_persistence_test.cc`, which records the
+   library version and the checksum that covers it.
 2. For a minor release, add the `compatibility/<version>` snapshot with the
    [recorded programs](planning/evidence/v1.0/rc2-snapshot/programs.md) and
    compare its inventory with the previous snapshot. A patch release adds
    none.
 3. Check the token headroom of the three assembled logs, archive old
    sections if needed, and run `tools/assemble_changelog.py --release`.
+   The section is dated with the day of the tag. If the tag is made on a
+   later day than the assembly, correct the heading before the release-mode
+   run; the tagged tree cannot be changed afterwards.
 4. Update the release statements that `tools/check_doc_versions.py` checks
    in the README, the documentation home page, and the packaging guide.
 5. When the release carries an exceptional correction, write or extend the
@@ -163,6 +166,24 @@ request:
 After the merge, run release mode against the exact merged commit, then tag,
 publish, and verify as described under "Exact-SHA release mode", and
 dispatch the Pages workflow with `publish_tag`.
+
+### Development version between releases
+
+After the tag exists, move `main` to the next development version so a
+checkout of `main` does not identify itself as the published release. Set
+`TESS_VERSION` to the next minor version and `TESS_VERSION_PRERELEASE` to
+`dev`, which makes the version `<major>.<minor>.0-dev`. Update the same
+version pins as in step 1, and describe the checkout as the unreleased
+development API in the README and on the documentation home page, as
+`tools/check_doc_versions.py` requires.
+
+The `dev` label has three effects. The snapshot checker asks for no snapshot
+of an unreleased minor version, but it requires the tag of every snapshot
+already in the tree, so this change cannot pass before the release tag is
+pushed. An install of the checkout rejects versioned `find_package`
+requests, as every prerelease does. And the packaging guide on `main` shows
+unversioned discovery; the stable site, built from the tag, keeps the
+versioned request for the release.
 
 ## Documentation publication
 
