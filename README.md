@@ -216,9 +216,10 @@ exact cells. Choose the integration that fits your project.
 The [installation guide](https://tess.owx.dev/packaging/) has the exact
 commands and archive verification steps.
 
-The latest release is `v1.1.0`. This checkout documents the `v1.1.0` release,
-including its portable `.zip` and `.tar.gz` header archives. The 1.x release
-line preserves the documented stable source API. See
+The latest release is `v1.1.0`, with portable `.zip` and `.tar.gz` header
+archives. This checkout documents the unreleased `v1.2.0` development API,
+which identifies itself as `1.2.0-dev`. The 1.x release line preserves the
+documented stable source API. See
 [support and compatibility](https://tess.owx.dev/support/) and the
 [roadmap](https://tess.owx.dev/roadmap/).
 

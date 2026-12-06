@@ -21,8 +21,9 @@ operation kernels are deterministic and operation-local; the
 [integration policy](integration-policy.md#determinism-across-thread-counts)
 gives its scope.
 
-This site documents the `v1.1.0` release. The 1.x release line preserves
-the documented stable source API. See [support and compatibility](support.md)
+This site documents the unreleased `v1.2.0` development API; the latest
+release is `v1.1.0`. The 1.x release line preserves the documented stable
+source API. See [support and compatibility](support.md)
 for the stability policy and the [roadmap](roadmap.md) for future work.
 { .tess-version }
 
