@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1134,6 +1134,8 @@
       
         
       
+        
+      
     
     
     
@@ -1457,7 +1459,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1486,6 +1488,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -2107,6 +2137,8 @@
       
         
       
+        
+      
     
     
     
@@ -2195,6 +2227,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2601,14 +2661,14 @@ deltas.</p>
   that order, without mutating the world. Regular transitions come from the
   world's lattice and the <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr>'s step policy, so diagonal and
   axial-hex classes are not restricted to six-axis Manhattan adjacency. The
-  second template argument is a <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> OR a raw passable tag,
-  normalized exactly as in <code>astar_path</code>, so plan and commit share one
-  vocabulary: every step A* accepted for a class validates for that same
-  class. Validation checks both endpoints' passability predicates and rejects
-  a zero-entry-cost destination before classifying either a regular or
-  provider edge. This mirrors exact search's endpoint precheck: a cost field
-  dropping to zero after planning blocks the already-planned step as
-  <code>ImpassableTo</code>, so the agent can re-plan against the changed world.
+  second template argument is a <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> or a raw passable tag.
+  Validation checks both endpoints' passability predicates and rejects a
+  zero-entry-cost destination before classifying a regular or provider edge.
+  When composing weighted planning with commit, pass the same movement
+  class and provider to both. A destination cost that drops to zero after
+  planning reports <code>ImpassableTo</code>. When composing unit planning with
+  commit, pass a class with the intended predicate and step policy and
+  <code>movement::UnitCost</code> to both calls.
   A blocked diagonal-clearance or provider transition reports <code>Blocked</code>
   because the destination tile itself remains passable. Missing provider
   topology reports <code>StaleTopology</code>, not a content-version failure.
@@ -2637,7 +2697,15 @@ of agents shifts one place), and swaps (the two-agent cycle) all fail
   <code>Forbid</code> (default; the standard multi-agent path finding constraint),
   <code>Permit</code>, or <code>PermitOnDeadlock</code>, which admits the exchange only after both
   members have been blocked for <code>JointMoveOptions::deadlock_ticks</code>
-  consecutive ticks. Permitting a swap means both agents traverse the same
+  consecutive ticks. The gate reads each member's <code>blocked_retries</code>, which
+  the tick drivers stop counting at <code>PathAgentTickOptions::max_blocked_retries</code>,
+  so the joint and PIBT tick drivers cap the threshold at that budget: an
+  agent that has exhausted its budget while blocked is deadlock evidence, the
+  pair exchanges on the tick the budget runs out (before <code>MarkUnreachable</code>
+  would terminalize it), and a zero budget admits the first mutual block as
+  <code>Permit</code> does. Called directly, the advance helpers compare the
+  caller-maintained counters with <code>deadlock_ticks</code> as given. Permitting a
+  swap means both agents traverse the same
   edge in opposite directions for one tick — a semantic decision, not a
   tuning knob. Cycles of length three or more involve no shared edge and are
   admitted under every policy.</li>
@@ -2713,10 +2781,11 @@ span, or make their tile impassable to the <abbr title="A compile-time definitio
   ReservationTag&gt;(world, agents, routes, priorities, scratch, rank,
   options, dirty_mask)</code> decides one step per agent and applies the decided
   configuration with the joint commit's semantics: sources clear before
-  destinations set, reservations clear on entry, a move off the retained
-  route drops it and clears <code>last_result</code> so scoped resubmission replans, and
-  observer
+  destinations set, reservations clear on entry, and observer
   callbacks (overload) fire only after the whole configuration is applied.
+  A move off the retained route clears <code>last_result</code> so a scoped pass can
+  replan. Reaching the next retained waypoint restores <code>Found</code> and resumes
+  following the route, including for overlays and other movement tiers.
   Edge conflicts follow the shared <code>SwapPolicy</code> from <code>JointMoveOptions</code>;
   vertex conflicts backtrack. The advance is dense-only (like the
   distance-field product family) and reuses <code>JointMoveScratch</code>.</li>
@@ -2845,15 +2914,19 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   gap: entity loss is unrecoverable by the version chain.</li>
 <li><code>DeltaFrame</code> is an immutable view into collector-owned storage. Its
   spans are valid until the next <code>publish()</code> or <code>reserve()</code>, and until the
-  collector is move-assigned to or moved from (it is not copyable) — not "until the next mutating
-  collector call", which this page said until 2026-08-09: <code>begin_tick</code>,
-  <code>record_*</code>, <code>collect_*</code> and <code>clear()</code> touch only the pending buffers, so
-  the next frame is recorded while the current one is applied, and
-  <code>reserve()</code> re-reserves the published vectors and was missing. <code>header</code>
-  is a value copy and outlives all of it. Holding a frame across a
-  <code>publish()</code> is outside the contract: the buffers it views become the
-  pending accumulator and are cleared and refilled. <code>empty()</code> ignores
-  overlays.</li>
+  collector is move-assigned to, moved from, or destroyed (it is not
+  copyable). <code>begin_tick</code>, <code>record_*</code>, <code>collect_*</code> and <code>clear()</code> touch
+  only the pending buffers, so the next frame is recorded while the
+  current one is applied; <code>reserve()</code> re-reserves the published vectors.
+  <code>header</code> is a value member: it stays readable while the frame object
+  lives, whatever happens to the collector. Holding a frame across
+  a <code>publish()</code> is outside the contract: the buffers it views become the
+  pending accumulator and are cleared and refilled. The record accessors
+  (<code>chunks()</code>, <code>tiles()</code>, <code>entities()</code>, <code>overlays()</code>, <code>overlay_nodes()</code>)
+  and <code>empty()</code> validate the collector's generation first and fail fast
+  (message, then <code>std::abort()</code>, in every build) on an invalidated frame.
+  Tess performs no generation check on a span already extracted from the
+  frame. <code>empty()</code> ignores overlays.</li>
 <li><code>delta_frame_applicable(header, consumer)</code> is the consumer's apply
   gate: truncated frames never apply -- not even baselines, because a
   baseline that overflowed chunk storage covers only part of the world
@@ -2862,7 +2935,7 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   entity presentation); otherwise the chain must match exactly with
   <code>consumer.value != 0</code>.</li>
 <li><code>PathOverlayDelta</code> is one agent's remaining route this frame
-  (<code>frame.overlay_nodes[first_node .. first_node + node_count)</code>).
+  (<code>frame.overlay_nodes()[first_node .. first_node + node_count)</code>).
   Overlays are stateless, full-replacement decorations: every applied
   frame replaces the consumer's whole overlay set (possibly with the
   empty set), no create/update/remove lifecycle exists, they never
@@ -2893,11 +2966,12 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   <code>dirty_bounds</code> across mask owners only widens boxes (conservative).</li>
 <li><code>collect_baseline(collector, world, dirty_mask)</code> is the full-scope
   resync: one box record covering every chunk (dense) or resident chunk
-  (sparse), pending Dirty records dropped as superseded, the mask's
-  dirty bits plainly cleared, and the pending frame marked baseline
-  (which also drops pending entity records at publish). Scoped baselines
-  deliberately do not exist -- a partial baseline that adopts the frame
-  version would permanently lose out-of-scope invalidations from a gap.</li>
+  (sparse), with the union of the supplied mask and pending collected
+  masks on every record. The baseline supersedes pending tile records,
+  clears dirty bits for the combined mask, and marks the pending frame
+  as a baseline (which also drops pending entity records at publish).
+  A resync must cover every chunk because adopting a partial baseline's
+  frame version would permanently lose invalidations outside its scope.</li>
 <li><code>collect_path_overlays(collector, runtime, agents, handles[,
   selection])</code> stages current runtime results. Its tickets must belong to the
   runtime's current generation, as they do immediately after an <code>All</code>-scope
@@ -2957,13 +3031,16 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
 <li><code>submit_path_agents(agents, runtime)</code> starts a new runtime request set and
   submits one request per agent with an active goal, skipping <code>Unreachable</code>
   agents and clearing agents that already stand on their goal (counted as
-  arrived).</li>
+  arrived). Direct callers using <code>PathSubmitScope::NeedsOnly</code> with retained
+  routes skip <code>Following</code> agents and blocked agents retaining <code>Found</code>.</li>
 <li><code>apply_path_agent_results(agents, runtime)</code> copies ticketed results back:
   <code>Found</code> enters <code>Following</code>. It resets the retry count for a new route, but
   preserves the count when re-planning an already <code>Blocked</code> agent because an
   occupancy-blind planner may return the same contested step; movement
   progress is what resets that consecutive-block budget. Planner failures
-  enter <code>Blocked</code> so the tick driver's retry budget governs them.</li>
+  enter <code>Blocked</code> so the tick driver's retry budget governs them. The public
+  <code>submit_path_agents</code> and <code>apply_path_agent_results</code> pair selects the same
+  agents for <code>NeedsOnly</code> regardless of the retry budget or movement pause.</li>
 <li><code>advance_path_agents(agents, runtime, max_steps)</code> walks agents with a
   <code>Found</code> result up to <code>max_steps</code> nodes along runtime-owned paths without
   touching world fields.</li>
@@ -2980,10 +3057,10 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   <code>max_steps == 0</code> pauses the budget. A structural failure is terminal
   <code>Unreachable</code>. Arrival clears the goal and counts an arrival. An observer
   overload appends <code>on_commit(agent_index, from, to)</code>, invoked once per
-  successful commit (after position/occupancy update, before arrival handling)
-  and never on a failed validation, so external tile-to-entity mirrors updated
-  inside the callback stay synchronized with the occupancy field by
-  construction (the ECS adapter's hook point).</li>
+  successful commit after updating position and occupancy and settling any
+  arrival, including flow accounting. Callback exceptions propagate after
+  commit, with the movement and arrival already applied. Failed validations
+  leave the observer uncalled.</li>
 <li><code>process_unit_path_agents&lt;World, ClassOrTag&gt;(...)</code> and
   <code>process_weighted_path_agents&lt;World, Class, MaxCost&gt;(...)</code>
   run submit, runtime processing (cached unit or weighted batch), and result
@@ -3014,10 +3091,10 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   with the agents span). <code>mark_pathing_dirty(state)</code> requests a full replan
   of every agent on the next tick (required after world edits); the
   three-argument <code>set_path_agent_goal(state, agent, goal)</code> arms a goal as
-  agent-scoped dirt -- only that agent replans (the drivers submit with
-  <code>PathSubmitScope::NeedsOnly</code>), everyone else keeps their retained route
+  agent-scoped dirt. A scoped pass submits the newly armed agent and any
+  due search retries. Other agents keep their retained routes
   (per-agent pathing dirt; pre-split, one re-arm replanned the whole batch
-  every tick). A NeedsOnly processing pass invalidates runtime tickets for
+  every tick). A scoped processing pass invalidates runtime tickets for
   agents it skips, so callers that need those agents' paths must use the
   tick-driver retained routes rather than reading old runtime tickets.</li>
 <li><code>PathAgentTickOptions</code> carries <code>max_steps</code> and <code>movement_dirty_mask</code> per tick,
@@ -3027,19 +3104,23 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   elapsed retries do not prove <code>NoPath</code>; <code>MarkUnreachable</code> selects terminal
   exhaustion explicitly and clears the last result.</li>
 <li><code>PathAgentTickStats</code> reports the tick value, whether paths were processed,
-  separate pathing and movement <code>PathAgentFrameStats</code>, and the
-  <code>repaths_requested</code> count for actual searches plus <code>repath_exhausted</code> for
-  every exhausted blocked lifecycle (the historical field name also covers
-  retained-step waits).</li>
+  separate pathing and movement <code>PathAgentFrameStats</code>, and retry counts. The
+  retained-route drivers increment <code>repaths_requested</code> when they apply a
+  result for a route-invalidating retry. <code>repath_exhausted</code> counts lifecycles
+  terminalized by the exhaustion policy, including retained-step waits.</li>
 <li><code>prepare_path_agent_processing(agents, options, stats)</code> scans agents ahead
   of path processing: <code>NeedsPath</code> agents request processing with no manual
   dirty mark. <code>Blocked</code> agents consume one retry on each following tick.
   Occupied/reserved destinations retain <code>PathStatus::Found</code> and retry the
   retained step without a search; route-invalidating transient failures clear
   the obsolete result and request processing. At exhaustion the default
-  leaves the agent <code>Blocked</code> without further automatic path processing;
-  <code>MarkUnreachable</code> instead terminalizes it and clears the optional last
-  result.</li>
+  leaves the agent <code>Blocked</code>. <code>MarkUnreachable</code> terminalizes it and clears
+  the optional last result. The retained-route tick drivers skip exhausted
+  or paused search retries on scoped passes, even when a different agent
+  requests a route. An explicit world-dirty pass can still replan active
+  goals. The standalone preparation helper reports whether processing is
+  needed and updates retry accounting. It leaves public submission
+  eligibility to the selected <code>PathSubmitScope</code>.</li>
 <li><code>BlockedAgentRecoverySchedule</code> selects a deterministic, caller-bounded subset
   of persistently blocked agents for expensive recovery checks. Exponential
   delay with deterministic equal jitter spreads repeated checks across the full
@@ -3055,12 +3136,14 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   ReservationTag&gt;(...)</code>, and <code>tick_weighted_path_agents_with_movement&lt;...&gt;</code>
   advance the clock, re-process paths when <code>pathing_dirty</code> is set or any
   agent requested processing, then advance agents — either freely or
-  through movement commits with the supplied <code>movement_dirty_mask</code>. In the
-  class forms one <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> drives pathing, the precheck, and commit
-  validation, so plan and commit provably agree per class. Each
-  accepts an optional trailing <code>const RegionGraphT&lt;World::residency_type&gt;*</code>
-  (default <code>nullptr</code>) forwarded to the runtime precheck gate, so a caller that
-  maintains a region graph can skip A* for goals proven unreachable.</li>
+  through movement commits with the supplied <code>movement_dirty_mask</code>. The
+  combined unit tick and <code>tick_ecs_unit_path_agents</code> use the class predicate
+  and step policy with unit entry costs for planning and commit. A tile
+  with zero entry cost remains traversable if the predicate admits it. Use
+  the weighted drivers to make zero entry costs block traversal. Planning
+  uses the supplied class identity for the optional region graph precheck
+  and runtime cache binding, so a matching graph can rule out an unreachable
+  goal before A*.</li>
 </ul>
 <h3 id="schedule">Schedule</h3>
 <p><code>include/tess/sim/schedule.h</code> is the schedule: ordered phases of
@@ -3150,7 +3233,10 @@ selects it automatically for a statically no-throw task.</p>
   Overflow is rejected rather than overwritten. The scheduler mask is only a
   coalesced wakeup; an OnEvent task drains the separate stream according to
   application policy. Reserve and flow-accounting attachment are setup-only on
-  an empty stream; assignment cannot overwrite attached outstanding inventory.</li>
+  an empty stream; assignment cannot overwrite attached outstanding inventory.
+  Destroying a stream leaves unread events outstanding in its accountant.
+  Call <code>discard_all()</code> while the accountant is alive to retire unread
+  events as dropped, or <code>consume_all()</code> to retire events already read.</li>
 <li><code>ResumableWorkTask&lt;T&gt;</code> maps <code>ScheduleTaskContext::budget_items</code> to a
   <code>ResumableWorkQueue&lt;T&gt;</code> and maps remaining pending tickets back to
   <code>more_work</code>, retaining deterministic cooperative jobs across ticks. When
@@ -3173,7 +3259,9 @@ selects it automatically for a statically no-throw task.</p>
   stats). Cadences therefore count FIXED TICKS, never frames: an EveryN
   task at 4x fires four times as often in real time and exactly as often in
   sim time, and a backlogged frame advances every cadence through each
-  granted tick.</li>
+  granted tick. If a task throws, the attempted tick still advances the
+  clock. The frame driver returns the unattempted grant to the accumulator
+  for subsequent frames and propagates the exception.</li>
 </ul>
 <h3 id="auto-exec">Auto-Exec</h3>
 <p><code>include/tess/sim/auto_exec.h</code> closes the auto-exec gap: <code>AutoExecTask
@@ -3466,7 +3554,7 @@ around this narrow helper until the movement vocabulary is expanded.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -3522,7 +3610,7 @@ around this narrow helper until the movement vocabulary is expanded.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1134,6 +1134,8 @@
       
         
       
+        
+      
     
     
     
@@ -1581,7 +1583,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1610,6 +1612,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1996,6 +2026,8 @@
       
         
       
+        
+      
     
     
     
@@ -2084,6 +2116,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2461,7 +2521,8 @@ out-of-bounds input.</p>
 subset of a bounded shape, so a world spanning trillions of chunks costs only
 its residency budget rather than <code>chunk_count</code> pages. It is constructed with a
 <code>tess::ResidencyConfig{byte_budget}</code>; the resident capacity is
-<code>byte_budget / page_byte_size</code> (at least one chunk). These byte counts cover
+<code>byte_budget / page_byte_size</code>, clamped between one page and the world's
+chunk count. These byte counts cover
 Tess-owned inline page storage, not dynamic storage or referenced objects a
 field value manages. Construction allocates the fixed slot pool and directory
 once and never reallocates them.</p>
@@ -2488,10 +2549,23 @@ once and never reallocates them.</p>
 <li><code>touch(key)</code> refreshes recency; <code>evict(key)</code> releases a chunk immediately.</li>
 <li><code>is_resident(key)</code> distinguishes a resident chunk from a <code>Missing</code> one;
   <code>contains(key)</code> reports only in-bounds-ness. Both differ from out-of-bounds.</li>
-<li>Unchecked <code>chunk</code>/<code>meta</code> accessors require residency; <code>try_chunk</code>/<code>try_meta</code>
-  and <code>try_field</code> return <code>nullptr</code> for a non-resident (or out-of-bounds) chunk.
-  Residency-tolerant path readers use these accessors to apply their selected
-  missing-chunk policy.</li>
+<li>Every accessor that turns a chunk key or coordinate into storage requires
+  residency: <code>chunk</code>, <code>meta</code>, <code>field</code>, <code>field_span</code>, the mask readers
+  (<code>dirty_mask</code>, <code>active_mask</code>, <code>dirty_bounds</code>, <code>chunk_activity</code>,
+  <code>active_category_count</code>, <code>observe_dirty</code>), and the per-key <code>mark_*</code> and
+  <code>clear_*</code> mutators. That precondition is checked in every build, with
+  assertions on or off: reaching one of them with a chunk that is not
+  resident stops the process with a diagnostic instead of indexing storage.
+  The check is one compare on the slot the directory lookup already
+  returned. Coordinate bounds on <code>resolve</code> and <code>field</code> remain a debug
+  assertion.</li>
+<li><code>try_chunk</code>/<code>try_meta</code> and <code>try_field</code> return <code>nullptr</code> for a non-resident
+  (or out-of-bounds) chunk, and <code>is_resident</code>, <code>resident_slot</code>, and
+  <code>resident_ref</code> report absence without stopping. They are the way to ask. A
+  key or coordinate held across <code>ensure_resident</code> or <code>evict</code> may have lost
+  its chunk, so code that stores one must ask again before using an
+  unchecked accessor. Residency-tolerant path readers use the checked
+  accessors to apply their selected missing-chunk policy.</li>
 </ul>
 <p>Eviction and rematerialization are generation-safe. Each residency assigns a
 world-monotonic generation that is never reused, so a <code>ResidencyHandle</code> taken
@@ -2502,7 +2576,8 @@ ended. <code>residency_generation(key)</code> returns an invalid
 <code>ResidencyGeneration{}</code> for a non-resident chunk.</p>
 <p><code>resident_chunk_keys()</code> enumerates exactly the resident set, and the
 dirty- and active-mask queries and <code>mark_*</code> helpers behave identically to the dense world
-but iterate only resident chunks. No accessor or query scans <code>0..chunk_count</code>,
+for resident chunks; the collecting queries iterate only resident chunks.
+No accessor or query scans <code>0..chunk_count</code>,
 preserving the "no hidden full-world scans" invariant at sparse scale. The
 directory uses a direct key-to-slot array when the residency capacity covers
 the bounded world's complete chunk key space. Larger key spaces use a
@@ -2537,6 +2612,14 @@ reference does not contain the complete dirty/active state. Dirty masks, active
 masks, and dirty bounds must be read through the world accessors and mutated
 through its <code>mark_*</code>, <code>clear_*</code>, and observation APIs. Keeping those hot-scan
 columns out of <code>ChunkMeta</code> avoids pulling cold counters into bulk queries.</p>
+<p>Of the <code>ChunkMeta</code> members, only <code>entity_count</code> is caller-owned.
+<code>content_version</code> and <code>topology_version</code> are freshness authorities that the
+world advances through its <code>mark_*</code> functions. Distance-field products and
+route caches compare a retained <code>content_version</code> stamp by equality, and
+movement commit can compare either version. Never assign either one, and
+never assign a whole saved <code>ChunkMeta</code> back: restoring an older version can
+make stale cached data validate as fresh when it matches the stamp a consumer
+retained.</p>
 <p><code>DirtyMask</code> and <code>ActiveMask</code> are explicit 32-bit bit sets. <code>mark_dirty</code> unions
 dirty bounds and increments the <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>; <code>clear_dirty</code> clears selected
 bits and resets bounds when no dirty bits remain. <code>mark_active</code> and
@@ -2709,7 +2792,7 @@ policy, thread ownership policies, block generation, and planner domains.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -2765,7 +2848,7 @@ policy, thread ownership policies, block generation, and planner domains.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

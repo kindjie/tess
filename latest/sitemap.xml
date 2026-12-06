@@ -1,187 +1,187 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
-         <loc>https://tess.owx.dev/1.1/</loc>
+         <loc>https://tess.owx.dev/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/examples/</loc>
+         <loc>https://tess.owx.dev/examples/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/for-agents/</loc>
+         <loc>https://tess.owx.dev/for-agents/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/getting-started/</loc>
+         <loc>https://tess.owx.dev/getting-started/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/integration-policy/</loc>
+         <loc>https://tess.owx.dev/integration-policy/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/packaging/</loc>
+         <loc>https://tess.owx.dev/packaging/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/pathfinding-strategy-comparison/</loc>
+         <loc>https://tess.owx.dev/pathfinding-strategy-comparison/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/performance/</loc>
+         <loc>https://tess.owx.dev/performance/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/reference/</loc>
+         <loc>https://tess.owx.dev/reference/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/roadmap/</loc>
+         <loc>https://tess.owx.dev/roadmap/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/support/</loc>
+         <loc>https://tess.owx.dev/support/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/terminology/</loc>
+         <loc>https://tess.owx.dev/terminology/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/tutorials/</loc>
+         <loc>https://tess.owx.dev/tutorials/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/upgrade-1.0/</loc>
+         <loc>https://tess.owx.dev/upgrade-1.0/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/upgrade-1.1/</loc>
+         <loc>https://tess.owx.dev/upgrade-1.1/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/use-cases/</loc>
+         <loc>https://tess.owx.dev/use-cases/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/</loc>
+         <loc>https://tess.owx.dev/architecture/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/block/</loc>
+         <loc>https://tess.owx.dev/architecture/block/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/compatibility/</loc>
+         <loc>https://tess.owx.dev/architecture/compatibility/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/diagnostics/</loc>
+         <loc>https://tess.owx.dev/architecture/diagnostics/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/ecs/</loc>
+         <loc>https://tess.owx.dev/architecture/ecs/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/gpu/</loc>
+         <loc>https://tess.owx.dev/architecture/gpu/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/maintenance/</loc>
+         <loc>https://tess.owx.dev/architecture/maintenance/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/navigation/</loc>
+         <loc>https://tess.owx.dev/architecture/navigation/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/no-exceptions/</loc>
+         <loc>https://tess.owx.dev/architecture/no-exceptions/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/path/</loc>
+         <loc>https://tess.owx.dev/architecture/path/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/persistence/</loc>
+         <loc>https://tess.owx.dev/architecture/persistence/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/query/</loc>
+         <loc>https://tess.owx.dev/architecture/query/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/queued-operations/</loc>
+         <loc>https://tess.owx.dev/architecture/queued-operations/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/shape/</loc>
+         <loc>https://tess.owx.dev/architecture/shape/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/simulation/</loc>
+         <loc>https://tess.owx.dev/architecture/simulation/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/spatial-coordination/</loc>
+         <loc>https://tess.owx.dev/architecture/spatial-coordination/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/storage/</loc>
+         <loc>https://tess.owx.dev/architecture/storage/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/architecture/topology/</loc>
+         <loc>https://tess.owx.dev/architecture/topology/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/</loc>
+         <loc>https://tess.owx.dev/guide/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/congestion/</loc>
+         <loc>https://tess.owx.dev/guide/congestion/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/diagnostics/</loc>
+         <loc>https://tess.owx.dev/guide/diagnostics/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/entities/</loc>
+         <loc>https://tess.owx.dev/guide/entities/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/pathfinding/</loc>
+         <loc>https://tess.owx.dev/guide/pathfinding/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/presentation/</loc>
+         <loc>https://tess.owx.dev/guide/presentation/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/residency/</loc>
+         <loc>https://tess.owx.dev/guide/residency/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/topology/</loc>
+         <loc>https://tess.owx.dev/guide/topology/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/guide/writes/</loc>
+         <loc>https://tess.owx.dev/guide/writes/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/tutorial/colony-composition/</loc>
+         <loc>https://tess.owx.dev/tutorial/colony-composition/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/tutorial/flow-steering/</loc>
+         <loc>https://tess.owx.dev/tutorial/flow-steering/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://tess.owx.dev/1.1/tutorial/procedural-sparse-stream/</loc>
+         <loc>https://tess.owx.dev/tutorial/procedural-sparse-stream/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
 </urlset>

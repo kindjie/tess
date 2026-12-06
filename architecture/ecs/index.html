@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1134,6 +1134,8 @@
       
         
       
+        
+      
     
     
     
@@ -1457,7 +1459,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1486,6 +1488,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1704,6 +1734,17 @@
     <span class="md-ellipsis">
       
         Flecs Adapter
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sparse-residency" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse Residency
       
     </span>
   </a>
@@ -1985,6 +2026,8 @@
       
         
       
+        
+      
     
     
     
@@ -2073,6 +2116,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2265,6 +2336,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sparse-residency" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse Residency
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#invariants" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2375,8 +2457,10 @@ lifecycle.</p>
   already mapped to a different entity or a null entity -- uniqueness is
   structural),
   <code>erase(tile)</code> (returns the erased handle; backward-shift deletion, no
-  tombstones), <code>move(from, to, entity)</code> (the movement-commit hot path,
-  debug-asserted, never rehashes), <code>entity_at(tile)</code>, <code>size</code>, and
+  tombstones), <code>move(from, to, entity)</code> (the movement-commit hot path, which
+  never rehashes and fails fast if the source lacks the expected non-null
+  entity; destination preconditions are checked with <code>TESS_ENABLE_ASSERTS</code>),
+  <code>entity_at(tile)</code>, <code>size</code>, and
   <code>clear</code>. Steady state performs no allocation; growth beyond the
   reserved capacity rehashes as a setup-time event. Box/radius queries
   and per-chunk buckets are outside this index's scope: an
@@ -2508,18 +2592,51 @@ occupancy, result-application, and render-delta invariants.</p>
   the ECS, world occupancy, or <code>next_agent_id</code>. An allocation failure at that
   boundary therefore leaves every authoritative store unchanged.</li>
 </ul>
+<h2 id="sparse-residency">Sparse Residency</h2>
+<p>The EnTT and Flecs lifecycle intents accept a <code>SparseResidentWorld</code>, where
+<code>ensure_resident</code> evicts the least-recently-used chunk when the budget is
+full. That can be the chunk under an on-board agent, and it is not a caller
+error. The intents never change residency themselves, because materializing
+a chunk could evict another one.</p>
+<ul>
+<li>Claiming a tile needs its storage. <code>spawn_*_path_agent</code>,
+  <code>place_*_path_agent</code>, and the destination of <code>teleport_*_path_agent</code>
+  refuse a tile whose chunk is not resident, without mutation and without a
+  delta record. Make the chunk resident first.</li>
+<li>Releasing a tile does not. <code>despawn_*_path_agent</code>, <code>park_*_path_agent</code>,
+  and the source of <code>teleport_*_path_agent</code> succeed when the agent's chunk
+  has been evicted: the index entry is erased or moved, the entity and its
+  components are updated, and the delta is recorded as usual. The occupancy
+  write and the dirty mark for the absent chunk are skipped, because the
+  claim ended with the evicted page.</li>
+<li>A rematerialized page starts unoccupied. The occupancy index still maps
+  an on-board agent whose chunk was evicted, but the library does not write
+  its occupancy bit back, so the field mirror below holds only for resident
+  chunks. An application that keeps agents on board across eviction of
+  their chunk must set those occupancy bits again after rematerializing it,
+  or keep agent chunks resident. Until it does, movement validation sees
+  the tile as free and can admit a second agent onto it; the index then
+  holds two entries for one tile, and a later move from that tile stops
+  the process with a <code>TileOccupancyIndex::move</code> diagnostic.</li>
+</ul>
 <h2 id="invariants">Invariants</h2>
 <ul>
 <li>Index/position sync: after any pipeline entry point returns,
   <code>index.entity_at(agent.position)</code> is the agent's handle for every
-  on-board agent in the batch.</li>
+  on-board agent in the batch. On a sparse world this holds while the
+  occupancy field mirrors the index (see Sparse Residency).</li>
 <li>One-directional field mirror: a tile mapped in the index implies the
-  occupancy field is set. The converse is a consumer-side property only
+  occupancy field is set, for every tile whose chunk has stayed resident
+  since it was claimed (see Sparse Residency). The converse is a
+  consumer-side property only
   -- games may set occupancy from non-agent sources the index never
   sees.</li>
 <li>Occupancy uniqueness is structural: <code>insert</code> refuses occupied tiles
   and <code>commit_movement_intent</code> rejects occupied destinations, so the
-  index stays injective without advisory checks.</li>
+  index stays injective without advisory checks. The rejection reads the
+  occupancy field, so on a sparse world it depends on the same mirror:
+  a rematerialized chunk whose occupancy bits were not restored does not
+  reject.</li>
 <li>Exactly-once application: <code>apply_path_agent_results</code> runs only inside
   the dirty-gated processing step. Sinks mirror state and never re-read
   results.</li>
@@ -2644,7 +2761,7 @@ tracks collect/apply/tick costs at 1k-100k agents. Route retention inside
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -2700,7 +2817,7 @@ tracks collect/apply/tick costs at 1k-100k agents. Route retention inside
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

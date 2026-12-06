@@ -16,14 +16,14 @@
         <link rel="prev" href="../maintenance/">
       
       
-        <link rel="next" href="../topology/">
+        <link rel="next" href="../navigation/">
       
       
         
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1134,6 +1134,8 @@
       
         
       
+        
+      
     
     
     
@@ -1457,7 +1459,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1641,6 +1643,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2019,6 +2049,8 @@
       
         
       
+        
+      
     
     
     
@@ -2107,6 +2139,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2459,15 +2519,15 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   the search exhausts the resident set having skipped a non-resident neighbor.
   It is inert for dense (<code>AlwaysResident</code>) worlds, where every chunk is
   resident.</li>
-<li><code>precheck_path&lt;ClassOrTag&gt;</code> (in <code>tess/path/precheck.h</code>) is a cheap pre-A<em>
+<li><code>precheck_path&lt;ClassOrTag&gt;</code> (in <code>tess/path/precheck.h</code>) is a cheap pre-A*
   topology gate: it consults a <code>RegionGraph</code> built over the world for whether
   <code>start</code> can reach <code>goal</code> through region connectivity, without expanding the
   grid, and returns a <code>PrecheckStatus</code>. The explicit first template argument
   is the <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> the SEARCH uses (a raw passable tag normalizes to its
   <code>UnitCostFieldMovement</code> identity, exactly as in <code>astar_path</code>). Only <code>Unreachable</code> --
   the graph definitively rules out any route within known topology -- licenses
-  skipping A</em>, reported by <code>precheck_rules_out_path</code>. Every other status means
-  "run A<em>": <code>Reachable</code> (a region path exists; A</em> realizes it), <code>MissingChunk</code>
+  skipping A*, reported by <code>precheck_rules_out_path</code>. Every other status means
+  "run A*": <code>Reachable</code> (a region path exists; A* realizes it), <code>MissingChunk</code>
   (the search reached a boundary exit into a non-resident chunk, so a route
   through non-resident space cannot be ruled out -- sparse worlds only),
   <code>InvalidStart</code> / <code>InvalidGoal</code> (A* is authoritative on tile validity),
@@ -2623,16 +2683,36 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   exact hits but conservatively skip suffix reuse whose historical step-count
   arithmetic cannot recover cost.</li>
 <li><code>ContentVersionDependencies</code> records explicit chunk/content-version pairs
-  and can validate whether those chunks are unchanged. It is supporting
-  infrastructure for retained route products; current unit-route-cache hits
-  use conservative whole-cache invalidation by default.</li>
-<li><code>WeightedRouteProduct</code> stores one verified weighted route plus the chunk
-  content versions touched by that route. Replaying it succeeds only while
-  those chunk content versions are unchanged.</li>
+  and can validate whether those chunks are unchanged. Validation never reads
+  outside the queried world: a recorded key that world does not contain makes
+  the set invalid. On a sparse world each pair also records the chunk's
+  <abbr title="The identity of one interval during which a sparse chunk remains resident.">residency generation</abbr>, so a dependency on a chunk that was evicted, or
+  evicted and rematerialized, is invalid even when the new page reports the
+  old <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>; a chunk recorded while absent is valid only while it
+  stays absent. It is supporting infrastructure for retained route products;
+  current unit-route-cache hits use conservative whole-cache invalidation by
+  default.</li>
+<li><code>WeightedRouteProduct</code> stores one verified weighted route plus the content
+  versions of the chunks that route reads: every chunk the path enters and,
+  for a diagonal step that crosses a chunk boundary under a corner rule, the
+  chunks holding that step's two clearance tiles. Replaying it succeeds only
+  while those content versions are unchanged. Capture follows the path; it
+  does not scan the world. Built and replayed results report the resolved
+  model's <code>cost_scale</code>, as <code>weighted_astar_path</code> does. The product also
+  remembers the shape it was built for and is <code>NotComputed</code> against any
+  other shape; like the other content-version caches it cannot tell two
+  worlds of one shape apart, so keep one product per world. A build that an
+  exception interrupts leaves the product <code>NotComputed</code>: its status is
+  published only after the whole dependency set has been captured.</li>
 <li><code>WeightedPortalRouteProduct</code> stores a supplied-waypoint weighted route
   product. It stitches exact weighted A* segments through caller-provided
   portal waypoints, stores the resulting path, and validates content versions
-  on replay. It also supports an automatic chunk-boundary portal builder and
+  on replay with the same path-and-clearance dependency rule, shape
+  binding, publication order and <code>cost_scale</code> reporting as
+  <code>WeightedRouteProduct</code>. The builders copy the
+  waypoints before the first segment search, so the supplied span may view
+  the <code>PathScratch</code> passed to the same call or the product's own storage. It
+  also supports an automatic chunk-boundary portal builder and
   reports candidate and boundary-scan counters for
   that automatic builder.</li>
 <li><code>WeightedPortalSegmentCache</code> owns caller-managed weighted portal segment
@@ -2647,8 +2727,11 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   <code>SegmentHit</code> with the found flag, status, and cost. The cache never returns
   pointers or spans into its own storage, so <code>store()</code> growth cannot
   invalidate a previous lookup. Found segments record content-version
-  dependencies for the chunks touched by the segment path; cache hits are
-  reused only while those versions still match. Failed segments are not
+  dependencies for the chunks the segment path enters and for the clearance
+  chunks of its chunk-crossing diagonal steps; cache hits are reused only
+  while those versions still match. The class view accepts sparse worlds: a
+  segment misses once a chunk it depends on is evicted, and keeps missing
+  after that chunk is rematerialized. Failed segments are not
   cached, and stale hits leave the output storage untouched. Storage is
   bounded by a segment budget (<code>set_segment_budget</code>, default 256 entries).
   Lowering the budget immediately evicts the oldest entries and reclaims their
@@ -2685,7 +2768,12 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   or unpublished lookup; <code>result(ticket)</code> fails fast for those same conditions
   rather than manufacturing <code>NoPath</code>. A throwing provider leaves the new batch
   unpublished, including its result-status and path-node counters. Cache
-  counters continue to describe the retained cache state. Tickets remain valid
+  counters continue to describe the retained cache state. The published batch
+  survives reservation: when <code>reserve_path_nodes</code> grows path storage, the
+  runtime rebinds every published result to the new storage, so a result
+  fetched afterwards is valid. A <code>PathResult</code> copied before that growth, and a
+  <code>results()</code> or <code>requests()</code> span borrowed before <code>reserve_requests</code> grows
+  the batch arrays, must be fetched again. Tickets remain valid
   until <code>clear_requests()</code> starts a new request set. Tickets do not carry
   runtime identity, so passing a ticket from another runtime remains an
   unenforceable precondition when its index and generation happen to match.
@@ -2732,17 +2820,22 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   replan only those agents -- <code>Following</code> agents keep walking routes
   retained in <code>state.routes</code> (<code>PathAgentRoutes</code>; index-paired with the
   agents span, so reordering or removing agents requires a
-  <code>mark_pathing_dirty</code> -- see the struct comment). In the class forms ONE
-  <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> drives pathing, the precheck, and (for the
-  <code>_with_movement</code> variants) commit validation, so plan and commit provably
-  agree per class. Goals assigned through either <code>set_path_agent_goal</code>
+  <code>mark_pathing_dirty</code> -- see the struct comment). The combined unit tick
+  uses the supplied class's passability predicate and step policy, with unit
+  entry costs for both planning and commit. A passable tile with zero entry
+  cost in the supplied class is traversable. Use a weighted tick when zero
+  entry cost must block traversal. The runtime binds its caches and matches
+  a supplied region graph against the original class. For a manually
+  composed unit plan and commit, pass a class with the intended predicate
+  and step policy and <code>movement::UnitCost</code> to both calls. Goals assigned
+  through either <code>set_path_agent_goal</code>
   overload are picked up on the next tick. <code>Blocked</code> agents consume one retry
   per following movement-enabled tick until <code>options.max_blocked_retries</code> runs
-  out. The default <code>RemainBlocked</code> exhaustion policy then sleeps without
-  inventing <code>NoPath</code>; <code>MarkUnreachable</code> explicitly selects the historical
-  terminal transition. Occupied/reserved destinations retry the retained step
-  without processing because occupancy is intentionally absent from planning
-  passability; other transient failures request a re-search. Ticks with
+  out. The default <code>RemainBlocked</code> policy preserves the goal and last result
+  and skips exhausted retries on scoped passes. <code>MarkUnreachable</code> explicitly
+  selects the terminal transition. Occupied or reserved destinations retry
+  the retained step because planning excludes occupancy. Other transient
+  failures request a re-search. Ticks with
   <code>max_steps == 0</code> pause the retry budget without attempting movement.
   Successful movement resets the consecutive-block count.
   <code>mark_pathing_dirty(state)</code> remains the hook -- and the only correct one --
@@ -2810,11 +2903,11 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   route product if its chunk dependencies are still valid.</li>
 <li><code>weighted_path_batch&lt;World, Class, MaxCost&gt;(world, requests,
   scratch)</code> groups weighted requests by goal, builds bounded weighted fields
-  for repeated goals, uses weighted A<em> for singleton goals, and returns borrowed
+  for repeated goals, uses weighted A* for singleton goals, and returns borrowed
   result spans backed by <code>WeightedPathBatchScratch</code> until its next mutation. A
   shared reverse field's
   <code>CostOverflow</code> is global rather than start-specific, so every member in that
-  group retries through weighted A</em> to preserve exact per-request statuses.</li>
+  group retries through weighted A* to preserve exact per-request statuses.</li>
 <li><code>PathRequestRuntime::process_unit_cached&lt;World, ClassOrTag&gt;(world, policy)</code>
   processes the current request set through <code>cached_astar_path</code>, optionally
   reuses unit distance-field products for repeated goals when
@@ -2884,7 +2977,26 @@ any search and only skips it when connectivity is definitively unreachable.</p>
   build reported <code>Indeterminate</code>; an unreached or non-resident start preserves
   that <code>Indeterminate</code> outcome. Under <code>AssumeImpassable</code>, the corresponding
   outcomes are <code>NoPath</code> and <code>InvalidStart</code>. Mismatched scratch or an
-  inconsistent descent gradient is <code>NotComputed</code>, never a reachability claim.</li>
+  inconsistent descent gradient is <code>NotComputed</code>.
+  Scratch is mismatched when its last build finished for another goal,
+  resolved model, node layout, node-array size, or sparse resident set, or
+  did not finish because an exception left the flood; the unit and weighted
+  readers apply the same rule. The node layout is the world's shape together
+  with its residency policy: a dense world indexes labels by tile key and a
+  sparse world by resident slot. The node-array size is checked separately
+  because a sparse world sizes its arrays by residency capacity, not by
+  shape, so a field built on a sparse world is never read against a dense
+  one, nor against a sparse world of another capacity.
+  These checks do not identify the world object or its content, and scratch
+  fields carry no content versions. A field read against the same world
+  after an edit, or against another world with the same shape, residency
+  policy and capacity, is descended as it stands. Every step is still
+  checked against the queried world, so a <code>Found</code> route is legal there and
+  its cost is true, but it need not be the shortest route, and <code>NoPath</code> or
+  <code>Indeterminate</code> for an unreached start describes the world the field was
+  built on and can be false for the queried one. Rebuild the field after an
+  edit and keep one scratch per world; use a field product when replay must
+  be validated against content versions.</li>
 <li><code>build_distance_field_product&lt;World, PassableTag&gt;(world, goals, product,
   scratch)</code> builds a multi-source unit-cost product for an ordered <code>GoalSet</code>.</li>
 <li><code>distance_field_product_path&lt;World, PassableTag&gt;(world, start, product,
@@ -2946,13 +3058,13 @@ can beat that Manhattan lower bound. For axis-aligned routes where the
 straight line is blocked, it can also return a one-tile parallel detour when
 every entered detour tile has cost 1; any positive-cost path around the
 blocked line needs at least Manhattan+2 moves.</p>
-<p>Before entering open-set A<em>, the implementation probes direct Manhattan
+<p>Before entering open-set A*, the implementation probes direct Manhattan
 paths in the shape-relevant axis orders. If any route is fully passable, it
 returns that direct shortest path immediately. If a direct probe hits a blocked
 tile whose axis plane is fully blocked, it returns <code>NoPath</code> immediately because
 the plane separates start from goal under the current axis-adjacent movement
 model. For axis-aligned requests, a clear one-tile parallel detour is also
-returned before A</em> because its Manhattan+2 cost is optimal when the straight
+returned before A* because its Manhattan+2 cost is optimal when the straight
 line is blocked. For top-down 2D requests blocked by a non-separating axis
 plane, the implementation can scan that plane for the cheapest passable gap and
 return a verified Manhattan route through it; the same logic applies to
@@ -2970,13 +3082,13 @@ probe triggers <code>is_full_axis_barrier</code>, which scans the impassable til
 axis plane: one extent line in 2D, <code>size.y * size.z</code> (or the matching pair)
 tiles in 3D. The 2D plane-gap and forced-gap scans each walk one extent
 line per blocked step, and the 3D plane-gap scan walks the whole blocked
-plane. Every scan runs before any A<em> node is expanded, so a miss — the
-scans all fail and the query still floods A</em> — pays the full scan cost as
+plane. Every scan runs before any A* node is expanded, so a miss — the
+scans all fail and the query still floods A* — pays the full scan cost as
 pure overhead on top of the search. Two worst-case benchmarks pin this
 cost: <code>path/astar_plane_gap_miss_512x512</code> (direct blocked, sealed wall gap,
-falls through every 2D scan into a full-flood NoPath A<em>) and
+falls through every 2D scan into a full-flood NoPath A*) and
 <code>path/astar_plane_gap_miss_3d_64x64x16</code> (the best-scoring 3D plane gap is
-sealed, so segment stitching fails and A</em> routes through a second gap).
+sealed, so segment stitching fails and A* routes through a second gap).
 Their thresholds in <code>bench/thresholds/path.json</code> are deliberately generous
 (10x measured) documentation ceilings, not tuned gates: the scans stay
 accepted because hit rates on real layouts dwarf the miss cost, and a miss
@@ -2999,8 +3111,16 @@ The cache assumes the caller runs its staleness entry point
 <code>invalidate_if_world_changed</code>) when passability or movement rules change.</p>
 <p>Staleness has two modes (<code>UnitRouteStaleness</code>). The default,
 <code>WholeWorldExact</code>, is deliberately conservative: when any chunk <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>
-changes the whole cache drops, and every served route is identical to fresh
-recomputation. The opt-in <code>ScopedFeasible</code> mode records each stored route's
+changes the whole cache drops. A served route is cost-identical to fresh
+recomputation and legal on the current world. An exact-key hit returns the
+stored route. A suffix hit can return a different tile sequence of the same
+cost than a fresh search from that start would, because the stored route was
+chosen by a search from another start, so routes can depend on what the
+cache has seen. A consumer that needs routes independent of cache history
+(lockstep or replay across peers, save and load) disables the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr> by
+setting <code>PathRuntimeCachePolicy::max_route_entries</code> to 0, so that no request
+is served from a stored route. The opt-in <code>ScopedFeasible</code> mode records each
+stored route's
 chunk footprint with captured content versions and validates it lazily at serve
 time: entries whose crossed chunks are unchanged survive edits elsewhere.
 Surviving routes are guaranteed legal with a truthful cost and were optimal
@@ -3010,16 +3130,20 @@ survivors remain optimal. The mode applies to unit-cost models without
 special transitions on dense worlds (the same condition as suffix reuse —
 those are the models whose accepted steps read only tiles on the path);
 other models' entries, and all sparse-world entries, keep whole-world
-sensitivity.</p>
+sensitivity. The cache is meant for one world. If it is read against
+another, a scoped entry that recorded a chunk the queried world does not
+hold is retired when it is next validated; its metadata is never read.</p>
 <p>Weighted route products are narrower than the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr>: they store one
-weighted path and the chunk content versions for chunks touched by that path.
+weighted path and the chunk content versions for the chunks that path reads
+(the chunks it enters and the clearance chunks of its chunk-crossing
+diagonal steps).
 They are safe for replaying that exact product while those chunks are
 unchanged. They do not prove that unrelated obstacle removals could not create
 a shorter route, so they support portal-route products rather than acting as a
 general optimality-preserving weighted <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr>.</p>
 <p>Weighted portal route products are also exact for the supplied waypoint route,
 not for arbitrary routing. The caller provides portal waypoints from a topology
-or room graph; the product verifies each segment with weighted A<em>, concatenates
+or room graph; the product verifies each segment with weighted A*, concatenates
 the segment paths, and records content-version dependencies. This makes topology
 evidence measurable before the repository owns a full portal graph builder.
 The automatic chunk-boundary builder uses a deliberately bounded candidate
@@ -3029,7 +3153,7 @@ start chunk to the goal chunk through adjacent chunks for each candidate,
 scans each adjacent chunk boundary for passable crossings, chooses the
 crossing with the lowest Manhattan score to the current point and final goal,
 then keeps the lowest-scoring waypoint candidate and verifies every resulting
-segment with weighted A</em>. The greedy candidate can interleave progress axes
+segment with weighted A*. The greedy candidate can interleave progress axes
 instead of exhausting one axis before the next. The builder still does not
 search non-Manhattan chunk routes or prove global portal optimality.</p>
 <p>The seven candidates overlap: they re-walk the same chunk seams from the
@@ -3160,15 +3284,15 @@ automatically infer every dirty cause. Callers must mark the path-agent tick
 state dirty directly or run through the scheduler with accurate dirty masks
 when world movement data or agent goals change. The implementation uses
 reusable dense per-tile scratch arrays, a two-bucket monotone open set for the
-current unit-cost Manhattan A<em> fallback, exact route/suffix caches, dense
+current unit-cost Manhattan A* fallback, exact route/suffix caches, dense
 reverse distance fields for shared-goal batches, weighted shared-goal fields
 with optional bounded-cost bucket construction, weighted batch grouping, exact
 unit-cost and weighted distance-field products with explicit LRU caching,
 coarse region paths and chunk corridors, weighted route products,
-supplied-waypoint and chunk-boundary portal route products, and weighted A</em>
+supplied-waypoint and chunk-boundary portal route products, and weighted A*
 for positive integral entry costs.</p>
-<p>The unit-cost A<em> API is suitable for individual point-to-point queries and
-regression coverage. Weighted A</em> is suitable for correctness-first weighted
+<p>The unit-cost A* API is suitable for individual point-to-point queries and
+regression coverage. Weighted A* is suitable for correctness-first weighted
 terrain queries, and weighted distance fields are suitable for weighted
 batches with substantial goal reuse. Shared-goal distance fields are suitable
 for batches with substantial goal reuse. Unit-cost and weighted distance-field
@@ -3232,7 +3356,7 @@ as suitable for hundreds of independent agents per tick.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../maintenance/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Maintenance experiments">
+          <a href="../maintenance/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Maintenance scheduling">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -3242,20 +3366,20 @@ as suitable for hundreds of independent agents per tick.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Maintenance experiments
+                Maintenance scheduling
               </div>
             </div>
           </a>
         
         
           
-          <a href="../topology/" class="md-footer__link md-footer__link--next" aria-label="Next: Topology">
+          <a href="../navigation/" class="md-footer__link md-footer__link--next" aria-label="Next: Composable navigation">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Topology
+                Composable navigation
               </div>
             </div>
             <div class="md-footer__button md-icon">
@@ -3296,7 +3420,7 @@ as suitable for hundreds of independent agents per tick.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -3352,7 +3476,7 @@ as suitable for hundreds of independent agents per tick.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

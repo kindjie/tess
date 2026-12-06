@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.0.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.1.0</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -154,7 +154,8 @@ SwapPolicy&#160;</td><td class="memItemRight"><b>swap_policy</b> = SwapPolicy::F
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Consecutive blocked ticks both members of a 2-cycle must have accrued before <span class="tt">SwapPolicy::PermitOnDeadlock</span> admits the exchange. This gates on each member's own <span class="tt">blocked_retries</span> streak, not on how long the specific pair has been mutually blocked: two long-congested agents that have only just met exchange immediately. Per-pair streak tracking is deliberately deferred until a consumer needs the stricter gate. </p>
+<p>Consecutive blocked ticks both members of a 2-cycle must have accrued before <span class="tt">SwapPolicy::PermitOnDeadlock</span> admits the exchange. This gates on each member's own <span class="tt">blocked_retries</span> streak, not on how long the specific pair has been mutually blocked: two long-congested agents that have only just met exchange immediately. Per-pair streak tracking is deliberately deferred until a consumer needs the stricter gate.</p>
+<p>The tick drivers stop counting <span class="tt">blocked_retries</span> at <span class="tt"><a class="el" href="structtess_1_1PathAgentTickOptions.html#a541439f6b5b5ee70eb309efba8bedc8f">PathAgentTickOptions::max_blocked_retries</a></span>, so the joint and PIBT tick drivers use the smaller of this value and that budget: a pair whose members have exhausted the budget while blocked exchanges on that tick, before <span class="tt">MarkUnreachable</span> could terminalize them, and a zero budget admits the first mutual block as <span class="tt">SwapPolicy::Permit</span> does. The advance helpers called directly use this value as given. </p>
 
 </div>
 </div>

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1132,6 +1132,8 @@
       
         
       
+        
+      
     
     
     
@@ -1452,7 +1454,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1481,6 +1483,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -2063,6 +2093,8 @@
       
         
       
+        
+      
     
     
     
@@ -2151,6 +2183,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2584,9 +2644,9 @@ untimed checks require matching status, endpoints, legal steps, and path cost.</
 an affinity-pinned Steam Deck. It found small, workload-specific crossovers,
 not one agent-count rule:</p>
 <p>Read each lane from fewer to more requests. A purple circle marks an accepted
-count where independent A<em> was materially faster; a green diamond marks one
+count where independent A* was materially faster; a green diamond marks one
 where the reuse strategy was materially faster. A pair brackets a crossover.
-A lone green diamond means that reuse won but no lower A</em> boundary was
+A lone green diamond means that reuse won but no lower A* boundary was
 accepted, while a gray lane means that no material winner was established.</p>
 <p><picture>
   <source media="(max-width: 600px)"
@@ -2735,8 +2795,8 @@ all-distinct request ladder is fixture-limited at 2,044 perimeter goals. At
 131,072 requests, the one-goal weighted batch peaked near 6.0 GiB on M3 and
 5.9 GiB on Deck, so the high-count results are throughput stress tests rather
 than frame-budget recommendations.</p>
-<p>Timing is accompanied by A<em> and unit-field expansions, reconstruction nodes,
-field builds, A</em> fallbacks, cache hits, suffix hits, unique-goal counts,
+<p>Timing is accompanied by A* and unit-field expansions, reconstruction nodes,
+field builds, A* fallbacks, cache hits, suffix hits, unique-goal counts,
 retained cache entries and path nodes, and dense field-page bytes. Weighted
 batches do not expose field expansions, so the comparison does not pretend
 that every arm has a common expansion counter. The report distinguishes
@@ -2827,7 +2887,7 @@ browser reads read-only C++ result snapshots.</p>
 <!-- /tess-snippet -->
 
 <!-- tess-snippet: strategy-obstacles source=examples/pathfinding_strategies_model.cc -->
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">[[</span><span class="n">nodiscard</span><span class="p">]]</span><span class="w"> </span><span class="k">constexpr</span><span class="w"> </span><span class="k">auto</span><span class="w"> </span><span class="n">demo_tile_passable</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">int64_t</span><span class="w"> </span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">int64_t</span><span class="w"> </span><span class="n">y</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">[[</span><span class="na">nodiscard</span><span class="p">]]</span><span class="w"> </span><span class="k">constexpr</span><span class="w"> </span><span class="k">auto</span><span class="w"> </span><span class="n">demo_tile_passable</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">int64_t</span><span class="w"> </span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="kt">int64_t</span><span class="w"> </span><span class="n">y</span><span class="p">)</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">    </span><span class="o">-&gt;</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="p">{</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">x</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">4</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">4</span><span class="p">;</span>
@@ -2915,9 +2975,9 @@ start then reconstructs a path from that field instead of running another A*.</p
 <p><span id="distance-fields-and-flow-fields"></span></p>
 <div class="admonition info">
 <p class="admonition-title">Distance fields and flow fields</p>
-<p>A <abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr> gives each reachable cell its remaining cost to the goal.
-A <abbr title="Per-tile movement directions derived from distance-to-goal data for repeated local steering; designed, not currently shipped.">flow field</abbr> adds a direction at each cell, usually pointing to a
-neighboring cell with a lower remaining cost. An agent can repeatedly
+<p>A <abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr> gives each reachable tile its remaining cost to the goal.
+A <abbr title="Per-tile movement directions derived from distance-to-goal data for repeated local steering; designed, not currently shipped.">flow field</abbr> adds a direction at each tile, usually pointing to a
+neighboring tile with a lower remaining cost. An agent can repeatedly
 sample those directions instead of requesting a complete path. Tess
 provides the distance data and full-path reconstruction shown here; it does
 not currently retain a separate direction field or run agents from one.
@@ -3023,8 +3083,8 @@ internal data structure is not a rejection of the broader research idea.</p>
 </ul>
 <p>The pre-RC screens in the <a href="https://github.com/kindjie/tess/blob/main/docs/planning/v0.13-to-v1.0-execution-plan.md">execution plan</a> rejected all three
 remaining classical candidates: gated 4-connected JPS on dense rubble maps
-(<a href="https://github.com/kindjie/tess/blob/main/docs/planning/evidence/v1.0/p3-jps/README.md">evidence</a>), whole-query bidirectional A<em> on five of eight
-cells (<a href="https://github.com/kindjie/tess/blob/main/docs/planning/evidence/v1.0/p4-bidir/README.md">evidence</a>), and goal-keyed D</em> Lite at feasibility
+(<a href="https://github.com/kindjie/tess/blob/main/docs/planning/evidence/v1.0/p3-jps/README.md">evidence</a>), whole-query bidirectional A* on five of eight
+cells (<a href="https://github.com/kindjie/tess/blob/main/docs/planning/evidence/v1.0/p4-bidir/README.md">evidence</a>), and goal-keyed D* Lite at feasibility
 (<a href="https://github.com/kindjie/tess/blob/main/docs/planning/evidence/v1.0/p5-dstar/README.md">evidence</a>). Each record has a scoped reconsideration
 condition; none is a verdict on other domains. Theta* remains deferred until
 its supporting contracts exist.</p>
@@ -3131,7 +3191,7 @@ its supporting contracts exist.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -3187,7 +3247,7 @@ its supporting contracts exist.</p>
     })();
   </script>
   
-      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

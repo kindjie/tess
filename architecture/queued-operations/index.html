@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1134,6 +1134,8 @@
       
         
       
+        
+      
     
     
     
@@ -1457,7 +1459,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1486,6 +1488,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1996,6 +2026,8 @@
       
         
       
+        
+      
     
     
     
@@ -2084,6 +2116,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2760,13 +2820,15 @@ deliberately drain-only, synchronous design:</p>
   after the synchronous execute call returns, so the phase executor's join
   barrier supplies visibility. <code>drain_results(visitor)</code> visits every
   completed, not-yet-drained slot in handle (== enqueue) order as
-  <code>visit(OpHandle, const OpCompletion&amp;, const T* value)</code> with a null value
+  <code>visit(OpHandle, OpCompletion&amp;, T* value)</code> with a null value
   for <code>Failed</code> slots -- failures deliver reasons, never values -- and marks
-  them drained only after the visitor returns successfully (drain-once). If a
-  visitor throws, that slot remains retryable; earlier successful visits stay
-  consumed. A visitor may reserve more channel capacity before throwing
-  without invalidating retry state. A reentrant <code>clear()</code> ends the current
-  drain, and exception recovery never touches the retired generation.
+  them drained only after the visitor returns successfully (drain-once).
+  Visitor overload resolution and exception handling use these mutable
+  argument types. A visitor can accept const arguments for read-only access.
+  If a visitor throws, that slot remains retryable and earlier
+  successful visits stay consumed. A visitor can reserve more channel capacity
+  before throwing and the slot remains retryable. A reentrant <code>clear()</code> ends
+  the drain, and exception recovery leaves the retired generation alone.
   References passed to the visitor expire if it changes channel storage or
   lifecycle. <code>state()</code>/<code>completion()</code> lookups stay readable until <code>clear()</code>.
   <code>clear()</code> must pair with <code>OperationBatch::clear()</code>: handle
@@ -2999,7 +3061,7 @@ incomplete release work.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -3055,7 +3117,7 @@ incomplete release work.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

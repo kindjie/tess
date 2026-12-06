@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.0.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.1.0</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -144,8 +144,7 @@ using&#160;</td><td class="memItemRight"><b>shape_type</b> = mutable_world_type:
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 id="header-pub-methods" class="groupheader"><a id="pub-methods" name="pub-methods"></a>
 Public Member Functions</h2></td></tr>
-<tr class="memitem:a9312c0e83b99f9efe2be05a5c7ca1c82" id="r_a9312c0e83b99f9efe2be05a5c7ca1c82"><td class="memItemLeft"><a id="a9312c0e83b99f9efe2be05a5c7ca1c82" name="a9312c0e83b99f9efe2be05a5c7ca1c82"></a>
-constexpr&#160;</td><td class="memItemRight"><b>ChunkView</b> (world_type &amp;world, <a class="el" href="structtess_1_1ChunkKey.html">ChunkKey</a> key) noexcept</td></tr>
+<tr class="memitem:a9312c0e83b99f9efe2be05a5c7ca1c82" id="r_a9312c0e83b99f9efe2be05a5c7ca1c82"><td class="memItemLeft">constexpr&#160;</td><td class="memItemRight"><a class="el" href="#a9312c0e83b99f9efe2be05a5c7ca1c82">ChunkView</a> (world_type &amp;world, <a class="el" href="structtess_1_1ChunkKey.html">ChunkKey</a> key) noexcept</td></tr>
 <tr class="memitem:a0c054d882271b51059d9e18d2173e828" id="r_a0c054d882271b51059d9e18d2173e828"><td class="memItemLeft"><a id="a0c054d882271b51059d9e18d2173e828" name="a0c054d882271b51059d9e18d2173e828"></a>
 constexpr auto&#160;</td><td class="memItemRight"><b>page</b> () const noexcept -&gt; page_type &amp;</td></tr>
 <tr class="memitem:acc37965b6081ceea9918f7fd21b39da8" id="r_acc37965b6081ceea9918f7fd21b39da8"><td class="memItemLeft"><a id="acc37965b6081ceea9918f7fd21b39da8" name="acc37965b6081ceea9918f7fd21b39da8"></a>
@@ -227,6 +226,40 @@ template&lt;typename <a class="el" href="classtess_1_1World.html">World</a>&gt; 
 <div class="line">                   <span class="keyword">const</span> <span class="keyword">typename</span> mutable_world_type::page_type,</div>
 <div class="line">                   <span class="keyword">typename</span> mutable_world_type::page_type&gt;</div>
 </div><!-- fragment -->
+</div>
+</div>
+<a name="doc-constructors" id="doc-constructors"></a><h2 id="header-doc-constructors" class="groupheader">Constructor &amp; Destructor Documentation</h2>
+<a id="a9312c0e83b99f9efe2be05a5c7ca1c82" name="a9312c0e83b99f9efe2be05a5c7ca1c82"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9312c0e83b99f9efe2be05a5c7ca1c82">&#9670;&#160;</a></span>ChunkView()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<div class="memtemplate">
+template&lt;typename <a class="el" href="classtess_1_1World.html">World</a>&gt; </div>
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="classtess_1_1ChunkView.html">tess::ChunkView</a>&lt; <a class="el" href="classtess_1_1World.html">World</a> &gt;::ChunkView </td>
+          <td>(</td>
+          <td class="paramtype">world_type &amp;</td>          <td class="paramname"><span class="paramname"><em>world</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="structtess_1_1ChunkKey.html">ChunkKey</a></td>          <td class="paramname"><span class="paramname"><em>key</em></span>&#160;)</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel constexpr">constexpr</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Binds the page and metadata for <span class="tt">key</span>.</p>
+<p>On an always-resident world this is the unchecked lookup. On any other residency model the key is resolved with the world's checked lookup and a key that is not resident fails fast with a diagnostic in every build: a domain is a snapshot of keys, and evicting one of its chunks expires the snapshot. </p>
+
 </div>
 </div>
 <hr/>The documentation for this class was generated from the following file:<ul>

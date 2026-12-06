@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.0.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.1.0</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -162,7 +162,7 @@ auto&#160;</td><td class="memItemRight"><b>chunks</b> () const noexcept -&gt; st
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Captures content versions used to reject stale cached path products.</p>
-<p>The object owns its dependency list and may allocate unless reserved. </p>
+<p>The object owns its dependency list and may allocate unless reserved. Validation never reads outside the queried world: a key that world does not contain invalidates the set, as does a sparse chunk that was evicted or rematerialized after capture. </p>
 </div><hr/>The documentation for this class was generated from the following file:<ul>
 <li>include/tess/path/<a class="el" href="path_8h_source.html">path.h</a></li>
 </ul>

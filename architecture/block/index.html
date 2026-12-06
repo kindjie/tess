@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1134,6 +1134,8 @@
       
         
       
+        
+      
     
     
     
@@ -1437,6 +1439,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sparse-worlds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse worlds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#remaining-tdd-differences" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1526,7 +1539,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1555,6 +1568,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1941,6 +1982,8 @@
       
         
       
+        
+      
     
     
     
@@ -2029,6 +2072,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2199,6 +2270,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sparse-worlds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse worlds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#remaining-tdd-differences" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2230,9 +2312,11 @@
 
 
 <h1 id="block-foundation">Block Foundation</h1>
-<p>The current block layer is a minimal serial domain executor over always-resident
-world storage. It lives in <code>include/tess/block/block.h</code> and is exported by
-<code>tess/tess.h</code>.</p>
+<p>The current block layer is a minimal serial domain executor over world
+storage. It compiles against always-resident and sparse worlds, and on a
+sparse world it visits only resident chunks (see
+<a href="#sparse-worlds">Sparse worlds</a>). It lives in <code>include/tess/block/block.h</code>
+and is exported by <code>tess/tess.h</code>.</p>
 <h2 id="public-surface">Public Surface</h2>
 <ul>
 <li><code>WritePolicy</code> records intended write discipline: <code>ReadOnly</code>,
@@ -2246,7 +2330,8 @@ world storage. It lives in <code>include/tess/block/block.h</code> and is export
 <li><code>explicit_chunk_domain(span)</code> copies and sorts explicit keys in ascending
   <code>ChunkKey</code> order.</li>
 <li><code>dirty_chunk_domain(world, mask)</code> and <code>active_chunk_domain(world, mask)</code>
-  return owning domains using the current always-resident metadata queries.</li>
+  return owning domains using the world's current dirty and active
+  metadata queries.</li>
 <li><code>BlockScratch</code> owns caller-reusable temporary storage backed by a heap
   <code>std::byte[]</code> buffer aligned for <code>std::max_align_t</code>. <code>reserve_bytes(bytes)</code>
   grows the backing store when needed by allocating a fresh buffer: growth
@@ -2304,7 +2389,7 @@ world storage. It lives in <code>include/tess/block/block.h</code> and is export
   the policy is runtime but the callback type is compile-time, callbacks passed
   to this overload must accept the selected policy view type; selecting an
   invalid runtime policy value or incompatible callback/policy pair is a
-  programmer error and fails fast. Prefer
+  programmer error and fails fast with a diagnostic in every build. Prefer
   <code>for_each_chunk&lt;Policy&gt;(world, domain, fn)</code> or <code>BlockCtx&lt;World, Policy&gt;</code>
   when the policy is already known.</li>
 <li>Parallel-ready ownership validation currently lives above the raw block API
@@ -2366,8 +2451,8 @@ be either. The builders already allocate a vector and absorb the sort; the
 scans stay unordered. <code>dirty_chunks()</code>/<code>active_chunks()</code> return a newly
 allocated vector, so only the caller-owned
 <code>collect_dirty_chunks()</code>/<code>collect_active_chunks()</code> avoid allocating, and
-only when the output vector already has capacity.
-The hot executor path does not allocate when passed a prebuilt <code>ChunkDomain</code>.
+only when the output vector already has capacity.</p>
+<p>The hot executor path does not allocate when passed a prebuilt <code>ChunkDomain</code>.
 Policy-typed <code>ReadOnly</code> contexts enforce const page, metadata, and field span
 access at compile time. Prebuilt <code>BlockCtx</code> iteration is also allocation-free,
 including use of pre-reserved <code>BlockScratch</code> during chunk and tile iteration.
@@ -2379,6 +2464,15 @@ not define movement legality, neighbor ordering, direction enums, halo loading,
 transition providers, or cross-chunk field access. Topology and path systems
 use signed local candidates plus <code>contains_local</code> to decide whether a candidate
 remains inside the chunk or needs an explicit transition.</p>
+<h2 id="sparse-worlds">Sparse worlds</h2>
+<p>A domain is a snapshot of chunk keys; the block layer neither loads nor pins
+chunks. On a sparse world each <code>ChunkView</code> resolves its key once with the
+world's checked lookup, and a key that is not resident when it is visited
+stops the process with a diagnostic in every build. Evicting a chunk,
+including through an <code>ensure_resident</code> call that triggers LRU eviction,
+therefore expires every domain that names it: build the domain after the
+residency changes and iterate it before the next. On an always-resident
+world the view binds with the unchecked lookup and pays no residency check.</p>
 <h2 id="remaining-tdd-differences">Remaining TDD Differences</h2>
 <p>The historical block-kernel pipeline TDD describes a richer staged executor.
 The raw block layer intentionally remains smaller than the queued execution
@@ -2396,12 +2490,13 @@ layer built above it:</p>
   conservative parallel ownership check for planned <code>UniquePerChunk</code> work.</li>
 <li>Direct block iteration remains serial. Planned <code>UniquePerChunk</code> operations
   can run through the production worker-pool phase executor.</li>
-<li>Domains are chunk-key spans over always-resident storage only; sparse
-  residency, tile subranges, and dynamic residency transitions are not covered.</li>
+<li>Domains are chunk-key snapshots. On a sparse world the layer does not
+  manage residency: a key evicted after the snapshot fails fast rather than
+  being loaded or skipped. Tile subranges are not covered.</li>
 <li>Field access stays on <code>ChunkPage</code> spans instead of introducing kernel
   parameter binding or generated accessors.</li>
 </ul>
-<p>Sparse block domains and tile subranges are not part of this layer. The shipped
+<p>Residency management and tile subranges are not part of this layer. The shipped
 pipeline is deliberately an inlined serial composition layer over resolved
 block sources; worker ownership and phase scheduling remain in queued
 operations.</p>
@@ -2507,7 +2602,7 @@ operations.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -2563,7 +2658,7 @@ operations.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1134,6 +1134,8 @@
       
         
       
+        
+      
     
     
     
@@ -1467,7 +1469,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1496,6 +1498,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1882,6 +1912,8 @@
       
         
       
+        
+      
     
     
     
@@ -1970,6 +2002,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2158,11 +2218,29 @@ each stable minor release. They record:</p>
 requires the canonical CMake project byte-for-byte, and compares released
 snapshots with their release tags. Per-header name inventories are inexpensive
 removal tripwires; they are not a semantic representation of the C++ API.</p>
-<p>Compiled immutable consumers carry the source-level evidence for signatures,
-defaults, fields, overload resolution, aggregate initialization, and supported
-macro configurations. Installed-package and optional-integration builds, the
-supported toolchain matrix, archive loads, and release review provide the
-remaining evidence. The current compatibility promises and exclusions are in
+<p>The compiled immutable consumers are frozen source-level evidence for a narrow
+slice of the surface. The 1.0.0 source consumer includes <code>&lt;tess/tess.h&gt;</code> and
+exercises dense <code>AlwaysResidentWorld</code> storage, movement classes including
+<code>OverlayCost</code>, <code>astar_path</code>, <code>weighted_astar_path</code>,
+<code>build_distance_field_product</code>, <code>UnitRouteCache</code> with <code>cached_astar_path</code>, and
+archive save and load. Its archive consumer loads dense and sparse archive
+fixtures. Both are built in one default configuration against the installed
+package by the release compatibility job of release-mode CI; ordinary CI runs
+the snapshot checker. The 1.1.0 snapshot reuses the 1.0.0 consumer sources
+unchanged, because 1.1.0 added no stable header or documented public name;
+its archive fixtures were produced by 1.1.0.</p>
+<p>No frozen consumer exercises queued operations or executors, simulation,
+maintenance, block kernels, spatial queries, ECS, GPU, diagnostics, the path
+runtime, sparse-world path queries, or optional integrations, and none is built
+exception-free or with diagnostics enabled. For those parts, and for
+signatures, defaults, fields, overload resolution, aggregate initialization,
+and macro configurations outside the consumers' reach, the evidence is the
+repository's own tests, examples, and installed-package and
+optional-integration builds across the supported toolchain matrix, which show
+that the current headers compile and behave as documented but not that they
+still accept code written against an earlier release; archive fixture loads;
+and review of API changes against the support policy. The current
+compatibility promises and exclusions are in
 <a href="../../support/">the support policy</a>.</p>
 
 
@@ -2266,7 +2344,7 @@ remaining evidence. The current compatibility promises and exclusions are in
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -2322,7 +2400,7 @@ remaining evidence. The current compatibility promises and exclusions are in
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

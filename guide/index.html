@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1137,6 +1137,8 @@
       
         
       
+        
+      
     
     
     
@@ -1457,7 +1459,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1486,6 +1488,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1872,6 +1902,8 @@
       
         
       
+        
+      
     
     
     
@@ -1960,6 +1992,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2147,16 +2207,20 @@ within memory budget?"}
   Mem --&gt;|"No - huge or mostly empty"| Sparse["SparseResidentWorld
 + byte budget"]
   Dense --&gt; Edit{"Edits during simulation?"}
-  Sparse --&gt; Edit
+  Sparse --&gt;|"Any edits"| SparseDirect["ensure_resident, direct write,
+mark_dirty; report bits in the
+task result or notify_dirty
+(queued ops are dense-only)"]
   Edit --&gt;|"Setup only"| Direct["Direct field writes"]
   Edit --&gt;|"Sim-time"| Queued["OperationBatch -&gt; plan -&gt; execute"]
   Direct --&gt; Load{"Path workload shape?"}
+  SparseDirect --&gt; Load
   Queued --&gt; Load
   Load --&gt;|"Few one-off queries"| AStar["astar_path"]
   Load --&gt;|"Costs / unit rules"| Weighted["MovementClass +
 weighted_astar_path"]
   Load --&gt;|"Many agents,
-shared goals"| FieldP["distance field +
+shared goals (dense only)"| FieldP["distance field +
 FieldProductCache"]
   Load --&gt;|"Weighted batches,
 repeated goals"| Batch["weighted_path_batch"]
@@ -2167,10 +2231,14 @@ unchanged map"| Route["cached_astar_path"]
   FieldP --&gt; Pre
   Batch --&gt; Pre
   Route --&gt; Pre
-  Pre --&gt;|"Yes"| Graph["RegionGraph + precheck,
+  Pre --&gt;|"Yes, dense"| Graph["RegionGraph + precheck,
 OnDirty rebuild"]
+  Pre --&gt;|"Yes, sparse"| SGraph["SparseRegionGraph + precheck;
+update_region_graph after edits
+and after residency changes"]
   Pre --&gt;|"No"| NoPre["Skip the precheck"]
   Graph --&gt; Own{"Who owns agents?"}
+  SGraph --&gt; Own
   NoPre --&gt; Own
   Own --&gt;|"Plain structs"| NoEcs["PathAgentState directly"]
   Own --&gt;|"EnTT"| Entt["EnTT adapter"]
@@ -2185,10 +2253,13 @@ versioned DeltaFrames"]
   Show --&gt;|"No"| Headless["Headless - no render bridge"]</code></pre>
 <p>Jump to a decision:</p>
 <ul>
-<li><a href="residency/">Residency</a> — can the whole world stay resident?</li>
+<li><a href="residency/">Residency</a> — can the whole world stay resident, and
+  which subsystems need it to?</li>
 <li><a href="writes/">Writes</a> — direct writes or queued operations?</li>
 <li><a href="pathfinding/">Pathfinding strategy</a> — which path API fits the
   workload shape?</li>
+<li><a href="congestion/">Congestion pricing</a> — should crowded tiles cost more
+  to weighted planners?</li>
 <li><a href="topology/">Topology and precheck</a> — is a region graph worth its
   upkeep?</li>
 <li><a href="entities/">Entities and ECS</a> — who owns the agents?</li>
@@ -2305,7 +2376,7 @@ designs are marked as such and never sit on a recommended branch — the
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -2361,7 +2432,7 @@ designs are marked as such and never sit on a recommended branch — the
     })();
   </script>
   
-      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

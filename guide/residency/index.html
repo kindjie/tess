@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -933,6 +933,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dense-only-subsystems" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dense-only subsystems
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#thresholds" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1201,6 +1212,8 @@
       
         
           
+        
+      
         
       
         
@@ -1559,7 +1572,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1588,6 +1601,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1974,6 +2015,8 @@
       
         
       
+        
+      
     
     
     
@@ -2062,6 +2105,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2232,6 +2303,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dense-only-subsystems" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dense-only subsystems
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#thresholds" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2297,8 +2379,12 @@
 
 <h1 id="residency">Residency</h1>
 <p><strong>The decision:</strong> can every chunk of the world stay allocated within your
-memory budget? When unsure, pick <code>AlwaysResidentWorld</code> — switching later
-is a type alias change plus handling for the sparse-only states below.</p>
+memory budget? When unsure, pick <code>AlwaysResidentWorld</code>, but decide early
+if the world may outgrow it. Moving to a sparse world later is not a type
+change alone: construction takes a <code>ResidencyConfig</code>, code must materialize
+chunks before writing them and cope with eviction and missing-chunk results,
+and several subsystems compile only against a dense world (listed under
+<a href="#dense-only-subsystems">Dense-only subsystems</a>).</p>
 <h2 id="branches">Branches</h2>
 <table>
 <thead>
@@ -2317,17 +2403,67 @@ is a type alias change plus handling for the sparse-only states below.</p>
 <tr>
 <td><code>SparseResidentWorld</code></td>
 <td>full storage exceeds the budget, or occupancy is a small fraction of the shape</td>
-<td>a <code>ResidencyConfig</code> byte budget, explicit residency management, LRU eviction, handling <code>PathStatus::Indeterminate</code> via a <code>MissingChunkPolicy</code>, and losing the dense-only distance-field products (<a href="../pathfinding/">pathfinding</a>)</td>
+<td>a <code>ResidencyConfig</code> byte budget, explicit residency management, LRU eviction, handling <code>PathStatus::Indeterminate</code> via a <code>MissingChunkPolicy</code>, direct writes with explicit dirty marking instead of queued operations, and giving up every <a href="#dense-only-subsystems">dense-only subsystem</a></td>
 </tr>
 </tbody>
 </table>
+<h2 id="dense-only-subsystems">Dense-only subsystems</h2>
+<p>These entry points <code>static_assert</code> an <code>AlwaysResidentWorld</code>, so a sparse
+world fails to compile at the call rather than at run time:</p>
+<ul>
+<li><strong>Queued operations:</strong> <code>plan_operations</code>, <code>PlannedOperation::create</code>,
+  <code>execute_planned_operation</code>, and <code>merge_planned_dirty</code>
+  (<code>tess/ops/queued.h</code>), and
+  <code>AutoExecTask</code> (<code>tess/sim/auto_exec.h</code>), which plans when it runs. An
+  <code>OperationBatch</code> itself is world-independent, but nothing can plan it
+  against a sparse world. On a sparse world, write fields directly and
+  record the edit as the <a href="../writes/#sparse-worlds">writes guide</a> shows.</li>
+<li><strong>PIBT movement:</strong> <code>advance_path_agents_with_pibt</code>
+  (<code>tess/sim/pibt_movement.h</code>). Use another movement tier.</li>
+<li><strong>Distance-field products:</strong> <code>build_distance_field_product</code>,
+  <code>build_weighted_distance_field_product</code>, <code>distance_field_product_path</code>,
+  <code>weighted_distance_field_product_path</code>, and <code>nearest_target</code>
+  (<code>tess/path/field_product_cache.h</code>). Fields built into scratch with
+  <code>build_distance_field</code> and <code>build_weighted_distance_field</code> do support
+  sparse worlds.</li>
+<li><strong>Route products:</strong> <code>build_weighted_route_product</code>,
+  <code>build_weighted_portal_route_product</code>, and
+  <code>build_weighted_chunk_portal_route_product</code> (and its <code>_cached</code> form).
+  Call <code>weighted_astar_path</code> directly on a sparse world.</li>
+</ul>
+<p>The path runtime compiles on both world types, but its product-backed
+options (<code>use_unit_field_product_cache</code>,
+<code>use_weighted_field_product_cache</code>, and
+<code>WeightedReplanStrategy::PortalFirst</code>) and the unit <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr>'s
+<code>UnitRouteStaleness::ScopedFeasible</code> mode take effect only on a dense
+world. A sparse world ignores them: requests take the runtime's exact,
+non-product path, and the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr> keeps whole-world invalidation.</p>
+<p>Block iteration (<code>tess/block/block.h</code>) also compiles on both. A chunk
+domain is a snapshot of keys, and on a sparse world every key in it must
+still be resident when it is iterated: a key that is not stops the process
+with a diagnostic in every build. Evicting a chunk, including through an
+<code>ensure_resident</code> call that triggers LRU eviction, expires every domain
+that names it, so build the domain after residency changes and iterate it
+before the next.</p>
+<p>The same rule covers direct access. On a sparse world <code>chunk</code>, <code>meta</code>,
+<code>field</code>, <code>field_span</code>, the dirty and active mask readers, and the per-key
+<code>mark_*</code> and <code>clear_*</code> calls require a resident chunk and stop the process
+with a diagnostic, in every build, when it is not. A key or coordinate kept
+across an <code>ensure_resident</code> or <code>evict</code> call may have lost its chunk: ask
+with <code>is_resident</code>, <code>resident_ref</code>, or a <code>try_</code> accessor before using it.
+The ECS lifecycle intents do this for an agent's stored tile, so despawning,
+parking, or teleporting an agent whose chunk was evicted succeeds (see the
+<a href="../../architecture/ecs/#sparse-residency">ECS note</a>).</p>
 <h2 id="thresholds">Thresholds</h2>
 <p>The Tess-owned inline page-storage cost is a compile-time constant — print or
 <code>static_assert</code> <code>World::storage_byte_size</code> before deciding. It excludes any
 dynamic storage or referenced objects managed by field values. For the sparse
-branch, capacity is <code>byte_budget / page_byte_size</code> chunks: size
-the budget from the number of <em>simultaneously hot</em> chunks, not the world
-size, or the LRU will thrash.</p>
+branch, the <code>ResidencyConfig</code> byte budget is a page-storage budget: it is
+converted to a capacity in whole pages of <code>page_byte_size</code>, with a minimum of
+one page even when the budget is smaller than a page and a maximum of the
+world's chunk count. Residency bookkeeping and storage managed by field
+values are outside it. Size the budget from the number of <em>simultaneously
+hot</em> chunks, not the world size, or the LRU will thrash.</p>
 <h2 id="what-it-looks-like">What it looks like</h2>
 <!-- tess-snippet: storage-dense-world source=examples/documentation.cc -->
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">tess</span><span class="o">::</span><span class="n">AlwaysResidentWorld</span><span class="o">&lt;</span><span class="n">MyShape</span><span class="p">,</span><span class="w"> </span><span class="n">MySchema</span><span class="o">&gt;</span><span class="w"> </span><span class="n">dense_world</span><span class="p">;</span>
@@ -2479,7 +2615,7 @@ when and from where non-resident chunk data is supplied.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -2535,7 +2671,7 @@ when and from where non-resident chunk data is supplied.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

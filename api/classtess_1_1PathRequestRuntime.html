@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.0.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.1.0</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -165,7 +165,7 @@ Public Member Functions</h2></td></tr>
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Owns a reusable batch of path requests, results, scratch, and caches.</p>
-<p>Bind one runtime to one world. Cache fingerprints describe world content, not object identity, so sharing a runtime between worlds with matching content-version counters can serve stale routes. Results and their <span class="tt"><a class="el" href="classtess_1_1PathView.html">PathView</a></span> data are borrowed from runtime-owned buffers and are invalidated by the next process call or <span class="tt"><a class="el" href="#a265c439e8afcce2da4e5ffb8042e6989">clear_requests()</a></span>.</p>
+<p>Bind one runtime to one world. Cache fingerprints describe world content, not object identity, so sharing a runtime between worlds with matching content-version counters can serve stale routes. Results and their <span class="tt"><a class="el" href="classtess_1_1PathView.html">PathView</a></span> data are borrowed from runtime-owned buffers and are invalidated by the next process call or <span class="tt"><a class="el" href="#a265c439e8afcce2da4e5ffb8042e6989">clear_requests()</a></span>. A <span class="tt">reserve_*()</span> call that grows those buffers also invalidates spans and results obtained earlier; the published batch itself stays valid and can be fetched again.</p>
 <p>Submission and processing may allocate unless the matching <span class="tt">reserve_*()</span> methods have provisioned sufficient capacity. The runtime is not internally synchronized; confine it to one thread or externally synchronize every use. Its caches retain process-local class/provider identities; do not share a runtime across a dynamic-library boundary. </p>
 </div><a name="doc-func-members" id="doc-func-members"></a><h2 id="header-doc-func-members" class="groupheader">Member Function Documentation</h2>
 <a id="a5df07db63e5bd0ce11ed10bdf2539377" name="a5df07db63e5bd0ce11ed10bdf2539377"></a>
@@ -348,7 +348,7 @@ template&lt;typename <a class="el" href="classtess_1_1World.html">World</a>, typ
 </table>
 </div><div class="memdoc">
 <p>Processes all submitted requests with cached unit-cost A*.</p>
-<p>An optional graph enables a topology precheck. A graph built for another movement class degrades to no pruning rather than rejecting a valid path. The runtime binds its unit caches to <span class="tt">ClassOrTag</span>; changing class clears those caches. The returned span and every result path are borrowed and are invalidated by the next process or clear operation. Processing may allocate unless all relevant runtime and cache capacities were reserved. </p>
+<p>An optional graph enables a topology precheck. A graph built for another movement class degrades to no pruning rather than rejecting a valid path. The runtime binds its unit caches to <span class="tt">ClassOrTag</span>; changing class clears those caches. The returned span and every result path are borrowed and are invalidated by the next process or clear operation, or by a growing reserve as the class comment describes. Processing may allocate unless all relevant runtime and cache capacities were reserved. </p>
 
 </div>
 </div>
@@ -453,7 +453,7 @@ template&lt;typename <a class="el" href="classtess_1_1World.html">World</a>, typ
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Borrows submitted requests until the next submission or clear operation. </p>
+<p>Borrows submitted requests until the next submission, clear operation, or growing <span class="tt"><a class="el" href="#a59b51c752fb6443d04b89e4baa142d2e">reserve_requests()</a></span>. </p>
 
 </div>
 </div>
@@ -479,7 +479,7 @@ template&lt;typename <a class="el" href="classtess_1_1World.html">World</a>, typ
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Reserves result and cache path-node storage. </p>
+<p>Reserves result and cache path-node storage. Growth moves the published paths: results fetched afterwards view the new storage, while a <span class="tt"><a class="el" href="structtess_1_1PathResult.html">PathResult</a></span> copied earlier must be fetched again. </p>
 
 </div>
 </div>
@@ -531,7 +531,7 @@ template&lt;typename <a class="el" href="classtess_1_1World.html">World</a>, typ
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Reserves request/result batch storage to reduce later allocations. </p>
+<p>Reserves request/result batch storage to reduce later allocations. Growth invalidates spans borrowed from <span class="tt"><a class="el" href="#aa1554eaffb207f15facf3ba363c3ee2f">requests()</a></span> and <span class="tt"><a class="el" href="#a428ac795c2b8b3c72064a534815e67fe">results()</a></span>. </p>
 
 </div>
 </div>
@@ -742,7 +742,7 @@ template&lt;typename <a class="el" href="classtess_1_1World.html">World</a>, typ
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Borrows the current result array until the next process or clear operation. </p>
+<p>Borrows the current result array until the next process or clear operation, or a growing <span class="tt"><a class="el" href="#a59b51c752fb6443d04b89e4baa142d2e">reserve_requests()</a></span>. </p>
 
 </div>
 </div>

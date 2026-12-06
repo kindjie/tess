@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://tess.owx.dev/architecture/topology/">
       
       
-        <link rel="prev" href="../path/">
+        <link rel="prev" href="../navigation/">
       
       
         <link rel="next" href="../spatial-coordination/">
@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1134,6 +1134,8 @@
       
         
       
+        
+      
     
     
     
@@ -1457,7 +1459,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1486,6 +1488,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -2052,6 +2082,8 @@
       
         
       
+        
+      
     
     
     
@@ -2140,6 +2172,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2761,15 +2821,15 @@ six-axis face adjacency (stairs, ladders, and similar special movement).
 <code>build_region_graph</code> and <code>update_region_graph</code> take an optional trailing
 provider (default <code>AdjacentTransitions</code>, which contributes nothing and is
 byte-identical to the providerless build). The builders enumerate a provider
-once per chunk (<code>for_each_transition(world, chunk, sink)</code>, <code>from</code> inside the
+by chunk (<code>for_each_transition(world, chunk, sink)</code>, <code>from</code> inside the
 chunk) and append one directed <code>RegionPortal</code> per transition whose endpoints
 both resolve to labeled regions — so provider edges are automatically
 per-class, and a bidirectional passage emits each direction from its own
-chunk. The landing tile must lie in the same chunk or a regular-step neighbor
-chunk (asserted in debug builds): that means six face neighbors for orthogonal
-lattices and also the two diagonal chunk seams for axial hexes. Incremental
-updates re-derive portals over that same neighborhood, so a longer-range
-transition would survive, stale, past an edit to its landing chunk. The
+chunk. The landing tile must lie inside the world, in the same chunk or in
+a regular-step neighbor chunk. This includes the orthogonal faces and the
+two diagonal chunk seams for axial hexes. Graph builders silently drop
+transitions with a misowned source or an out-of-range landing in every
+build. Incremental updates re-derive portals over that same neighborhood. The
 provider type, live stateful object identity, and revision are stamped like the
 <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> (<code>matches_provider</code>). Empty providers use a null instance and
 revision zero. A stateful provider must remain at an address-stable location while the
@@ -2778,9 +2838,9 @@ graph can be reused, expose
 whenever its emitted edge set can change; <code>update_region_graph</code> falls back to
 a full rebuild when any provider stamp changes. Clear the graph before ending
 the provider's lifetime so placement-new address reuse cannot recreate the
-same instance/revision stamp. On a sparse world, a provider transition landing
-in a non-resident
-chunk marks its origin region as reaching missing topology, so reachability
+same instance/revision stamp. On a sparse world, an eligible provider
+transition landing in a non-resident chunk marks its origin region as
+reaching missing topology, so reachability
 degrades to <code>Indeterminate</code> rather than a wrong <code>Unreachable</code>; that
 reaches-missing pass re-enumerates every resident chunk's provider
 transitions after each build or incremental update (index flags are
@@ -2790,7 +2850,11 @@ update cost regardless of the dirty-set size.</p>
 <code>ForwardTransitionProviderFor&lt;P, World&gt;</code> and allocation-free
 <code>for_each_forward(world, origin, sink)</code> enumeration. Reverse fields require
 <code>ReverseTransitionProviderFor&lt;P, World&gt;</code> and
-<code>for_each_reverse(world, target, sink)</code>. The resolved reverse model checks that
+<code>for_each_reverse(world, target, sink)</code>. The chunk-neighborhood rule is
+enforced by graph construction. A provider that violates it can get
+<code>Unreachable</code> from the region graph and <code>precheck_path</code> even when tile
+search can use the edge through per-coordinate enumeration. The resolved
+reverse model checks that
 the forward destination <code>target</code> is resident and passable before enumerating
 its predecessors, so direct external use has the same legality as forward
 enumeration instead of relying on a field builder's seed/frontier invariant.
@@ -2835,7 +2899,8 @@ until an algorithm consumes them; custom models therefore stay on conservative
 paths instead of depending on speculative traits.</p>
 <p>This slice does not implement a dirty rebuild queue. The portal graph stores directed
 portals only; incremental updates require the caller to supply the dirty
-chunk set, and provider transitions must stay within face-neighbor range.</p>
+chunk set, and provider transitions must stay within regular-step neighbor
+range.</p>
 <h3 id="field-edits-do-not-make-a-graph-stale">Field edits do not make a graph stale</h3>
 <p>Freshness compares recorded chunk topology versions, residency generations,
 the shape, and the class and provider stamps. <strong>A raw field write advances
@@ -2909,7 +2974,7 @@ cost on the hot write path.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../path/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Pathfinding">
+          <a href="../navigation/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Composable navigation">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -2919,7 +2984,7 @@ cost on the hot write path.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Pathfinding
+                Composable navigation
               </div>
             </div>
           </a>
@@ -2973,7 +3038,7 @@ cost on the hot write path.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -3029,7 +3094,7 @@ cost on the hot write path.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

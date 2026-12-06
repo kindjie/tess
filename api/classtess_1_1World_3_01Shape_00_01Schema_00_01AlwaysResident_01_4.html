@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.0.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.1.0</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -759,7 +759,9 @@ template&lt;typename <a class="el" href="structtess_1_1Shape.html">Shape</a>, ty
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Returns mutable metadata by key. </p><dl class="section pre"><dt>Precondition</dt><dd><span class="tt">key</span> is inside the world; debug builds assert this precondition. </dd></dl>
+<p>Returns mutable metadata by key.</p>
+<p>Only <span class="tt">entity_count</span> is caller-owned. <span class="tt">content_version</span> and <span class="tt">topology_version</span> are library-owned freshness authorities that the world advances through its <span class="tt">mark_*</span> functions. Distance-field products and route caches compare a retained <span class="tt">content_version</span> stamp by equality, and movement commit can compare either version. Never assign either member, and never assign a whole saved <span class="tt"><a class="el" href="structtess_1_1ChunkMeta.html">ChunkMeta</a></span> back: restoring an older version can make stale cached data validate as fresh when it matches the stamp a consumer retained. Write <span class="tt">meta(key).entity_count</span> alone instead.</p>
+<dl class="section pre"><dt>Precondition</dt><dd><span class="tt">key</span> is inside the world; debug builds assert this precondition. </dd></dl>
 
 </div>
 </div>

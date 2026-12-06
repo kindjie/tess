@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -972,6 +972,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sparse-worlds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse worlds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#learn-and-specify" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1179,6 +1190,8 @@
       
         
           
+        
+      
         
       
         
@@ -1537,7 +1550,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1566,6 +1579,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1952,6 +1993,8 @@
       
         
       
+        
+      
     
     
     
@@ -2040,6 +2083,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2221,6 +2292,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sparse-worlds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse worlds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#learn-and-specify" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2254,8 +2336,14 @@
 <h1 id="writes">Writes</h1>
 <p><strong>The decision:</strong> does anything downstream need to <em>react</em> to this edit?
 The litmus test: if a topology rebuild, a replanner, or a renderer must
-notice the edit, queue it — dirty metadata only exists on the queued
-path. When unsure during simulation, queue.</p>
+notice the edit, queue it — queued execution records dirty metadata for
+you, while a direct write records none unless you call the world's
+<code>mark_dirty</code> yourself. When unsure during simulation, queue.</p>
+<p>Queued operations require an <code>AlwaysResidentWorld</code>. A
+<code>SparseResidentWorld</code> edits during simulation with direct writes instead; see
+<a href="#sparse-worlds">Sparse worlds</a> below, and the
+<a href="../residency/#dense-only-subsystems">residency guide</a> for the other
+dense-only subsystems.</p>
 <h2 id="branches">Branches</h2>
 <table>
 <thead>
@@ -2267,14 +2355,19 @@ path. When unsure during simulation, queue.</p>
 </thead>
 <tbody>
 <tr>
-<td>Direct field writes</td>
+<td>Direct field writes (dense)</td>
 <td>setup, loading, tests, tools — nothing consumes dirty state</td>
 <td>keeping these writes out of the simulation loop</td>
 </tr>
 <tr>
-<td>Queued operations</td>
+<td>Queued operations (dense)</td>
 <td>sim-time edits; dirty masks drive topology, replanning, or render deltas; parallel execution may ever matter</td>
 <td>declaring a domain, touched fields, dirty mask, and <code>WritePolicy</code> per operation</td>
+</tr>
+<tr>
+<td>Direct writes with explicit marking (sparse)</td>
+<td>any edit to a <code>SparseResidentWorld</code>, including during simulation</td>
+<td>materializing the chunk, marking the edit, and reporting its dirty bits to the schedule yourself</td>
 </tr>
 </tbody>
 </table>
@@ -2289,6 +2382,54 @@ both.</p>
 </code></pre></div>
 <!-- /tess-snippet -->
 
+<h2 id="sparse-worlds">Sparse worlds</h2>
+<p><code>field()</code> requires a resident chunk, so materialize it with
+<code>ensure_resident</code> first; when the world is at capacity this evicts the
+least-recently-used chunk. Then write, and mark the edit with
+<code>mark_topology_dirty</code> (passability) or <code>mark_dirty</code> (other consumers).
+World dirty bits do not wake the schedule: return them in the task's
+<code>ScheduleTaskResult</code>, or pass them to <code>Schedule::notify_dirty</code> from the frame
+owner thread, so <code>OnDirty</code> tasks run.</p>
+<!-- tess-snippet: sparse-edit-task source=examples/sparse_stream.cc -->
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="w"> </span><span class="n">wall</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">tess</span><span class="o">::</span><span class="n">Coord3</span><span class="p">{</span><span class="mi">40</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">};</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="w"> </span><span class="n">key</span><span class="w"> </span><span class="o">=</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="n">tess</span><span class="o">::</span><span class="n">chunk_key</span><span class="o">&lt;</span><span class="n">StreamShape</span><span class="o">&gt;</span><span class="p">(</span><span class="n">tess</span><span class="o">::</span><span class="n">chunk_coord</span><span class="o">&lt;</span><span class="n">StreamShape</span><span class="o">&gt;</span><span class="p">(</span><span class="n">wall</span><span class="p">));</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">world</span><span class="o">-&gt;</span><span class="n">ensure_resident</span><span class="p">(</span><span class="n">key</span><span class="p">);</span><span class="w">  </span><span class="c1">// field() requires a resident chunk.</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">world</span><span class="o">-&gt;</span><span class="n">field</span><span class="o">&lt;</span><span class="n">PassableTag</span><span class="o">&gt;</span><span class="p">(</span><span class="n">wall</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">world</span><span class="o">-&gt;</span><span class="n">mark_topology_dirty</span><span class="p">(</span><span class="n">key</span><span class="p">,</span><span class="w"> </span><span class="n">kTerrainDirty</span><span class="p">,</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">                           </span><span class="n">tess</span><span class="o">::</span><span class="n">Box3</span><span class="p">{</span><span class="n">wall</span><span class="p">,</span><span class="w"> </span><span class="n">tess</span><span class="o">::</span><span class="n">Extent3</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">}});</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="o">*</span><span class="n">edited</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">key</span><span class="p">;</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="c1">// World dirty bits do not wake the schedule; the task result does.</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="k">return</span><span class="w"> </span><span class="p">{.</span><span class="n">dirty_mask</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">kTerrainDirty</span><span class="p">};</span>
+</code></pre></div>
+<!-- /tess-snippet -->
+
+<p>A sparse world's region graph is a <code>SparseRegionGraph</code>, frozen to the
+resident set it was built from. Update it with the edited chunks from the
+<code>OnDirty</code> task:</p>
+<!-- tess-snippet: sparse-edit-topology source=examples/sparse_stream.cc -->
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">tess</span><span class="o">::</span><span class="n">LocalTopologyScratch</span><span class="w"> </span><span class="n">scratch</span><span class="p">;</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">const</span><span class="w"> </span><span class="n">tess</span><span class="o">::</span><span class="n">ChunkKey</span><span class="w"> </span><span class="n">dirty</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="o">*</span><span class="n">edited</span><span class="p">};</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">tess</span><span class="o">::</span><span class="n">update_region_graph</span><span class="o">&lt;</span><span class="n">StreamWorld</span><span class="p">,</span><span class="w"> </span><span class="n">PassableTag</span><span class="o">&gt;</span><span class="p">(</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">    </span><span class="o">*</span><span class="n">world</span><span class="p">,</span><span class="w"> </span><span class="n">scratch</span><span class="p">,</span><span class="w"> </span><span class="o">*</span><span class="n">graph</span><span class="p">,</span><span class="w"> </span><span class="n">dirty</span><span class="p">);</span>
+</code></pre></div>
+<!-- /tess-snippet -->
+
+<p>Materializing or evicting a chunk also stales the graph, without setting any
+dirty bit. Call <code>update_region_graph</code> after residency changes too; it detects
+them and rebuilds from the current resident set:</p>
+<!-- tess-snippet: sparse-residency-change source=examples/sparse_stream.cc -->
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1">// A residency change also stales the graph. update_region_graph detects it</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1">// and rebuilds from the resident set, so call it after streaming too.</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">world</span><span class="p">.</span><span class="n">evict</span><span class="p">(</span><span class="n">tess</span><span class="o">::</span><span class="n">ChunkKey</span><span class="p">{</span><span class="mi">2</span><span class="p">});</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="k">const</span><span class="w"> </span><span class="k">auto</span><span class="w"> </span><span class="n">stale</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">!</span><span class="n">tess</span><span class="o">::</span><span class="n">is_region_graph_fresh</span><span class="p">(</span><span class="n">world</span><span class="p">,</span><span class="w"> </span><span class="n">graph</span><span class="p">);</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">tess</span><span class="o">::</span><span class="n">update_region_graph</span><span class="o">&lt;</span><span class="n">StreamWorld</span><span class="p">,</span><span class="w"> </span><span class="n">PassableTag</span><span class="o">&gt;</span><span class="p">(</span><span class="n">world</span><span class="p">,</span><span class="w"> </span><span class="n">scratch</span><span class="p">,</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">                                                          </span><span class="n">graph</span><span class="p">,</span><span class="w"> </span><span class="p">{});</span>
+</code></pre></div>
+<!-- /tess-snippet -->
+
+<p><code>examples/sparse_stream.cc</code> runs these steps inside a schedule and checks
+that the precheck sees the new wall.</p>
 <h2 id="learn-and-specify">Learn and specify</h2>
 <ul>
 <li>Teach: <a href="../../getting-started/">getting-started §4</a>, rung 4;
@@ -2399,7 +2540,7 @@ both.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -2455,7 +2596,7 @@ both.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 

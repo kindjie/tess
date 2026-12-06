@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/tess-symbol.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1217,6 +1217,8 @@
       
         
       
+        
+      
     
     
     
@@ -1537,7 +1539,7 @@
   <span class="md-ellipsis">
     
   
-    Maintenance experiments
+    Maintenance scheduling
   
 
     
@@ -1566,6 +1568,34 @@
     
   
     Pathfinding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable navigation
   
 
     
@@ -1952,6 +1982,8 @@
       
         
       
+        
+      
     
     
     
@@ -2040,6 +2072,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.1
   
 
     
@@ -2289,21 +2349,29 @@ missed frames detectable and recovery explicit rather than silent.</p>
 
 <p>The frame <strong>borrows</strong> the collector's storage; it does not own it. Its
 spans stay valid until the next <code>publish()</code> or <code>reserve()</code> on that
-collector — apply the frame, or copy what you need out of it, before
-publishing again. Its <code>header</code> is a value and outlives all of that, which
-is why version and gap checks are safe to keep.</p>
+collector, or until the collector is moved or destroyed — apply the
+frame, or copy what you need out of it, before publishing again. Its
+<code>header</code> is a value and outlives all of that, which is why version and
+gap checks are safe to keep.</p>
 <p>A <code>DeltaCollector</code> is also not copyable, and a moved-from one behaves as
 if cleared: its next frame is truncated so your consumer resyncs rather
 than silently accepting an empty one. Reuse it by assigning a fresh
 collector, or by <code>clear()</code> and a baseline.</p>
+<p>When a baseline supersedes pending tile deltas, each baseline chunk record
+carries the combined mask of the baseline and the pending collections.</p>
 <p>That matters most for the branch this page recommends. "Different
 cadence, thread, or process" describes the <em>consumer</em>, not the frame: a
 <code>DeltaCollector</code> is externally synchronized like every other tess
 scratch, so what crosses a thread or socket is applied shadow state or a
 copy of the records — never the <code>DeltaFrame</code> itself, whose spans point
-into memory the simulation thread is about to refill. Holding a frame
-across a publish reads records that are being overwritten, and because
-that storage stays live and owned throughout, no sanitizer will flag it.</p>
+into memory the simulation thread is about to refill. The frame itself
+checks for this: after a publish, reserve, move, or destruction of its
+collector, the record accessors (<code>chunks()</code>, <code>tiles()</code>, <code>entities()</code>,
+<code>overlays()</code>, <code>overlay_nodes()</code>) and <code>empty()</code> print a message and abort
+the process, in every build; <code>header</code> stays readable while the frame object
+lives. Tess performs no generation check on a span you already extracted
+(<code>frame.tiles()</code> and the like) and kept past the next publish: it reads
+records that are being cleared and refilled.</p>
 <h2 id="learn-and-specify">Learn and specify</h2>
 <ul>
 <li>Teach: <a href="../../getting-started/">getting-started §8</a>, rung 8;
@@ -2415,7 +2483,7 @@ that storage stays live and owned throughout, no sanitizer will flag it.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.tooltips", "navigation.footer", "navigation.indexes", "navigation.instant", "navigation.sections", "navigation.tabs", "navigation.top", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
   <script>
@@ -2471,7 +2539,7 @@ that storage stays live and owned throughout, no sanitizer will flag it.</p>
     })();
   </script>
   
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
 
