@@ -1,19 +1,19 @@
 [
   {
-    "version": "1.0",
-    "title": "1.0.0",
-    "aliases": [
-      "latest"
-    ]
-  },
-  {
     "version": "main",
     "title": "main (unreleased)",
     "aliases": []
   },
   {
-    "version": "0.13",
-    "title": "0.13",
+    "version": "1.1",
+    "title": "1.1.0",
+    "aliases": [
+      "latest"
+    ]
+  },
+  {
+    "version": "1.0",
+    "title": "1.0.0",
     "aliases": []
   },
   {
@@ -23,5 +23,10 @@
     "properties": {
       "hidden": true
     }
+  },
+  {
+    "version": "0.13",
+    "title": "0.13",
+    "aliases": []
   }
 ]
