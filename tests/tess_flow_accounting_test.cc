@@ -151,6 +151,26 @@ TEST(TessAsyncFlow, ClearDropsPendingWorkAfterAdmission) {
   EXPECT_TRUE(accounting.counters.retention_identity_holds());
 }
 
+// The destructor never calls the accountant, so a queue may outlive it.
+// The price is that work still pending at destruction stays outstanding:
+// clear() is the call that counts it dropped.
+TEST(TessAsyncFlow, DestroyingQueueLeavesPendingWorkOutstanding) {
+  FlowAccounting accounting;
+  auto pending_work = step_pending;
+  {
+    tess::ResumableWorkQueue<int> queue;
+    queue.set_flow_accounting(&accounting);
+    queue.observe_flow_tick(2);
+    (void)queue.submit(nullptr, pending_work);
+    queue.observe_flow_tick(5);
+    ASSERT_EQ(accounting.counters.outstanding_current, 1u);
+  }
+  EXPECT_EQ(accounting.counters.completed, 0u);
+  EXPECT_EQ(accounting.counters.dropped_after_admission, 0u);
+  EXPECT_EQ(accounting.counters.outstanding_current, 1u);
+  EXPECT_TRUE(accounting.counters.retention_identity_holds());
+}
+
 TEST(TessAsyncFlow, OldestAgeTracksTheEarliestPendingSubmission) {
   tess::ResumableWorkQueue<int> queue;
   FlowAccounting accounting;

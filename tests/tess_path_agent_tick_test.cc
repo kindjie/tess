@@ -974,6 +974,30 @@ TEST(TessPathAgentTick, UnreservedSingleReplanRequestDrainsSafely) {
   EXPECT_TRUE(queue.empty());
 }
 
+// The largest index is what a caller holding a "no agent" sentinel passes.
+// Growing the membership flags to `index + 1` wraps to zero for it, which
+// used to empty the flags and then index them out of bounds.
+TEST(TessPathAgentTick, ReplanQueueRefusesTheLargestIndexWithoutMutation) {
+  constexpr auto largest = std::numeric_limits<std::size_t>::max();
+  tess::PathAgentState agent{};
+  agent.has_goal = true;
+  agent.phase = tess::PathAgentPhase::Following;
+  tess::PathAgentReplanQueue queue;
+  ASSERT_TRUE(queue.request(0, agent));
+
+  EXPECT_FALSE(queue.request(largest, agent));
+
+  EXPECT_FALSE(queue.contains(largest));
+  EXPECT_TRUE(queue.contains(0));
+  EXPECT_EQ(queue.pending(), 1u);
+  ASSERT_EQ(queue.front(), 0u);
+  EXPECT_FALSE(queue.request(0, agent));
+  queue.clear();
+  EXPECT_TRUE(queue.empty());
+  EXPECT_FALSE(queue.contains(0));
+  EXPECT_TRUE(queue.request(0, agent));
+}
+
 TEST(TessPathAgentTick, ReplanQueueBoundsExactPlanningAcrossTicks) {
   World world;
   fill_world(world);

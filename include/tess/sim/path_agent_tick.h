@@ -340,6 +340,13 @@ class PathAgentReplanQueue {
       return false;
     }
     if (queued_.size() <= index) {
+      // `index + 1` wraps to zero for the largest index, which would empty
+      // the flags and then index them out of bounds. No agent span can hold
+      // that index, so it is refused like any other request that cannot
+      // queue. The check sits on the growth path only.
+      if (index == std::numeric_limits<std::size_t>::max()) {
+        return false;
+      }
       queued_.resize(index + 1U, 0);
     }
     if (queued_[index] != 0) {

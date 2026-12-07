@@ -408,6 +408,50 @@ TEST(TessPathCache, PortalSegmentCacheCheckedStoreCompletesNormalAndNoStore) {
   EXPECT_EQ(cache.size(), 0u);
 }
 
+// A search result never leaves the shape, so only a hand-built path gets
+// here. The first path's last tile is one past the 8x8 world on x and
+// computes a chunk key a real chunk also has, so before the refusal it was
+// stored without any fault. The far tile computes a key no chunk has, which
+// a dense world's metadata accessor bounds checks only in assert-enabled
+// builds.
+TEST(TessPathCache, PortalSegmentCacheRefusesPathOutsideTheWorldShape) {
+  constexpr auto valid_nodes = std::array{
+      tess::Coord3{0, 0, 0},
+      tess::Coord3{1, 0, 0},
+  };
+  constexpr auto valid_request =
+      tess::PathRequest{valid_nodes.front(), valid_nodes.back()};
+  constexpr auto outside_paths = std::array{
+      std::array{tess::Coord3{6, 0, 0}, tess::Coord3{7, 0, 0},
+                 tess::Coord3{8, 0, 0}},
+      std::array{tess::Coord3{0, 1, 0}, tess::Coord3{-1, 1, 0},
+                 tess::Coord3{0, 2, 0}},
+      std::array{tess::Coord3{1000000, 3, 0}, tess::Coord3{1, 3, 0},
+                 tess::Coord3{2, 3, 0}},
+  };
+  tess::AlwaysResidentWorld<TopDown2D, Schema> world;
+  tess::WeightedPortalSegmentCache cache;
+  auto class_cache = cache.for_class<PortalClass>();
+  ASSERT_EQ(class_cache.store_checked(world, valid_request,
+                                      found_path_result(valid_nodes)),
+            tess::PortalSegmentStoreStatus::Completed);
+  const auto before = cache.stats();
+
+  for (const auto& nodes : outside_paths) {
+    const auto request = tess::PathRequest{nodes.front(), nodes.back()};
+    EXPECT_EQ(
+        class_cache.store_checked(world, request, found_path_result(nodes)),
+        tess::PortalSegmentStoreStatus::Completed);
+    class_cache.store(world, request, found_path_result(nodes));
+    expect_portal_stats_eq(cache.stats(), before);
+    std::vector<tess::Coord3> out;
+    EXPECT_FALSE(class_cache.lookup_append(world, request, out).found);
+    EXPECT_TRUE(out.empty());
+  }
+
+  expect_segment(class_cache, world, valid_request, valid_nodes);
+}
+
 TEST(TessPathCache, PortalSegmentCacheCheckedStorePreservesStateAtCapacity) {
   constexpr auto original_nodes = std::array{
       tess::Coord3{0, 0, 0},

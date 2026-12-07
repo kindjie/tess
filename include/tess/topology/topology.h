@@ -362,6 +362,18 @@ template <typename Shape>
 [[nodiscard]] bool provider_transition_is_local(Coord3 from, Coord3 to,
                                                 ChunkKey chunk) noexcept;
 
+// Narrows a region or portal count to the graph's 32-bit index type. A
+// count that does not fit stops the process: wrapped, it would size the
+// index arrays below the indices stored in them. Every index is below its
+// count, so `invalid_region_index` stays free as the sentinel.
+[[nodiscard]] inline auto region_graph_index_count(std::uint64_t count) noexcept
+    -> std::uint32_t {
+  if (count > std::numeric_limits<std::uint32_t>::max()) {
+    fail_fast("region graph exceeds its 32-bit index space");
+  }
+  return static_cast<std::uint32_t>(count);
+}
+
 }  // namespace detail
 
 /**
@@ -561,11 +573,17 @@ class RegionGraphT {
   // traversal remains deterministic.
   void rebuild_region_index() {
     region_offsets_.assign(local_topologies_.size() + 1, 0);
+    // The running total is 64-bit and checked once after the loop, before
+    // anything reads the offsets, so the loop itself carries no check. The
+    // portal count is held to the same bound because the adjacency arrays
+    // store portal counts and portal indices in 32 bits too.
+    auto total_regions = std::uint64_t{0};
     for (std::size_t i = 0; i < local_topologies_.size(); ++i) {
-      region_offsets_[i + 1] =
-          region_offsets_[i] +
-          static_cast<std::uint32_t>(local_topologies_[i].regions().size());
+      total_regions += local_topologies_[i].regions().size();
+      region_offsets_[i + 1] = static_cast<std::uint32_t>(total_regions);
     }
+    (void)detail::region_graph_index_count(total_regions);
+    (void)detail::region_graph_index_count(portals_.size());
 
     adjacency_starts_.assign(static_cast<std::size_t>(region_count()) + 1, 0);
     for (const auto& portal : portals_) {

@@ -498,6 +498,117 @@ TEST(TessAutoExec, ThrowingKernelCannotLeakOldCompletionsIntoNextRun) {
   EXPECT_FALSE(drained.storage_failed);
 }
 
+constexpr auto DirtyNeverStarted = tess::DirtyMask{1u << 2u};
+
+struct DirtyProbe {
+  std::size_t fires = 0;
+  tess::DirtyMask last_pending{};
+
+  auto operator()(const tess::ScheduleTaskContext& context)
+      -> tess::ScheduleTaskResult {
+    ++fires;
+    last_pending = context.pending_dirty;
+    return {};
+  }
+};
+
+// Three phases. Two writes to one chunk cannot share a phase, and they
+// name different fields so that planning accepts both: the terrain write to
+// chunk 0; the cost write to chunk 0 with the terrain write to chunk 1; the
+// cost write to chunk 1. `ThrowOnThirdKernel` therefore throws in phase two,
+// after phase one completed and before phase three started.
+void enqueue_three_phase_frame(tess::OperationBatch& ops) {
+  constexpr auto terrain_field = std::uint32_t{1u << 0u};
+  constexpr auto cost_field = std::uint32_t{1u << 1u};
+  const auto write = [&](std::uint64_t chunk, std::uint32_t field,
+                         tess::DirtyMask dirty) {
+    (void)ops.update_field(
+        tess::DomainDesc::explicit_chunks(
+            std::vector<tess::ChunkKey>{tess::ChunkKey{chunk}}),
+        tess::FieldAccessDesc{0, field, dirty},
+        tess::WritePolicy::UniquePerChunk);
+  };
+  write(0, terrain_field, DirtyTerrain);
+  write(0, cost_field, DirtyCost);
+  write(1, terrain_field, DirtyTerrain);
+  write(1, cost_field, DirtyNeverStarted);
+}
+
+// A kernel exception ends the tick before the task can return its dirty
+// mask, so OnDirty tasks were never told about writes that had landed. The
+// task keeps the mask of every phase that started and returns it from its
+// next run.
+TEST(TessAutoExec, ThrowingKernelReportsStartedDirtyOnTheNextIdleRun) {
+  using ThrowTask = tess::AutoExecTask<World, tess::WritePolicy::UniquePerChunk,
+                                       Ack, ThrowOnThirdKernel>;
+  World world;
+  tess::OperationBatch ops;
+  ThrowTask task{world, ops, ThrowOnThirdKernel{}};
+  DirtyProbe terrain_probe;
+  DirtyProbe never_started_probe;
+  tess::Schedule schedule;
+  (void)schedule.add_task(
+      {"ops", tess::SimPhase::PreUpdate, tess::Cadence::every_tick()}, task);
+  (void)schedule.add_task({"terrain", tess::SimPhase::Topology,
+                           tess::Cadence::on_dirty(DirtyTerrain)},
+                          terrain_probe);
+  (void)schedule.add_task({"never", tess::SimPhase::Topology,
+                           tess::Cadence::on_dirty(DirtyNeverStarted)},
+                          never_started_probe);
+  schedule.seal();
+
+  tess::SimClock clock;
+  enqueue_three_phase_frame(ops);
+  EXPECT_THROW((void)schedule.run_tick(clock), std::runtime_error);
+  EXPECT_EQ(task.last_run().planned_ops, 4u);
+  EXPECT_EQ(task.last_run().phases, 3u);
+  EXPECT_EQ(terrain_probe.fires, 0u);
+  // The writes the schedule was not told about did land.
+  EXPECT_EQ(world.dirty_mask(tess::ChunkKey{0}), DirtyTerrain | DirtyCost);
+  EXPECT_EQ(world.dirty_mask(tess::ChunkKey{1}), DirtyTerrain);
+
+  ops.clear();
+  const auto next = schedule.run_tick(clock);
+  EXPECT_EQ(task.last_run().status, tess::AutoExecStatus::Idle);
+  EXPECT_EQ(next.dirty_mask_produced, DirtyTerrain | DirtyCost);
+  EXPECT_EQ(terrain_probe.fires, 1u);
+  EXPECT_EQ(terrain_probe.last_pending, DirtyTerrain);
+  EXPECT_EQ(never_started_probe.fires, 0u);
+
+  // Reported once: a further idle run produces nothing.
+  const auto idle = schedule.run_tick(clock);
+  EXPECT_EQ(idle.dirty_mask_produced, tess::DirtyMask{});
+  EXPECT_EQ(terrain_probe.fires, 1u);
+}
+
+TEST(TessAutoExec, ThrowingKernelDirtyJoinsTheNextExecutedFrame) {
+  using ThrowTask = tess::AutoExecTask<World, tess::WritePolicy::UniquePerChunk,
+                                       Ack, ThrowOnThirdKernel>;
+  World world;
+  tess::OperationBatch ops;
+  ThrowTask task{world, ops, ThrowOnThirdKernel{}};
+  tess::Schedule schedule;
+  (void)schedule.add_task(
+      {"ops", tess::SimPhase::PreUpdate, tess::Cadence::every_tick()}, task);
+  schedule.seal();
+
+  tess::SimClock clock;
+  enqueue_three_phase_frame(ops);
+  EXPECT_THROW((void)schedule.run_tick(clock), std::runtime_error);
+
+  ops.clear();
+  (void)ops.update_field(
+      tess::DomainDesc::explicit_chunks(
+          std::vector<tess::ChunkKey>{tess::ChunkKey{3}}),
+      tess::FieldAccessDesc{0, DirtyTerrain.value, DirtyNeverStarted},
+      tess::WritePolicy::UniquePerChunk);
+  const auto next = schedule.run_tick(clock);
+  EXPECT_EQ(task.last_run().status, tess::AutoExecStatus::Executed);
+  EXPECT_EQ(next.dirty_mask_produced,
+            DirtyTerrain | DirtyCost | DirtyNeverStarted);
+  EXPECT_EQ(schedule.run_tick(clock).dirty_mask_produced, tess::DirtyMask{});
+}
+
 TEST(TessAutoExec, PooledKernelExceptionIsRethrownAndClearsCompletions) {
   using ThrowTask = tess::AutoExecTask<World, tess::WritePolicy::UniquePerChunk,
                                        Ack, ThrowOnChunkKernel>;
