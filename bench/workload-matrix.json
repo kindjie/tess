@@ -1055,6 +1055,41 @@
       "note": "arg = pair count (headon) or agent count (chain)"
     },
     {
+      "family": "lab/joint_scattered_shuffled",
+      "pattern": "^lab/joint_scattered_shuffled_(1024x1024)(?:/(\\d+))?$",
+      "captures": {
+        "world_extent": 1,
+        "payload": 2
+      },
+      "defaults": {
+        "world_extent": "1024x1024",
+        "chunk_extent": "32x32",
+        "layout": "open",
+        "storage": "always_resident",
+        "executor_kind": "serial",
+        "worker_count": "1",
+        "payload": "shuffled scattered agents (arg = count)"
+      },
+      "note": "One agent per 4x4 cell in the populated region"
+    },
+    {
+      "family": "lab/joint_single_file_tail_first",
+      "pattern": "^lab/joint_single_file_tail_first_(32768x8)(?:/(\\d+))?$",
+      "captures": {
+        "world_extent": 1,
+        "payload": 2
+      },
+      "defaults": {
+        "world_extent": "32768x8",
+        "chunk_extent": "1024x8",
+        "layout": "open",
+        "storage": "always_resident",
+        "executor_kind": "serial",
+        "worker_count": "1",
+        "payload": "tail-first convoy (arg = agent count)"
+      }
+    },
+    {
       "family": "lab/pibt_headon",
       "pattern": "^lab/pibt_headon_denied_(128x128)(?:/(\\d+))?$",
       "captures": {

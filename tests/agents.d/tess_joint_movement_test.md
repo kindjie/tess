@@ -11,12 +11,16 @@
   marking covers both chunks, `max_steps` zero/multi-step semantics match the
   per-agent advance, outcomes are deterministic across identical runs, the
   warm pass allocates nothing after `JointMoveScratch::reserve`, each of the
-  eleven round buffers is unreachable through the type (each probe paired
+  round buffers is unreachable through the type (each probe paired
   with a public-member control, so a mistyped name cannot make a negative
   assertion unfalsifiable) while standard layout survives where
   `std::vector` has it, and the weighted joint tick driver resolves a
   one-wide corridor head-on under `Permit` while deliberately keeping the
   wedge under `Forbid`;
+- The long tail-first chain and converging rotation check allocation on the
+  first call after `reserve`. The warm-pass test covers scratch reuse.
+  The competing-waiter case puts the eventual winner after the vacating
+  agent in span order, so the other waiter has already missed that sweep.
 - The deadlock-cap case drives the tick driver, not the advance helper,
   because only the driver's prepare pass saturates `blocked_retries` at the
   budget. Its two-tile corridor leaves a swap as the only resolution; the

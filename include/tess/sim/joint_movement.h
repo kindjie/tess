@@ -30,9 +30,13 @@
 #include <tess/sim/path_agent_tick.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace tess {
@@ -90,6 +94,86 @@ namespace detail {
 
 struct JointMoveScratchAccess;
 
+// A round-local set of claimed tile keys. Callers make at most one
+// successful claim per agent, so after reserve() the table stays at most
+// half full: linear probing then gives expected constant-time insertion and
+// never allocates. The table still grows if a caller exceeds that bound, so
+// probing always terminates.
+class JointClaimSet {
+ public:
+  void reserve(std::size_t agent_count) {
+    if (agent_count != 0) {
+      slots_.reserve(std::bit_ceil(agent_count * 2));
+    }
+  }
+
+  void reset(std::size_t agent_count) noexcept {
+    slot_count_ = std::bit_ceil(agent_count * 2);
+    slots_.clear();
+    size_ = 0;
+    has_empty_key_ = false;
+  }
+
+  [[nodiscard]] auto insert(std::uint64_t key) -> bool {
+    if (key == kEmpty) {
+      return !std::exchange(has_empty_key_, true);
+    }
+    // Denied swaps and blocked queues often make no claims at all.
+    if (slots_.empty()) {
+      slots_.resize(slot_count_, kEmpty);
+    }
+    auto slot = find_slot(slots_, key);
+    if (slots_[slot] == key) {
+      return false;
+    }
+    if ((size_ + 1) * 2 > slots_.size()) {
+      grow();
+      slot = find_slot(slots_, key);
+    }
+    slots_[slot] = key;
+    ++size_;
+    return true;
+  }
+
+ private:
+  static constexpr auto kEmpty = std::numeric_limits<std::uint64_t>::max();
+
+  static auto mix(std::uint64_t key) noexcept -> std::uint64_t {
+    // SplitMix64 finalizer spreads tile keys that share low bits.
+    key = (key ^ (key >> 30)) * std::uint64_t{0xbf58476d1ce4e5b9};
+    key = (key ^ (key >> 27)) * std::uint64_t{0x94d049bb133111eb};
+    return key ^ (key >> 31);
+  }
+
+  // The slot holding `key`, or the empty slot where it belongs. The table
+  // always has an empty slot, so the probe ends.
+  [[nodiscard]] static auto find_slot(const std::vector<std::uint64_t>& slots,
+                                      std::uint64_t key) noexcept
+      -> std::size_t {
+    const auto mask = slots.size() - 1;
+    auto slot = static_cast<std::size_t>(mix(key)) & mask;
+    while (slots[slot] != kEmpty && slots[slot] != key) {
+      slot = (slot + 1) & mask;
+    }
+    return slot;
+  }
+
+  void grow() {
+    auto larger = std::vector<std::uint64_t>(slots_.size() * 2, kEmpty);
+    for (const auto key : slots_) {
+      if (key != kEmpty) {
+        larger[find_slot(larger, key)] = key;
+      }
+    }
+    slots_.swap(larger);
+  }
+
+  std::vector<std::uint64_t> slots_;
+  std::size_t slot_count_ = 0;
+  std::size_t size_ = 0;
+  bool has_empty_key_ = false;
+};
+
 // The round buffers themselves. They were public members of
 // `JointMoveScratch` under a comment calling them an implementation detail,
 // which left the layout inside the 1.0 promise anyway: a consumer could size,
@@ -97,27 +181,29 @@ struct JointMoveScratchAccess;
 // pass would then do. They live here so the promise covers what the type is
 // for — reserving storage — and not how a round is bookkept.
 struct JointMoveScratchState {
-  std::vector<std::uint64_t> occupant_key;
-  std::vector<std::uint32_t> occupant_agent;
-  std::vector<std::uint64_t> claimed;
+  std::vector<std::pair<std::uint64_t, std::uint32_t>> occupants;
+  JointClaimSet claimed;
   std::vector<Coord3> desired;
   std::vector<std::uint8_t> state;
   std::vector<std::uint8_t> failure;
+  std::vector<std::uint32_t> first_waiter;
+  std::vector<std::uint32_t> next_waiter;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> ready;
   std::vector<std::uint32_t> cycle_walk;
-  std::vector<std::uint8_t> on_walk;
   std::vector<std::uint8_t> walked;
   std::vector<std::uint32_t> committed;
   std::vector<Coord3> committed_from;
 
   void reserve(std::size_t agent_count) {
-    occupant_key.reserve(agent_count);
-    occupant_agent.reserve(agent_count);
-    claimed.reserve(agent_count);
+    occupants.reserve(agent_count);
     desired.reserve(agent_count);
+    claimed.reserve(agent_count);
     state.reserve(agent_count);
     failure.reserve(agent_count);
+    first_waiter.reserve(agent_count);
+    next_waiter.reserve(agent_count);
+    ready.reserve(agent_count);
     cycle_walk.reserve(agent_count);
-    on_walk.reserve(agent_count);
     walked.reserve(agent_count);
     committed.reserve(agent_count);
     committed_from.reserve(agent_count);
@@ -172,27 +258,88 @@ enum class JointState : std::uint8_t {
   Failed,    // recorded a movement failure this round
 };
 
+enum class JointWalk : std::uint8_t { Unseen, OnWalk, Finished };
+
+template <typename Shape>
+void joint_index_occupants(JointMoveScratchState& scratch,
+                           std::span<const PathAgentState> agents) {
+  auto& occupants = scratch.occupants;
+  occupants.clear();
+  for (std::size_t i = 0; i < agents.size(); ++i) {
+    occupants.emplace_back(tile_key<Shape>(agents[i].position).value,
+                           static_cast<std::uint32_t>(i));
+  }
+  if (!std::is_sorted(occupants.begin(), occupants.end())) {
+    std::sort(occupants.begin(), occupants.end());
+  }
+}
+
 [[nodiscard]] inline auto joint_find_occupant(
     const JointMoveScratchState& scratch, std::uint64_t key) noexcept
     -> std::uint32_t {
-  const auto begin = scratch.occupant_key.begin();
-  const auto end = scratch.occupant_key.end();
-  const auto it = std::lower_bound(begin, end, key);
-  if (it == end || *it != key) {
+  const auto end = scratch.occupants.end();
+  const auto it = std::lower_bound(
+      scratch.occupants.begin(), end, key,
+      [](const auto& occupant, auto value) { return occupant.first < value; });
+  if (it == end || it->first != key) {
     return static_cast<std::uint32_t>(-1);
   }
-  return scratch.occupant_agent[static_cast<std::size_t>(it - begin)];
+  return it->second;
 }
 
-[[nodiscard]] inline auto joint_claim(JointMoveScratchState& scratch,
-                                      std::uint64_t key) -> bool {
-  const auto it =
-      std::lower_bound(scratch.claimed.begin(), scratch.claimed.end(), key);
-  if (it != scratch.claimed.end() && *it == key) {
-    return false;
+template <typename Shape>
+void joint_admit_chains(JointMoveScratchState& scratch, JointMoveStats& stats) {
+  constexpr auto none = std::numeric_limits<std::uint32_t>::max();
+  constexpr auto pending = static_cast<std::uint8_t>(JointState::Pending);
+  constexpr auto admitted = static_cast<std::uint8_t>(JointState::Admitted);
+  constexpr auto failed = static_cast<std::uint8_t>(JointState::Failed);
+  const auto n = scratch.state.size();
+  auto& ready = scratch.ready;
+  ready.clear();
+  scratch.first_waiter.assign(n, none);
+  scratch.next_waiter.resize(n);
+
+  for (std::size_t i = 0; i < n; ++i) {
+    if (scratch.state[i] != pending) {
+      continue;
+    }
+    const auto key = tile_key<Shape>(scratch.desired[i]).value;
+    const auto occupant = joint_find_occupant(scratch, key);
+    if (occupant == none) {
+      continue;  // external occupant, unable to vacate
+    }
+    const auto waiter = static_cast<std::uint32_t>(i);
+    if (scratch.state[occupant] == admitted) {
+      ready.emplace_back(0u, waiter);
+    } else {
+      scratch.next_waiter[i] = scratch.first_waiter[occupant];
+      scratch.first_waiter[occupant] = waiter;
+    }
   }
-  scratch.claimed.insert(it, key);
-  return true;
+
+  // Replay the old ascending sweeps with a min-heap of (sweep, span index).
+  // Only an admission can make a pending waiter eligible. If its turn has
+  // already passed in this sweep it first sees the vacancy in the next one.
+  const auto later = std::greater<>{};
+  std::make_heap(ready.begin(), ready.end(), later);
+  while (!ready.empty()) {
+    std::pop_heap(ready.begin(), ready.end(), later);
+    const auto [sweep, i] = ready.back();
+    ready.pop_back();
+    const auto key = tile_key<Shape>(scratch.desired[i]).value;
+    if (!scratch.claimed.insert(key)) {
+      scratch.state[i] = failed;
+      scratch.failure[i] = static_cast<std::uint8_t>(MovementStatus::Occupied);
+      continue;
+    }
+    scratch.state[i] = admitted;
+    ++stats.chained;
+    for (auto waiter = scratch.first_waiter[i]; waiter != none;
+         waiter = scratch.next_waiter[waiter]) {
+      ready.emplace_back(sweep + (waiter <= i ? 1u : 0u), waiter);
+      std::push_heap(ready.begin(), ready.end(), later);
+    }
+  }
 }
 
 }  // namespace detail
@@ -205,8 +352,8 @@ enum class JointState : std::uint8_t {
 //      the route, structural failures are terminal).
 //   2. Free destinations are claimed in span order; a destination two agents
 //      want goes to the earlier agent and the later one records `Occupied`.
-//   3. Fixpoint: a move whose destination is being vacated by an admitted
-//      mover is admitted. This drains queues in one tick.
+//   3. Drain chains by waking moves whose destinations are being vacated.
+//      Ready moves follow the order of repeated ascending span sweeps.
 //   4. The unresolved remainder is exactly the set of wants-cycles. Cycles of
 //      length >= 3 rotate; 2-cycles follow `SwapPolicy`; chains ending at an
 //      unadmitted or external occupant record `Occupied`. A cycle refills
@@ -239,41 +386,18 @@ auto advance_path_agents_with_joint_movement(
     scratch.state.assign(
         n, static_cast<std::uint8_t>(detail::JointState::Inactive));
     scratch.failure.assign(n, static_cast<std::uint8_t>(MovementStatus::Moved));
-    scratch.claimed.clear();
+    scratch.claimed.reset(n);
     scratch.committed.clear();
     scratch.committed_from.clear();
 
     // Position index over every agent, movers or not: an occupied destination
     // must distinguish "held by an agent in this batch" from "held by
     // something else", because only the former can be vacated this tick.
-    scratch.occupant_key.clear();
-    scratch.occupant_agent.clear();
-    for (std::size_t i = 0; i < n; ++i) {
-      scratch.occupant_key.push_back(tile_key<Shape>(agents[i].position).value);
-      scratch.occupant_agent.push_back(static_cast<std::uint32_t>(i));
-    }
-    // Sort both by key, keeping the pairing (indices sorted by key).
-    {
-      auto& keys = scratch.occupant_key;
-      auto& vals = scratch.occupant_agent;
-      // Insertion sort keeps this allocation-free; agent positions are
-      // pairwise distinct so keys are unique.
-      for (std::size_t i = 1; i < keys.size(); ++i) {
-        auto key = keys[i];
-        auto val = vals[i];
-        std::size_t j = i;
-        while (j > 0 && keys[j - 1] > key) {
-          keys[j] = keys[j - 1];
-          vals[j] = vals[j - 1];
-          --j;
-        }
-        keys[j] = key;
-        vals[j] = val;
-      }
-    }
+    detail::joint_index_occupants<Shape>(scratch, agents);
 
     // 1-2: validate and claim in span order.
     bool any_pending = false;
+    bool any_admitted = false;
     for (std::size_t i = 0; i < n; ++i) {
       auto& agent = agents[i];
       if (!agent.has_goal || agent.last_result != PathStatus::Found) {
@@ -290,9 +414,10 @@ auto advance_path_agents_with_joint_movement(
               world, MovementIntent{agent.position, to, {}});
       scratch.desired[i] = to;
       if (verdict.status == MovementStatus::Moved) {
-        if (detail::joint_claim(scratch, tile_key<Shape>(to).value)) {
+        if (scratch.claimed.insert(tile_key<Shape>(to).value)) {
           scratch.state[i] =
               static_cast<std::uint8_t>(detail::JointState::Admitted);
+          any_admitted = true;
         } else {
           scratch.state[i] =
               static_cast<std::uint8_t>(detail::JointState::Failed);
@@ -321,34 +446,9 @@ auto advance_path_agents_with_joint_movement(
       }
     }
 
-    // 3: chains — admit moves into tiles vacated by admitted movers.
-    bool changed = any_pending;
-    while (changed) {
-      changed = false;
-      for (std::size_t i = 0; i < n; ++i) {
-        if (scratch.state[i] !=
-            static_cast<std::uint8_t>(detail::JointState::Pending)) {
-          continue;
-        }
-        const auto key = tile_key<Shape>(scratch.desired[i]).value;
-        const auto occupant = detail::joint_find_occupant(scratch, key);
-        if (occupant == none ||
-            scratch.state[occupant] !=
-                static_cast<std::uint8_t>(detail::JointState::Admitted)) {
-          continue;
-        }
-        if (detail::joint_claim(scratch, key)) {
-          scratch.state[i] =
-              static_cast<std::uint8_t>(detail::JointState::Admitted);
-          ++stats.chained;
-        } else {
-          scratch.state[i] =
-              static_cast<std::uint8_t>(detail::JointState::Failed);
-          scratch.failure[i] =
-              static_cast<std::uint8_t>(MovementStatus::Occupied);
-        }
-        changed = true;
-      }
+    // 3: chains need both waiters and a seed vacancy.
+    if (any_pending && any_admitted) {
+      detail::joint_admit_chains<Shape>(scratch, stats);
     }
 
     // 4: the unresolved remainder is the wants-cycle set. A cycle is
@@ -356,28 +456,35 @@ auto advance_path_agents_with_joint_movement(
     // one can never free a tile for a trailing chain; every genuinely freed
     // tile traces back to a move into a free tile, which the fixpoint above
     // already drained. Chain members walked here therefore wait this tick.
-    scratch.walked.assign(n, 0);
+    using Walk = detail::JointWalk;
+    scratch.walked.assign(n, static_cast<std::uint8_t>(Walk::Unseen));
     for (std::size_t start = 0; start < n; ++start) {
       if (scratch.state[start] !=
               static_cast<std::uint8_t>(detail::JointState::Pending) ||
-          scratch.walked[start] != 0) {
+          scratch.walked[start] != static_cast<std::uint8_t>(Walk::Unseen)) {
         continue;
       }
       scratch.cycle_walk.clear();
-      scratch.on_walk.assign(n, 0);
       auto at = static_cast<std::uint32_t>(start);
+      // Successors stay fixed for this round. An earlier walk either
+      // reached a dead end or settled its cycle, so its suffix cannot
+      // close another cycle.
       while (at != none &&
              scratch.state[at] ==
                  static_cast<std::uint8_t>(detail::JointState::Pending) &&
-             scratch.on_walk[at] == 0) {
-        scratch.on_walk[at] = 1;
-        scratch.walked[at] = 1;
+             scratch.walked[at] == static_cast<std::uint8_t>(Walk::Unseen)) {
+        scratch.walked[at] = static_cast<std::uint8_t>(Walk::OnWalk);
         scratch.cycle_walk.push_back(at);
         at = detail::joint_find_occupant(
             scratch, tile_key<Shape>(scratch.desired[at]).value);
       }
 
-      const bool closed = at != none && scratch.on_walk[at] != 0;
+      const bool closed =
+          at != none &&
+          scratch.walked[at] == static_cast<std::uint8_t>(Walk::OnWalk);
+      for (const auto member : scratch.cycle_walk) {
+        scratch.walked[member] = static_cast<std::uint8_t>(Walk::Finished);
+      }
       if (!closed) {
         continue;  // an open chain; settled by the sweep below
       }
@@ -422,8 +529,8 @@ auto advance_path_agents_with_joint_movement(
           // Cycle destinations are cycle members' current positions, which no
           // admitted mover can have claimed; the claim still guards the
           // invariant.
-          (void)detail::joint_claim(
-              scratch, tile_key<Shape>(scratch.desired[member]).value);
+          (void)scratch.claimed.insert(
+              tile_key<Shape>(scratch.desired[member]).value);
           scratch.state[member] =
               static_cast<std::uint8_t>(detail::JointState::Admitted);
         } else {
