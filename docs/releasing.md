@@ -150,7 +150,8 @@ request:
 2. For a minor release, add the `compatibility/<version>` snapshot with the
    [recorded programs](planning/evidence/v1.0/rc2-snapshot/programs.md) and
    compare its inventory with the previous snapshot. A patch release adds
-   none.
+   none. The new snapshot's consumer should take in the coverage of the
+   supplementary consumers under `tests/frozen_consumers/`.
 3. Check the token headroom of the three assembled logs, archive old
    sections if needed, and run `tools/assemble_changelog.py --release`.
    The section is dated with the day of the tag. If the tag is made on a

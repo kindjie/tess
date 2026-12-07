@@ -175,6 +175,22 @@ tess_discover_tests(
   LABELS block core diagnostics gpu maintenance ops path sim storage topology
 )
 
+# Frozen supplementary consumer for release 1.1.0. Its source is checksummed
+# in tests/frozen_consumers/manifest.json and must never be edited; a failure
+# here means the tree no longer accepts code written against 1.1.0.
+add_executable(
+  tess_frozen_consumer_1_1_0_ecs_sim
+  frozen_consumers/1.1.0/ecs_sim_consumer.cc
+)
+target_link_libraries(
+  tess_frozen_consumer_1_1_0_ecs_sim PRIVATE tess::tess)
+tess_apply_project_options(tess_frozen_consumer_1_1_0_ecs_sim)
+tess_add_test(
+  tess_frozen_consumer_1_1_0_ecs_sim
+  tess_frozen_consumer_1_1_0_ecs_sim
+  LABELS ecs sim
+)
+
 if(TESS_BUILD_NO_EXCEPTIONS_TESTING AND
    (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU" OR MSVC))
   add_executable(tess_no_exceptions_test tess_no_exceptions_test.cc)

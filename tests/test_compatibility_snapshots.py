@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -751,3 +752,194 @@ def test_version_policy():
   assert snapshots.release_requires_snapshot("1.0.0")
   assert snapshots.release_requires_snapshot("1.2.0")
   assert not snapshots.release_requires_snapshot("1.2.1")
+
+
+FROZEN_SOURCE = """#include <tess/simulation.h>
+#include <tess/tess.h>
+#include <vector>
+int main() { return 0; }
+"""
+
+
+def write_frozen(
+    root: Path, source: str = FROZEN_SOURCE, **overrides: object
+) -> Path:
+  """Write one frozen consumer and a manifest that matches it."""
+  frozen_root = root / "tests/frozen_consumers"
+  consumer = frozen_root / "1.1.0/consumer.cc"
+  consumer.parent.mkdir(parents=True)
+  consumer.write_text(source, encoding="utf-8")
+  entry: dict[str, object] = {
+      "version": "1.1.0",
+      "file": "1.1.0/consumer.cc",
+      "sha256": hashlib.sha256(consumer.read_bytes()).hexdigest(),
+      "verified_against": "v1.1.0",
+  }
+  entry.update(overrides)
+  (frozen_root / "manifest.json").write_text(
+      json.dumps({"consumers": [entry]}), encoding="utf-8"
+  )
+  return frozen_root
+
+
+def test_frozen_consumer_matching_its_manifest_passes(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+  frozen_root = write_frozen(tmp_path)
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == []
+
+
+def test_missing_frozen_consumer_root_is_not_a_failure(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+
+  assert snapshots.check_frozen_consumers(
+      tmp_path / "tests/frozen_consumers", header_path
+  ) == []
+
+
+def test_frozen_consumer_root_requires_its_manifest(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+  frozen_root = write_frozen(tmp_path)
+  (frozen_root / "manifest.json").unlink()
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      "frozen consumers: manifest.json is missing"
+  ]
+
+
+def test_edited_frozen_consumer_fails_its_checksum(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+  frozen_root = write_frozen(tmp_path)
+  consumer = frozen_root / "1.1.0/consumer.cc"
+  consumer.write_text(
+      FROZEN_SOURCE.replace("return 0;", "return 0;  // relaxed"),
+      encoding="utf-8",
+  )
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      "frozen consumers: 1.1.0/consumer.cc: checksum differs from the "
+      "manifest; frozen consumers must never be edited"
+  ]
+
+
+@pytest.mark.parametrize(
+    ("include", "header"),
+    [
+        ("#include <tess/optional.h>", "include/tess/optional.h"),
+        ('#include "tess/detail/hidden.h"', "include/tess/detail/hidden.h"),
+        (
+            '#include "../../../include/tess/optional.h"',
+            "include/tess/optional.h",
+        ),
+        (
+            "#if 0\n#include <tess/optional.h>\n#endif",
+            "include/tess/optional.h",
+        ),
+    ],
+)
+def test_frozen_consumer_includes_only_stable_headers(
+    tmp_path, include, header
+):
+  header_path, _ = make_repo(tmp_path)
+  # The manifest records the edited bytes, so only the include rule fires.
+  frozen_root = write_frozen(tmp_path, f"{include}\n{FROZEN_SOURCE}")
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      f"frozen consumers: 1.1.0/consumer.cc: includes non-stable header "
+      f"{header}"
+  ]
+
+
+def test_frozen_consumer_rejects_nonliteral_include(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+  frozen_root = write_frozen(
+      tmp_path, f"#define HIDDEN <tess/optional.h>\n#include HIDDEN\n"
+      f"{FROZEN_SOURCE}"
+  )
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      "frozen consumers: 1.1.0/consumer.cc: include is not a literal path"
+  ]
+
+
+def test_unlisted_frozen_consumer_file_fails(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+  frozen_root = write_frozen(tmp_path)
+  (frozen_root / "1.1.0/extra.cc").write_text(
+      "int extra() { return 1; }\n", encoding="utf-8"
+  )
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      "frozen consumers: 1.1.0/extra.cc is not listed in the manifest"
+  ]
+
+
+def test_listed_frozen_consumer_file_must_exist(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+  frozen_root = write_frozen(tmp_path)
+  (frozen_root / "1.1.0/consumer.cc").unlink()
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      "frozen consumers: 1.1.0/consumer.cc: listed file is missing"
+  ]
+
+
+@pytest.mark.parametrize(
+    ("override", "failure"),
+    [
+        (
+            {"verified_against": "v1.2.0"},
+            "verified_against must name the v1.1.0 tag",
+        ),
+        ({"sha256": "ABC"}, "sha256 must be 64 lowercase hex"),
+        ({"version": "1.2.0-dev"}, "version must be a 1.x release"),
+        ({"version": "1.0.0"}, "file must sit in its version directory"),
+    ],
+)
+def test_frozen_manifest_entries_are_well_formed(tmp_path, override, failure):
+  header_path, _ = make_repo(tmp_path)
+  overrides = dict(override)
+  if "version" in overrides:
+    overrides["verified_against"] = f"v{overrides['version']}"
+  frozen_root = write_frozen(tmp_path, **overrides)
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      f"frozen consumers: 1.1.0/consumer.cc: {failure}"
+  ]
+
+
+def test_frozen_consumer_paths_cannot_escape_their_root(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+  frozen_root = write_frozen(tmp_path)
+  (tmp_path / "tests/outside.cc").write_text("int main() {}\n")
+  manifest = json.loads((frozen_root / "manifest.json").read_text())
+  manifest["consumers"].append({
+      "version": "1.1.0",
+      "file": "1.1.0/../../outside.cc",
+      "sha256": "0" * 64,
+      "verified_against": "v1.1.0",
+  })
+  (frozen_root / "manifest.json").write_text(json.dumps(manifest))
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      "frozen consumers: 1.1.0/../../outside.cc: path must stay inside the "
+      "frozen consumer root"
+  ]
+
+
+def test_repository_frozen_consumers_match_their_manifest():
+  assert snapshots.check_frozen_consumers(
+      snapshots.DEFAULT_FROZEN_CONSUMERS, snapshots.DEFAULT_HEADERS
+  ) == []
+
+
+def test_frozen_consumer_cannot_be_listed_twice(tmp_path):
+  header_path, _ = make_repo(tmp_path)
+  frozen_root = write_frozen(tmp_path)
+  manifest = json.loads((frozen_root / "manifest.json").read_text())
+  manifest["consumers"].append(dict(manifest["consumers"][0]))
+  (frozen_root / "manifest.json").write_text(json.dumps(manifest))
+
+  assert snapshots.check_frozen_consumers(frozen_root, header_path) == [
+      "frozen consumers: 1.1.0/consumer.cc is listed more than once"
+  ]
