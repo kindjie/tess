@@ -40,6 +40,8 @@
 - [Performance audit, 2026-07-11](audit-2026-07-11.md) and its
   [remediation plan](audit-2026-07-11-remediation.md)
 - [Post-v0.12 audit, 2026-08-07](audit-2026-08-07.md)
+- [Post-v1.0 audit, 2026-11-29](audit-2026-11-29.md), with its status on
+  2026-12-06
 - [CI failure classification](ci-failure-classification-2026-07-28.md) —
   2026-07-28
 - [Threshold retirement](threshold-retirement-assessment-2026-07-30.md) —
