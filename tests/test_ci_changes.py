@@ -104,7 +104,12 @@ def test_change_point_verdict_dispatch_is_exhaustive():
   ).read_text(encoding="utf-8")
   start = workflow.index("      - name: File or update the perf-change-point")
   end = workflow.index("\n  # Long-retention benchmark history", start)
-  dispatch = workflow[start:end]
+  step = workflow[start:end]
+  script = "tools/ci_change_point_issue.sh"
+  assert f"        run: {script}\n" in step
+  dispatch = (Path(__file__).resolve().parents[1] / script).read_text(
+    encoding="utf-8"
+  )
 
   assert 'case "$verdict" in' in dispatch
   assert "partial)" in dispatch
@@ -114,8 +119,8 @@ def test_change_point_verdict_dispatch_is_exhaustive():
   assert '::warning::change-point verdict is partial' in dispatch
   assert '::error::unknown change-point verdict:' in dispatch
   assert "exit 1" in dispatch
-  partial = dispatch[dispatch.index("            partial)"):]
-  partial = partial[:partial.index("            clean|")]
+  partial = dispatch[dispatch.index("\n  partial)"):]
+  partial = partial[:partial.index("\n  clean|")]
   assert "exit 0" in partial
   assert "gh " not in partial
 

@@ -606,6 +606,9 @@ INVENTORY_TRIGGERS = (
 )
 INVENTORY_TESTS = (
   "tests/test_git_hooks.py",
+  "tests/test_git_hooks_pages_smoke.py",
+  "tests/test_git_hooks_test_selection.py",
+  "tests/test_git_hooks_workflows.py",
   "tests/test_ci_reliability.py",
 )
 

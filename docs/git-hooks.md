@@ -100,8 +100,9 @@ rather than presuming a count mismatch.
   smokes
   (never benchmarks or the python tool tests — CI's PR tier owns
   both: the bench-smoke job and the hook-backstop pytest). The label
-  mapping is itself tested (`tests/test_git_hooks.py`), and the CI
-  dev job asserts label propagation after every build.
+  mapping is itself tested
+  (`tests/test_git_hooks_test_selection.py`), and the CI dev job
+  asserts label propagation after every build.
 
 Hooks do not rewrite files or staged content. Conflict, public-safety, and
 token checks read exact blobs from the Git index, including a symlink's link
@@ -209,11 +210,12 @@ under the limit.
 The hook-only checks (`user.email` and commit-message subject) do not run in
 `ci` mode. Both current numeric-prefix and legacy GitHub noreply addresses are
 accepted. The hook runner's unit tests live in
-`tests/test_git_hooks.py` and run in the same CI job:
+`tests/test_git_hooks.py` and its `tests/test_git_hooks_*.py` siblings,
+and run in the same CI job:
 
 ```sh
 uv run --no-project --with-requirements requirements-dev.txt -- \
-  pytest tests/test_git_hooks.py
+  pytest tests/test_git_hooks*.py
 ```
 
 ## Bypass

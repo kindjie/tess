@@ -35,6 +35,22 @@ def _job_body(workflow: str, job_id: str) -> str:
   return body[: following.start()] if following else body
 
 
+_STEP_SCRIPT = re.compile(
+  r"^        run: (?:python3 )?(tools/ci_[a-z0-9_]+\.(?:sh|py))$", re.M
+)
+
+
+def _with_step_scripts(text: str) -> str:
+  """Append each tools/ci_* script that a step in `text` runs whole.
+
+  Long run blocks live in those scripts, so a check of a job's commands
+  must read them too.
+  """
+  root = Path(__file__).resolve().parents[1]
+  scripts = _STEP_SCRIPT.findall(text)
+  return text + "".join("\n" + (root / s).read_text() for s in scripts)
+
+
 def _workflow_run_source(source: str) -> str:
   lines = source.splitlines()
   assert all(not line or line.startswith("          ") for line in lines)
@@ -342,8 +358,9 @@ def test_ci_setup_tools_are_pinned_bounded_and_used_without_apt_ccache():
     "--no-install-recommends",
   ):
     assert option in apt
-  assert "apt-get update || true" not in workflow_text
-  assert not re.search(r"apt-get install[^\n]*\bccache\b", workflow_text)
+  with_scripts = _with_step_scripts(workflow_text)
+  assert "apt-get update || true" not in with_scripts
+  assert not re.search(r"apt-get install[^\n]*\bccache\b", with_scripts)
   assert workflow_text.count("tools/install_ci_ccache.sh") >= 13
   assert "command -v ccache" in stats
   assert "ccache --show-stats" in stats
@@ -850,11 +867,13 @@ def test_pull_request_builds_and_tests_use_the_runner_core_count():
     "release-macos-floor", "release-windows-floor",
   ):
     body = _job_body(workflow, job)
-    assert "PARALLEL_LEVEL" not in body, job
+    assert "PARALLEL_LEVEL" not in _with_step_scripts(body), job
     steps = body.split("\n      - ")
     assert steps[1].startswith("name: Check out"), job
     assert steps[2].strip() == use.strip()[2:], job
-  assert re.search(r"--parallel\s*(\\\n|\n)", workflow) is None
+  assert re.search(
+    r"--parallel\s*(\\\n|\n)", _with_step_scripts(workflow)
+  ) is None
   for job in ("quality", "macos"):
     test = _job_body(workflow, job).split("      - name: Test\n", 1)[1]
     assert (
@@ -1017,8 +1036,14 @@ def test_weekly_sweep_inventories_its_own_selection_for_every_suite():
 
 
 def _step_script(workflow: str, job: str, step: str) -> str:
+  """A step's inline run block, or the tools/ci_* script it runs."""
   body = _job_body(workflow, job)
   block = body.split(f"      - name: {step}\n", 1)[1]
+  block = block.split("\n      - ", 1)[0]
+  script = _STEP_SCRIPT.search(block)
+  if script is not None:
+    root = Path(__file__).resolve().parents[1]
+    return (root / script.group(1)).read_text()
   block = block.split("        run: |\n", 1)[1]
   lines = []
   for line in block.splitlines():
@@ -1347,7 +1372,7 @@ def test_long_steps_of_non_gate_jobs_time_out_before_their_job():
     if ceiling is None:
       continue  # a called workflow; its steps are checked in that file
     for step in body.split("\n      - name: ")[1:]:
-      if not long_work.search(step):
+      if not long_work.search(_with_step_scripts(step)):
         continue
       limit = re.match(r"[^\n]*\n        timeout-minutes: (\d+)\n", step)
       assert limit, f"{job}: {step.splitlines()[0]} has no step timeout"
