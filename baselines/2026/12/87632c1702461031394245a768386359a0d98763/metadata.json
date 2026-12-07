@@ -1,0 +1,21 @@
+{
+  "commit": "87632c1702461031394245a768386359a0d98763",
+  "event_name": "push",
+  "fingerprint": {
+    "bench_flags": "-DBENCHMARK_STATIC_DEFINE -DTESS_ENABLE_DIAGNOSTICS -DTESS_ENABLE_ENTT -DTESS_ENABLE_FLECS -Dflecs_STATIC -O3 -DNDEBUG -std=gnu++20 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Woverloaded-virtual -Wformat=2 -Wundef -Wextra-semi -Werror",
+    "compiler": "Ubuntu clang version 18.1.3 (1ubuntu1)",
+    "cpu_count": 4,
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "image_os": "ubuntu24",
+    "image_version": "20261129.29.1",
+    "key": "45ab30a5a59f8bc6",
+    "usable": true
+  },
+  "generated_at_utc": "2026-12-07T00:36:18.217856+00:00",
+  "ref": "main",
+  "run_attempt": "1",
+  "run_id": "47717540914",
+  "run_number": "1273",
+  "runner_os": "Linux",
+  "workflow": "CI"
+}
