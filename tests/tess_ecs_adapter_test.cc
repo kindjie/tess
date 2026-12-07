@@ -299,6 +299,249 @@ TEST(TessEcsAdapter, OccupancyIndexAndBatchAreAllocationFreeAfterReserve) {
   EXPECT_EQ(counter.count(), 0u);
 }
 
+// ---- occupancy restore after a sparse chunk is rematerialized ----
+
+// Three 8x8 chunks along x and a budget of two pages, so materializing a
+// third chunk evicts the least recently used one.
+using Sparse2D = tess::Shape<tess::Extent3{24, 8, 1}, tess::Extent3{8, 8, 1}>;
+using SparseWorld = tess::SparseResidentWorld<Sparse2D, MovementSchema>;
+constexpr auto kSparseBudget =
+    tess::ResidencyConfig{2 * SparseWorld::page_byte_size};
+constexpr auto kRestoreDirty = tess::DirtyMask{1};
+
+// Makes `key` resident and opens its row y == 1. A page starts with every
+// field at its default, so that row is the only passable one.
+void open_corridor(SparseWorld& world, tess::ChunkKey key) {
+  static_cast<void>(world.ensure_resident(key));
+  const auto first_x = static_cast<std::int32_t>(key.value) * 8;
+  for (std::int32_t x = first_x; x < first_x + 8; ++x) {
+    world.template field<PassableTag>(tess::Coord3{x, 1, 0}) = true;
+    world.template field<CostTag>(tess::Coord3{x, 1, 0}) = 1u;
+  }
+}
+
+template <typename AnyWorld>
+void claim_tile(AnyWorld& world, tess::TileOccupancyIndex& index,
+                tess::EntityHandle handle, tess::Coord3 position) {
+  world.template field<OccupancyTag>(position) = true;
+  ASSERT_TRUE(index.insert(position, handle));
+}
+
+TEST(TessEcsAdapter, RestoreOccupancySetsTheBitsRematerializedPagesLost) {
+  constexpr auto kChunk0 = tess::ChunkKey{0};
+  constexpr auto kChunk1 = tess::ChunkKey{1};
+  constexpr auto kChunk2 = tess::ChunkKey{2};
+  constexpr auto kHome = tess::Coord3{3, 1, 0};
+  constexpr auto kHomeFar = tess::Coord3{6, 1, 0};
+  constexpr auto kOther = tess::Coord3{9, 1, 0};
+
+  SparseWorld world{kSparseBudget};
+  ASSERT_EQ(world.capacity(), 2u);
+  tess::TileOccupancyIndex index;
+  index.reserve(8);
+  open_corridor(world, kChunk0);
+  open_corridor(world, kChunk1);
+  claim_tile(world, index, tess::EntityHandle{7}, kHome);
+  claim_tile(world, index, tess::EntityHandle{8}, kOther);
+  claim_tile(world, index, tess::EntityHandle{9}, kHomeFar);
+  // An indexed tile outside the shape has no storage and is skipped.
+  ASSERT_TRUE(index.insert(tess::Coord3{100, 1, 0}, tess::EntityHandle{10}));
+
+  // The field already mirrors the index: nothing is written or marked.
+  EXPECT_EQ((tess::restore_occupancy_from_index<SparseWorld, OccupancyTag>(
+                world, index, kRestoreDirty)),
+            0u);
+  EXPECT_TRUE(world.dirty_mask(kChunk0).empty());
+  EXPECT_TRUE(world.dirty_mask(kChunk1).empty());
+
+  // Chunk 2 takes the page of chunk 0, the least recently used.
+  static_cast<void>(world.ensure_resident(kChunk2));
+  ASSERT_FALSE(world.is_resident(kChunk0));
+  ASSERT_TRUE(world.is_resident(kChunk1));
+
+  // Indexed tiles in a chunk that is not resident are skipped, and
+  // residency is unchanged.
+  EXPECT_EQ((tess::restore_occupancy_from_index<SparseWorld, OccupancyTag>(
+                world, index, kRestoreDirty)),
+            0u);
+  EXPECT_FALSE(world.is_resident(kChunk0));
+  EXPECT_TRUE(world.is_resident(kChunk1));
+  EXPECT_TRUE(world.is_resident(kChunk2));
+
+  // Chunk 0 comes back in place of chunk 1, then chunk 1 in place of
+  // chunk 2. Both are now on fresh pages: the agents are still indexed,
+  // and the pages no longer say so.
+  static_cast<void>(world.ensure_resident(kChunk0));
+  ASSERT_FALSE(world.is_resident(kChunk1));
+  static_cast<void>(world.ensure_resident(kChunk1));
+  ASSERT_FALSE(world.is_resident(kChunk2));
+  ASSERT_TRUE(world.is_resident(kChunk0));
+  ASSERT_EQ(index.entity_at(kHome), tess::EntityHandle{7});
+  ASSERT_FALSE(world.template field<OccupancyTag>(kHome));
+  ASSERT_FALSE(world.template field<OccupancyTag>(kHomeFar));
+  ASSERT_FALSE(world.template field<OccupancyTag>(kOther));
+  ASSERT_TRUE(world.dirty_mask(kChunk0).empty());
+  ASSERT_TRUE(world.dirty_mask(kChunk1).empty());
+
+  // One call restores both chunks without allocating.
+  {
+    tess_test::ScopedAllocationCounter counter;
+    const auto restored =
+        tess::restore_occupancy_from_index<SparseWorld, OccupancyTag>(
+            world, index, kRestoreDirty);
+    EXPECT_EQ(counter.count(), 0u);
+    EXPECT_EQ(restored, 3u);
+  }
+  EXPECT_TRUE(world.template field<OccupancyTag>(kHome));
+  EXPECT_TRUE(world.template field<OccupancyTag>(kHomeFar));
+  EXPECT_TRUE(world.template field<OccupancyTag>(kOther));
+  // Each written tile is marked with itself as the bounds, so chunk 0
+  // holds the union of its two.
+  EXPECT_EQ(world.dirty_mask(kChunk0), kRestoreDirty);
+  EXPECT_EQ(world.dirty_bounds(kChunk0),
+            (tess::Box3{kHome, tess::Extent3{4, 1, 1}}));
+  EXPECT_EQ(world.dirty_mask(kChunk1), kRestoreDirty);
+  EXPECT_EQ(world.dirty_bounds(kChunk1),
+            (tess::Box3{kOther, tess::Extent3{1, 1, 1}}));
+
+  // A second call finds the mirror intact and marks nothing.
+  world.clear_dirty(kChunk0, kRestoreDirty);
+  EXPECT_EQ((tess::restore_occupancy_from_index<SparseWorld, OccupancyTag>(
+                world, index, kRestoreDirty)),
+            0u);
+  EXPECT_TRUE(world.dirty_mask(kChunk0).empty());
+}
+
+// The restore reaches storage through accessors that do not count as use,
+// so the chunk evicted next is the same with or without it. Each chunk
+// takes a turn as the least recently used, because the index visits tiles
+// in table order and a restore that counted as use would promote whichever
+// chunk it visited last.
+TEST(TessEcsAdapter, RestoreOccupancyLeavesTheEvictionOrderAlone) {
+  constexpr auto kInChunk0 = tess::Coord3{3, 1, 0};
+  constexpr auto kInChunk1 = tess::Coord3{9, 1, 0};
+
+  for (const auto oldest : {std::uint64_t{0}, std::uint64_t{1}}) {
+    const auto newest = std::uint64_t{1} - oldest;
+    SparseWorld world{kSparseBudget};
+    tess::TileOccupancyIndex index;
+    index.reserve(4);
+    open_corridor(world, tess::ChunkKey{oldest});
+    open_corridor(world, tess::ChunkKey{newest});
+    ASSERT_TRUE(index.insert(kInChunk0, tess::EntityHandle{1}));
+    ASSERT_TRUE(index.insert(kInChunk1, tess::EntityHandle{2}));
+
+    // Both bits are clear, so the restore writes and marks in both chunks.
+    ASSERT_EQ((tess::restore_occupancy_from_index<SparseWorld, OccupancyTag>(
+                  world, index, kRestoreDirty)),
+              2u);
+
+    static_cast<void>(world.ensure_resident(tess::ChunkKey{2}));
+    EXPECT_FALSE(world.is_resident(tess::ChunkKey{oldest})) << oldest;
+    EXPECT_TRUE(world.is_resident(tess::ChunkKey{newest})) << oldest;
+  }
+}
+
+TEST(TessEcsAdapter, RestoreOccupancyWritesOnlyMissingBitsOnADenseWorld) {
+  constexpr auto kFirst = tess::Coord3{2, 3, 0};
+  constexpr auto kSecond = tess::Coord3{20, 9, 0};
+
+  World world;
+  fill_world(world);
+  tess::TileOccupancyIndex index;
+  index.reserve(4);
+  claim_tile(world, index, tess::EntityHandle{1}, kFirst);
+  claim_tile(world, index, tess::EntityHandle{2}, kSecond);
+
+  EXPECT_EQ(
+      (tess::restore_occupancy_from_index<World, OccupancyTag>(world, index)),
+      0u);
+
+  world.template field<OccupancyTag>(kSecond) = false;
+  EXPECT_EQ(
+      (tess::restore_occupancy_from_index<World, OccupancyTag>(world, index)),
+      1u);
+  EXPECT_TRUE(world.template field<OccupancyTag>(kFirst));
+  EXPECT_TRUE(world.template field<OccupancyTag>(kSecond));
+
+  // Only indexed tiles are restored: an empty index writes nothing.
+  tess::TileOccupancyIndex empty;
+  world.template field<OccupancyTag>(kFirst) = false;
+  EXPECT_EQ(
+      (tess::restore_occupancy_from_index<World, OccupancyTag>(world, empty)),
+      0u);
+  EXPECT_FALSE(world.template field<OccupancyTag>(kFirst));
+}
+
+// The failure the restore prevents: movement validation reads the
+// occupancy field, so on a rematerialized page it admits the walker onto
+// the tile the index still maps to the standing agent.
+TEST(TessEcsAdapter, RestoredOccupancyKeepsAWalkerOffAnIndexedAgent) {
+  constexpr auto kChunk0 = tess::ChunkKey{0};
+  constexpr auto kStanderTile = tess::Coord3{3, 1, 0};
+  constexpr auto kBeforeStander = tess::Coord3{2, 1, 0};
+  constexpr auto kWalkerStart = tess::Coord3{0, 1, 0};
+  constexpr auto kStander = tess::EntityHandle{1};
+  constexpr auto kWalker = tess::EntityHandle{2};
+
+  SparseWorld world{kSparseBudget};
+  tess::TileOccupancyIndex index;
+  index.reserve(4);
+  open_corridor(world, kChunk0);
+  claim_tile(world, index, kStander, kStanderTile);
+  claim_tile(world, index, kWalker, kWalkerStart);
+
+  // Evict chunk 0, then bring it back and refill its terrain as an
+  // application would from its own source.
+  open_corridor(world, tess::ChunkKey{1});
+  open_corridor(world, tess::ChunkKey{2});
+  ASSERT_FALSE(world.is_resident(kChunk0));
+  open_corridor(world, kChunk0);
+
+  const auto step_onto_stander = [&world, kBeforeStander, kStanderTile] {
+    return tess::validate_movement_intent<SparseWorld, PassableTag,
+                                          OccupancyTag, ReservationTag>(
+               world, tess::MovementIntent{kBeforeStander, kStanderTile})
+        .status;
+  };
+  // The fresh page admits a step onto the stander's tile.
+  EXPECT_EQ(step_onto_stander(), tess::MovementStatus::Moved);
+  EXPECT_EQ((tess::restore_occupancy_from_index<SparseWorld, OccupancyTag>(
+                world, index)),
+            2u);
+  EXPECT_EQ(step_onto_stander(), tess::MovementStatus::Occupied);
+
+  tess::PathAgentBatch batch;
+  batch.reserve(2);
+  tess::PathAgentState stander;
+  stander.position = kStanderTile;
+  batch.push(kStander, stander);
+  tess::PathAgentState walker;
+  walker.position = kWalkerStart;
+  // The corridor is one tile wide, so the route runs through the stander.
+  tess::set_path_agent_goal(walker, tess::Coord3{6, 1, 0});
+  batch.push(kWalker, walker);
+
+  tess::PathRequestRuntime runtime;
+  runtime.reserve_requests(2);
+  runtime.reserve_search_nodes(std::size_t{24} * 8);
+  runtime.reserve_path_nodes(64);
+  runtime.reserve_unit_routes(2);
+  (void)tess::process_unit_path_agents<SparseWorld, PassableTag>(
+      world, batch.agents(), runtime);
+  ASSERT_EQ(batch.agents()[1].last_result, tess::PathStatus::Found);
+
+  const auto stats =
+      tess::advance_path_agents_with_index<SparseWorld, PassableTag,
+                                           OccupancyTag, ReservationTag>(
+          world, batch, runtime, index, {.max_steps = 8});
+  EXPECT_EQ(stats.advanced, 2u);
+  EXPECT_EQ(batch.agents()[1].position, kBeforeStander);
+  EXPECT_EQ(index.entity_at(kStanderTile), kStander);
+  EXPECT_EQ(index.entity_at(kBeforeStander), kWalker);
+  EXPECT_EQ(index.size(), 2u);
+}
+
 TEST(TessEcsAdapter, AdvanceWithIndexKeepsFieldAndIndexInSync) {
   World world;
   fill_world(world);
