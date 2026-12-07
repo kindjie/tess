@@ -849,6 +849,139 @@ TEST(TessPathCache, CachedAStarSuffixHitMatchesFreshCostNotTileSequence) {
   EXPECT_GT(different_sequences, 0u);
 }
 
+// What WholeWorldExactKeyOnly promises: a served route is the route a
+// search returns for that request, tile for tile, whatever the cache has
+// already seen. Each goal gets one cache that sees every start in turn, so
+// most requests start on a route stored for an earlier start: the default
+// mode answers those from a stored tail, and the first pass shows that
+// some of those answers are not the route a search returns. That pass is
+// the control. Without it, a map on which the two always agree would let
+// the key-only assertions pass with the mode doing nothing.
+TEST(TessPathCache, ExactKeyOnlyServesTheRouteASearchReturns) {
+  constexpr auto map = std::array<std::string_view, 8>{
+      "........", ".##..#..", "....#...", ".#......",
+      "...##.#.", ".#......", "....#.#.", "........",
+  };
+  tess::AlwaysResidentWorld<TopDown2D, Schema> world;
+  std::vector<tess::Coord3> open;
+  for (std::int64_t y = 0; y < 8; ++y) {
+    for (std::int64_t x = 0; x < 8; ++x) {
+      const auto passable =
+          map[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)] == '.';
+      world.template field<PassableTag>(tess::Coord3{x, y, 0}) = passable;
+      if (passable) {
+        open.push_back(tess::Coord3{x, y, 0});
+      }
+    }
+  }
+
+  struct Tally {
+    std::size_t requests = 0;
+    std::size_t different = 0;
+    tess::UnitRouteCacheStats stats{};
+  };
+  tess::PathScratch cached_scratch;
+  tess::PathScratch fresh_scratch;
+  std::vector<tess::Coord3> served;
+  const auto run = [&](tess::UnitRouteStaleness staleness) {
+    auto tally = Tally{};
+    for (const auto goal : open) {
+      tess::UnitRouteCache cache;
+      cache.set_staleness(staleness);
+      // Two passes: the second repeats every request, so each one is also
+      // answered from a cache that holds a route for its own key.
+      for (auto pass = 0; pass < 2; ++pass) {
+        for (const auto start : open) {
+          const auto request = tess::PathRequest{start, goal};
+          const auto hit =
+              tess::cached_astar_path<decltype(world), PassableTag>(
+                  world, request, cached_scratch, cache);
+          served.assign(hit.path.begin(), hit.path.end());
+          const auto fresh = tess::astar_path<decltype(world), PassableTag>(
+              world, request, fresh_scratch);
+          EXPECT_EQ(hit.status, fresh.status);
+          EXPECT_EQ(hit.cost, fresh.cost);
+          ++tally.requests;
+          if (!std::equal(served.begin(), served.end(), fresh.path.begin(),
+                          fresh.path.end())) {
+            ++tally.different;
+          }
+        }
+      }
+      const auto stats = cache.stats();
+      tally.stats.hits += stats.hits;
+      tally.stats.suffix_hits += stats.suffix_hits;
+      tally.stats.misses += stats.misses;
+    }
+    return tally;
+  };
+
+  const auto with_suffixes = run(tess::UnitRouteStaleness::WholeWorldExact);
+  EXPECT_GT(with_suffixes.stats.suffix_hits, 0u);
+  EXPECT_GT(with_suffixes.different, 0u);
+
+  const auto key_only = run(tess::UnitRouteStaleness::WholeWorldExactKeyOnly);
+  EXPECT_EQ(key_only.requests, with_suffixes.requests);
+  EXPECT_EQ(key_only.different, 0u);
+  EXPECT_EQ(key_only.stats.suffix_hits, 0u);
+  // Every first-pass request searched and every second-pass request was an
+  // exact hit: the mode keeps the cache, it does not turn it off.
+  EXPECT_EQ(key_only.stats.misses, key_only.requests / 2);
+  EXPECT_EQ(key_only.stats.hits, key_only.requests / 2);
+}
+
+// The key-only mode keeps the whole-world lifecycle: a reported edit drops
+// every entry, and so does a switch to or from the mode, because entries
+// stored under it were never added to the suffix index.
+TEST(TessPathCache, ExactKeyOnlyKeepsWholeWorldLifecycle) {
+  tess::AlwaysResidentWorld<TopDown2D, Schema> world;
+  fill_passable(world, true);
+  tess::PathScratch scratch;
+  tess::UnitRouteCache cache;
+  EXPECT_EQ(cache.staleness(), tess::UnitRouteStaleness::WholeWorldExact);
+  cache.set_staleness(tess::UnitRouteStaleness::WholeWorldExactKeyOnly);
+  EXPECT_EQ(cache.staleness(),
+            tess::UnitRouteStaleness::WholeWorldExactKeyOnly);
+  ASSERT_FALSE(cache.refresh_if_world_changed(world));
+
+  const auto column =
+      tess::PathRequest{tess::Coord3{3, 0, 0}, tess::Coord3{3, 7, 0}};
+  const auto on_column =
+      tess::PathRequest{tess::Coord3{3, 2, 0}, tess::Coord3{3, 7, 0}};
+  const auto search = [&](tess::PathRequest request) {
+    return tess::cached_astar_path<decltype(world), PassableTag>(
+        world, request, scratch, cache);
+  };
+  ASSERT_EQ(search(column).status, tess::PathStatus::Found);
+  ASSERT_EQ(search(on_column).status, tess::PathStatus::Found);
+  EXPECT_EQ(cache.stats().entries, 2u);
+  EXPECT_EQ(cache.stats().misses, 2u);
+  EXPECT_EQ(cache.stats().suffix_hits, 0u);
+
+  world.template field<PassableTag>(tess::Coord3{3, 5, 0}) = false;
+  world.mark_dirty(tess::ChunkKey{2}, tess::DirtyMask{1u},
+                   tess::Box3{tess::Coord3{3, 5, 0}, tess::Extent3{1, 1, 1}});
+  EXPECT_TRUE(cache.refresh_if_world_changed(world));
+  EXPECT_EQ(cache.stats().entries, 0u);
+  const auto detour = search(column);
+  ASSERT_EQ(detour.status, tess::PathStatus::Found);
+  EXPECT_EQ(detour.cost, 9u);
+  EXPECT_EQ(cache.stats().entries, 1u);
+
+  // Leaving the mode drops the entry it stored. The route stored next is
+  // indexed, so the request on it is a suffix hit again.
+  cache.set_staleness(tess::UnitRouteStaleness::WholeWorldExact);
+  EXPECT_EQ(cache.stats().entries, 0u);
+  world.template field<PassableTag>(tess::Coord3{3, 5, 0}) = true;
+  ASSERT_EQ(search(column).status, tess::PathStatus::Found);
+  ASSERT_EQ(search(on_column).status, tess::PathStatus::Found);
+  EXPECT_EQ(cache.stats().entries, 1u);
+  EXPECT_EQ(cache.stats().suffix_hits, 1u);
+
+  cache.set_staleness(tess::UnitRouteStaleness::WholeWorldExactKeyOnly);
+  EXPECT_EQ(cache.stats().entries, 0u);
+}
+
 // Many entries whose coordinates share low bits (stride-8 lattice) must all
 // stay individually retrievable as exact hits.
 TEST(TessPathCache, CachedAStarFindsAllEntriesUnderAliasedCoordinates) {

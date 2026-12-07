@@ -256,7 +256,8 @@ flowchart TB
   live stateful-provider object, and provider revision. A provider rebind
   invalidates entries and increments `provider_rebinds`. Non-unit models retain
   exact hits but conservatively skip suffix reuse whose historical step-count
-  arithmetic cannot recover cost.
+  arithmetic cannot recover cost. `UnitRouteStaleness::WholeWorldExactKeyOnly`
+  skips suffix reuse for every model and does not build the suffix index.
 - `ContentVersionDependencies` records explicit chunk/content-version pairs
   and can validate whether those chunks are unchanged. Validation never reads
   outside the queried world: a recorded key that world does not contain makes
@@ -696,18 +697,31 @@ The cache assumes the caller runs its staleness entry point
 (`refresh_if_world_changed`, or the exact-mode
 `invalidate_if_world_changed`) when passability or movement rules change.
 
-Staleness has two modes (`UnitRouteStaleness`). The default,
+Staleness has three modes (`UnitRouteStaleness`). The default,
 `WholeWorldExact`, is deliberately conservative: when any chunk content version
 changes the whole cache drops. A served route is cost-identical to fresh
 recomputation and legal on the current world. An exact-key hit returns the
 stored route. A suffix hit can return a different tile sequence of the same
 cost than a fresh search from that start would, because the stored route was
 chosen by a search from another start, so routes can depend on what the
-cache has seen. A consumer that needs routes independent of cache history
-(lockstep or replay across peers, save and load) disables the route cache by
-setting `PathRuntimeCachePolicy::max_route_entries` to 0, so that no request
-is served from a stored route. The opt-in `ScopedFeasible` mode records each
-stored route's
+cache has seen.
+
+A consumer that needs routes independent of cache history (lockstep or
+replay across peers, save and load) selects `WholeWorldExactKeyOnly`. It
+keeps the `WholeWorldExact` lifecycle and serves exact-key hits only. An
+entry is only ever stored from a search for its own start and goal, so a
+served route has the status, cost, and tile sequence that `astar_path`
+returns for that request, under the same conditions as the `WholeWorldExact`
+cost guarantee. The price is a search for each request that
+`WholeWorldExact` would have answered from a stored tail; repeated requests
+are still hits. The mode applies to dense and sparse worlds. Setting
+`PathRuntimeCachePolicy::max_route_entries` to 0 gives the same independence
+by storing nothing. Both cover the requests the unit route cache answers.
+With `use_unit_field_product_cache` enabled, the runtime answers
+repeated-goal groups from a field product instead. Those routes have the
+cost a search returns and need not have its tile sequence.
+
+The opt-in `ScopedFeasible` mode records each stored route's
 chunk footprint with captured content versions and validates it lazily at serve
 time: entries whose crossed chunks are unchanged survive edits elsewhere.
 Surviving routes are guaranteed legal with a truthful cost and were optimal

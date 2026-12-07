@@ -196,8 +196,13 @@ Scope limits:
   different tile sequence of the same cost than a fresh search would, so
   routes can depend on cache history. A consumer that needs routes
   independent of cache history (lockstep or replay across peers, save
-  and load) disables the route cache by setting
-  `PathRuntimeCachePolicy::max_route_entries` to 0. The opt-in
+  and load) selects `UnitRouteStaleness::WholeWorldExactKeyOnly`, which
+  serves exact-key hits only, so a cached route has the tile sequence a
+  search returns. Setting `PathRuntimeCachePolicy::max_route_entries`
+  to 0 has the same effect by disabling the route cache. Both cover the
+  requests the route cache answers; with `use_unit_field_product_cache`
+  enabled, repeated-goal groups are answered from a field product, whose
+  routes need not have a search's tile sequence. The opt-in
   `ScopedFeasible` mode is deterministic but weaker: served routes are
   legal at their stated cost and were optimal when stored, and a
   cost-lowering edit outside a route's chunk footprint can leave it
