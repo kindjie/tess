@@ -77,34 +77,7 @@ jobs:
           EXPECTED_VERSION: ${{ inputs.expected_version }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
-        run: |
-          supplied=0
-          [ -n "$RELEASE_REF" ] && supplied=$((supplied + 1))
-          [ -n "$EXPECTED_VERSION" ] && supplied=$((supplied + 1))
-          [ -n "$EXPECTED_SHA" ] && supplied=$((supplied + 1))
-          actual_sha="$(git rev-parse HEAD)"
-          if [ "$supplied" -eq 0 ]; then
-            echo "release_mode=false" >> "$GITHUB_OUTPUT"
-            echo "tested_sha=$actual_sha" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$supplied" -ne 3 ]; then
-            echo "release mode requires ref, expected_version, and expected_sha" >&2
-            exit 1
-          fi
-          test "$RELEASE_REF" = "$DISPATCH_REF"
-          test "$EVENT_SHA" = "$EXPECTED_SHA"
-          test "$WORKFLOW_SHA" = "$EXPECTED_SHA"
-          test "$actual_sha" = "$EXPECTED_SHA"
-          version="$(sed -n 's/^set(TESS_VERSION \([^)]*\))$/\1/p' \
-            cmake/tess-version.cmake)"
-          prerelease="$(sed -n \
-            's/^set(TESS_VERSION_PRERELEASE "\([^"]*\)")$/\1/p' \
-            cmake/tess-version.cmake)"
-          [ -z "$prerelease" ] || version="$version-$prerelease"
-          test "$version" = "$EXPECTED_VERSION"
-          echo "release_mode=true" >> "$GITHUB_OUTPUT"
-          echo "tested_sha=$actual_sha" >> "$GITHUB_OUTPUT"
+        run: tools/ci_validate_release_inputs.sh
 
       # Scheduled and dispatched runs have no comparison range and fail
       # closed to the full tier inside the classifier.
@@ -177,32 +150,8 @@ jobs:
       - name: Macro-configuration matrix
         run: cmake --build build/dev --target tess_contract_cells
 
-      # The pre-push hook selects tests by these labels (redesign
-      # section 6); this asserts CMake actually attached them where a
-      # configured build exists.
       - name: Verify pre-push label propagation
-        run: |
-          ctest --test-dir build/dev --show-only=json-v1 \
-            > build/dev/ctest-labels.json
-          python3 - <<'EOF'
-          import json
-          payload = json.load(open("build/dev/ctest-labels.json"))
-          seen = set()
-          path_labels = set()
-          for test in payload["tests"]:
-            props = {p["name"]: p.get("value")
-                     for p in test.get("properties", [])}
-            labels = set()
-            for entry in props.get("LABELS") or []:
-              labels |= set(entry.split(";"))
-            seen |= labels
-            if "target:tess_path_test" in labels:
-              path_labels |= labels
-          assert "prepush:always" in seen, seen
-          assert {"subsystem:path", "target:tess_path_test"} <= \
-            path_labels, path_labels
-          print(f"{len(seen)} distinct labels propagated")
-          EOF
+        run: tools/ci_check_label_propagation.sh
 
       # The test catalogue mirrors CMake registrations, so it still matches
       # when a target builds but discovers no runnable case. Compare the
@@ -595,6 +544,9 @@ jobs:
         run: >-
           pytest
           tests/test_git_hooks.py
+          tests/test_git_hooks_pages_smoke.py
+          tests/test_git_hooks_test_selection.py
+          tests/test_git_hooks_workflows.py
           tests/test_git_hooks_patterns.py
           tests/test_git_hook_install.py
           tests/test_git_hook_inventory.py
@@ -732,22 +684,7 @@ jobs:
         env:
           CPPCHECK_SHA256: >-
             f028ff75ca5372738f3737c8b3e8611426a6526b6aea2ef01301ab0f5902f044
-        run: |
-          archive="$RUNNER_TEMP/cppcheck-2.21.0.tar.gz"
-          curl -fsSL \
-            https://github.com/danmar/cppcheck/archive/refs/tags/2.21.0.tar.gz \
-            -o "$archive"
-          echo "$CPPCHECK_SHA256  $archive" | sha256sum --check
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          cmake \
-            -S "$RUNNER_TEMP/cppcheck-2.21.0" \
-            -B "$RUNNER_TEMP/cppcheck-build" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_TESTING=OFF \
-            -DUSE_MATCHCOMPILER=Off
-          cmake --build "$RUNNER_TEMP/cppcheck-build" \
-            --target cppcheck --parallel 2
-          echo "$RUNNER_TEMP/cppcheck-build/bin" >> "$GITHUB_PATH"
+        run: tools/ci_install_cppcheck.sh
 
       - name: Show tool versions
         run: |
@@ -1137,32 +1074,8 @@ jobs:
       - name: Test
         run: ctest --preset bench
 
-      # The compiled registration union is authoritative (section 4.5).
-      # Listing the two campaign-only binaries keeps their registrations from
-      # rotting without executing costly thread or capacity sweeps. CTest runs
-      # only the crossover binary's smallest correctness cells. The source
-      # scan catches malformed assembled lab names before analysis.
       - name: Workload-matrix drift check
-        run: |
-          ./build/bench/bench/tess_bench --benchmark_list_tests \
-            > build/bench/registrations-main.txt
-          ./build/bench/bench/tess_bench_diagnostics \
-            --benchmark_list_tests \
-            > build/bench/registrations-diagnostics.txt
-          ./build/bench/bench/tess_bench_thread_scaling \
-            --benchmark_list_tests \
-            > build/bench/registrations-thread-scaling.txt
-          ./build/bench/bench/tess_bench_path_strategy_crossover \
-            --benchmark_list_tests \
-            > build/bench/registrations-path-strategy-crossover.txt
-          python3 tools/check_workload_matrix.py \
-            --catalog bench/workload-matrix.json \
-            --registrations build/bench/registrations-main.txt \
-            --registrations build/bench/registrations-diagnostics.txt \
-            --registrations build/bench/registrations-thread-scaling.txt \
-            --registrations \
-              build/bench/registrations-path-strategy-crossover.txt \
-            --bench-sources bench
+        run: tools/ci_workload_matrix_drift.sh
 
       # Release-configuration counter-golden drift (shadow mode).
       - name: Surface counter-golden drift
@@ -1313,43 +1226,13 @@ jobs:
           cmake --build --preset bench-only
           ccache -s
 
-      # Explicit flags rather than the preset: the base commit may
-      # predate bench-only. The worktree lives beside the workspace so
-      # CCACHE_BASEDIR covers both checkouts.
       - name: Build base sentinel binary
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          base_dir="$(dirname "$GITHUB_WORKSPACE")/paired-base"
-          git worktree add "$base_dir" "$PR_BASE_SHA"
-          # The build directory mirrors the head's build/bench-only depth
-          # so ccache's base_dir path rewriting yields identical keys.
-          cmake -S "$base_dir" -B "$base_dir/build/bench-only" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DTESS_BUILD_TESTING=OFF \
-            -DTESS_BUILD_EXAMPLES=OFF \
-            -DTESS_BUILD_BENCHMARKS=ON \
-            -DTESS_ENABLE_WARNINGS=ON \
-            -DTESS_ENABLE_ENTT=ON \
-            -DTESS_ENABLE_FLECS=ON \
-            -DTESS_WARNINGS_AS_ERRORS=ON
-          cmake --build "$base_dir/build/bench-only" --target tess_bench
-          ccache -s
+        run: tools/ci_build_paired_base.sh
 
       - name: Paired sentinel run (shadow)
-        run: |
-          status=0
-          python3 tools/paired_bench.py \
-            --base-binary \
-              "$(dirname "$GITHUB_WORKSPACE")/paired-base/build/bench-only/bench/tess_bench" \
-            --head-binary build/bench-only/bench/tess_bench \
-            --sentinels bench/sentinels.json \
-            --mode shadow \
-            --summary paired-summary.md \
-            --json paired-report.json || status=$?
-          [ -f paired-summary.md ] && \
-            cat paired-summary.md >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+        run: tools/ci_paired_sentinel_run.sh
 
       - name: Upload paired report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1943,31 +1826,7 @@ jobs:
       - name: Capture completed job logs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p release-job-logs
-          jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"
-          gh api --paginate --slurp "$jobs_url?per_page=100" \
-            > release-jobs-pages.json
-          python3 - <<'PY' > release-completed-jobs.txt
-          import json
-          from pathlib import Path
-
-          pages = json.loads(
-              Path("release-jobs-pages.json").read_text(encoding="utf-8")
-          )
-          for page in pages:
-            for job in page["jobs"]:
-              if (
-                  job["status"] == "completed"
-                  and job["conclusion"] == "success"
-              ):
-                print(job["id"])
-          PY
-          while IFS= read -r job_id; do
-            gh api --allow-escape-sequences \
-              "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" \
-              > "release-job-logs/$job_id.log"
-          done < release-completed-jobs.txt
+        run: tools/ci_capture_release_job_logs.sh
 
       - name: Write release evidence
         env:
@@ -1976,61 +1835,7 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           WORKFLOW_RUN_URL: >-
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-
-          manifests = sorted(
-              str(path) for path in Path("compatibility").glob("*/manifest.json")
-          )
-          pages = json.loads(
-              Path("release-jobs-pages.json").read_text(encoding="utf-8")
-          )
-          jobs = {
-              str(job["id"]): job
-              for page in pages
-              for job in page["jobs"]
-          }
-          observed_logs = {}
-          for path in sorted(Path("release-job-logs").glob("*.log")):
-            job_id = path.stem
-            observed_logs[job_id] = {
-                "job": jobs[job_id]["name"],
-                "path": str(path),
-                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            }
-          payload = {
-              "tested_sha": os.environ["TESTED_SHA"],
-              "expected_version": os.environ["EXPECTED_VERSION"],
-              "tool_version_evidence": {
-                  "bundled_job_logs": observed_logs,
-                  "workflow_run_url": os.environ["WORKFLOW_RUN_URL"],
-                  "expected_and_pinned": {
-                      "cmake_floor": "3.25.3",
-                      "conan": "2.31.1",
-                      "gcc_floor": "12",
-                      "clang_floor": "16",
-                      "xcode_floor": "16.0",
-                      "msvc_floor": "19.44",
-                      "clang_tidy": "18",
-                      "vcpkg_commit": (
-                          "d015e31e90838a4c9dfa3eed45979bc70d9357fc"
-                      ),
-                  },
-              },
-              "compatibility_snapshots": manifests,
-              "gates": {
-                  name: value["result"]
-                  for name, value in json.loads(os.environ["NEEDS_JSON"]).items()
-              },
-          }
-          Path("release-evidence.json").write_text(
-              json.dumps(payload, indent=2) + "\n", encoding="utf-8"
-          )
-          PY
+        run: python3 tools/ci_write_release_evidence.py
 
       - name: Upload release evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2075,29 +1880,7 @@ jobs:
       - name: Download trailing baseline artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p trailing
-          gh api \
-            'repos/${{ github.repository }}/actions/artifacts?per_page=100' \
-            --paginate \
-            --jq '.artifacts[]
-                  | select(.name | startswith("benchmark-baselines-"))
-                  | select(.expired == false)
-                  | select(.workflow_run.head_branch == "main")
-                  | select(.workflow_run.repository_id
-                           == .workflow_run.head_repository_id)
-                  | "\(.id) \(.workflow_run.id)"' \
-            | head -60 \
-            | while read -r artifact_id run_id; do
-                dir="trailing/$run_id"
-                [ -d "$dir" ] && continue
-                mkdir -p "$dir"
-                gh api \
-                  "repos/${{ github.repository }}/actions/artifacts/$artifact_id/zip" \
-                  > "$dir/a.zip" || { rm -rf "$dir"; continue; }
-                unzip -qo "$dir/a.zip" -d "$dir" && rm "$dir/a.zip"
-              done
-          find trailing -mindepth 1 -maxdepth 1 -type d | wc -l
+        run: tools/ci_download_baseline_artifacts.sh
 
       - name: Detect change points
         timeout-minutes: 15
@@ -2112,56 +1895,7 @@ jobs:
       - name: File or update the perf-change-point issue
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          verdict=$(python3 -c \
-            "import json; print(json.load(open('change-point.json'))['verdict'])")
-          case "$verdict" in
-            suspects)
-              ;;
-            partial)
-              echo "::warning::change-point verdict is partial; see summary"
-              exit 0
-              ;;
-            current-missing)
-              echo "::error::change-point: run $GITHUB_RUN_ID left no" \
-                "usable baseline artifact; this push was not analysed"
-              exit 1
-              ;;
-            clean|insufficient-history|no-data|series-break|newest-unusable)
-              echo "verdict: $verdict — no issue action"
-              exit 0
-              ;;
-            *)
-              echo "::error::unknown change-point verdict: ${verdict:-<empty>}"
-              exit 1
-              ;;
-          esac
-          marker="<!-- perf-change-point:${GITHUB_RUN_ID} -->"
-          printf '%s\n\n' "$marker" > issue-body.md
-          cat change-point.md >> issue-body.md
-          gh label create perf-change-point \
-            --repo "$GITHUB_REPOSITORY" \
-            --description "Automated sustained benchmark shift suspicion" \
-            --color D93F0B --force
-          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" \
-            --label perf-change-point --state open \
-            --json number --jq '.[0].number // empty')
-          if [ -n "$existing" ]; then
-            if gh issue view "$existing" --repo "$GITHUB_REPOSITORY" \
-                --json body,comments \
-                --jq '.body, .comments[].body' \
-                | grep -qF "$marker"; then
-              echo "already reported by this run"
-            else
-              gh issue comment "$existing" \
-                --repo "$GITHUB_REPOSITORY" --body-file issue-body.md
-            fi
-          else
-            gh issue create --repo "$GITHUB_REPOSITORY" \
-              --label perf-change-point \
-              --title "Sustained benchmark shift suspected" \
-              --body-file issue-body.md
-          fi
+        run: tools/ci_change_point_issue.sh
 
   # Long-retention benchmark history (redesign sections 7 and 12), main
   # pushes only. GitHub expires run artifacts after 30 days, so a
@@ -2220,81 +1954,7 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # Every remote command carries the token, reads included, so a
-          # private repository reads as it writes. The header reaches each
-          # remote git process through its environment only, so neither
-          # .git/config nor the publication tool sees it.
-          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' \
-            "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-          unset GITHUB_TOKEN
-          authorized_git() {
-            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
-              GIT_CONFIG_VALUE_0="$auth" git "$@"
-          }
-          data() { git -C ../data-branch "$@"; }
-          git worktree add --detach ../data-branch
-
-          # Build this run's publication on the branch's current tip (an
-          # orphan on the very first run). Every publication rewrites the
-          # top of index.json, so a rejected push cannot be rebased; the
-          # retry rebuilds the publication on the new tip instead.
-          publish_on_tip() {
-            unchanged=false
-            # Exit 2 means no such ref; anything else but 0 is a failure.
-            found=0
-            authorized_git ls-remote --exit-code --heads origin \
-              "$DATA_BRANCH" >/dev/null || found=$?
-            if [ "$found" != 0 ] && [ "$found" != 2 ]; then
-              echo "error: could not query $DATA_BRANCH (exit $found)" >&2
-              exit 1
-            elif [ "$found" = 0 ]; then
-              authorized_git -C ../data-branch fetch --no-tags --depth=1 \
-                origin "$DATA_BRANCH"
-              data checkout --quiet --force -B "$DATA_BRANCH" FETCH_HEAD
-              data clean -fdxq
-            elif [ "$1" = 1 ]; then
-              data checkout --quiet --orphan "$DATA_BRANCH"
-              data rm -rf --quiet . || true
-            else
-              echo "error: $DATA_BRANCH is absent after a rejected push" >&2
-              exit 1
-            fi
-            python3 tools/publish_benchmark_data.py \
-              --out-dir ../data-branch \
-              --commit "$HEAD_SHA" \
-              --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --run-id "$RUN_ID" \
-              baselines/*.json
-            data add -A
-            # Nothing staged means the tool wrote nothing new: benign on a
-            # re-run of an unchanged commit, or when a concurrent run
-            # already published it.
-            if data diff --cached --quiet; then
-              unchanged=true
-              return 0
-            fi
-            data commit --quiet -m "Publish baselines for ${HEAD_SHA:0:12}"
-          }
-
-          for attempt in 1 2 3; do
-            publish_on_tip "$attempt"
-            if [ "$unchanged" = true ]; then
-              echo "no change to publish"
-              exit 0
-            fi
-            if authorized_git -C ../data-branch push origin "$DATA_BRANCH"; then
-              exit 0
-            fi
-            echo "push rejected (attempt $attempt); rebuilding on the new tip"
-          done
-          echo "error: could not publish after 3 attempts" >&2
-          exit 1
+        run: tools/ci_publish_benchmark_history.sh
 
   # Long-seed property sweeps and advisory coverage live in
   # scheduled-sweeps.yml; see that file for why they are called rather

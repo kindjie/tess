@@ -6,9 +6,10 @@ tess_require_googletest()
 # Every discovered test carries a target:<name> label plus the
 # subsystem:<dir> labels of its forward impact set — the subsystems
 # whose changes must run it (redesign sections 3.7 and 6; the pre-push
-# hook selects tests by these labels, and tests/test_git_hooks.py
-# checks the mapping). ALWAYS adds prepush:always for tests that run
-# on every selective push. SERIAL_CASES names discovered cases to mark
+# hook selects tests by these labels, and
+# tests/test_git_hooks_test_selection.py checks the mapping). ALWAYS
+# adds prepush:always for tests that run on every selective push.
+# SERIAL_CASES names discovered cases to mark
 # RUN_SERIAL: CI runs CTest in parallel, and a case that takes most of
 # its timeout under TSan even when run alone must not share the runner's
 # cores. A name that no longer matches a discovered case is ignored by

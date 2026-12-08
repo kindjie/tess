@@ -890,12 +890,17 @@ def test_cli_unusable_current_run_is_current_missing(tmp_path):
 
 
 def _workflow_change_point_job():
-  workflow = (
-    Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
-  ).read_text(encoding="utf-8")
+  """The change-point job followed by the issue script it runs."""
+  root = Path(__file__).resolve().parents[1]
+  workflow = (root / ".github" / "workflows" / "ci.yml").read_text(
+    encoding="utf-8"
+  )
   start = workflow.index("  change-point:\n")
   end = workflow.index("\n  # Long-retention benchmark history", start)
-  return workflow[start:end]
+  job = workflow[start:end]
+  script = "tools/ci_change_point_issue.sh"
+  assert f"        run: {script}\n" in job
+  return job + "\n" + (root / script).read_text(encoding="utf-8")
 
 
 def test_workflow_passes_the_triggering_run_to_the_detector():
@@ -908,7 +913,7 @@ def test_workflow_passes_the_triggering_run_to_the_detector():
 
 def test_workflow_surfaces_current_missing_as_a_coverage_failure():
   job = _workflow_change_point_job()
-  arm = job[job.index("            current-missing)"):]
+  arm = job[job.index("\n  current-missing)"):]
   arm = arm[:arm.index(";;")]
 
   assert "::error::" in arm
