@@ -2468,6 +2468,13 @@ lifecycle.</p>
   answers area queries only by probing every coordinate in the box, which
   is not a useful spatial query, and <code>entity_at</code> is the primitive
   consumers need.</li>
+<li><code>restore_occupancy_from_index&lt;World, OccupancyTag&gt;(world, index,
+  dirty_mask)</code> sets the occupancy field for every indexed tile that has
+  storage and whose bit is clear, and returns the number of bits it set.
+  It is the repair for a sparse chunk that was evicted and rematerialized
+  under on-board agents (see Sparse Residency). It reads the index without
+  changing it, changes neither residency nor the eviction order, and does
+  not allocate.</li>
 <li><code>advance_path_agents_with_index&lt;World, ClassOrTag, OccupancyTag,
   ReservationTag&gt;(world, batch, runtime, index, max_steps, dirty_mask)</code>
   runs <code>advance_path_agents_with_movement</code> over the batch with the commit
@@ -2610,14 +2617,27 @@ a chunk could evict another one.</p>
   write and the dirty mark for the absent chunk are skipped, because the
   claim ended with the evicted page.</li>
 <li>A rematerialized page starts unoccupied. The occupancy index still maps
-  an on-board agent whose chunk was evicted, but the library does not write
-  its occupancy bit back, so the field mirror below holds only for resident
-  chunks. An application that keeps agents on board across eviction of
-  their chunk must set those occupancy bits again after rematerializing it,
-  or keep agent chunks resident. Until it does, movement validation sees
-  the tile as free and can admit a second agent onto it; the index then
-  holds two entries for one tile, and a later move from that tile stops
-  the process with a <code>TileOccupancyIndex::move</code> diagnostic.</li>
+  an on-board agent whose chunk was evicted, but nothing writes its
+  occupancy bit back on its own, so the field mirror below holds only for
+  chunks that have stayed resident. An application that keeps agents on
+  board across eviction of their chunk must either keep agent chunks
+  resident or call <code>restore_occupancy_from_index</code> after the last
+  <code>ensure_resident</code> that brings such a chunk back and before the next
+  movement step. Until it does, movement validation sees the tile as free
+  and can admit a second agent onto it; the index then holds two entries
+  for one tile, and a later move from that tile stops the process with a
+  <code>TileOccupancyIndex::move</code> diagnostic.</li>
+<li><code>restore_occupancy_from_index</code> restores the chunks that are resident
+  when it runs and skips indexed tiles whose chunk is not. One call covers
+  every rematerialized chunk, at the cost of one pass over the index's
+  table, so call it once after a batch of <code>ensure_resident</code> calls, not
+  once per chunk. A <code>ResidencyHandle</code> for which <code>world.valid(handle)</code> is
+  false says its chunk was evicted; calling when nothing was lost is safe
+  and writes nothing. It is not automatic because the world does not know the index,
+  and because the movement entry points would otherwise pay a residency
+  comparison on every call. Only agent occupancy comes back, because the
+  index holds it. Occupancy an application sets from other sources, like
+  the page's other fields, is the application's to refill.</li>
 </ul>
 <h2 id="invariants">Invariants</h2>
 <ul>
@@ -2635,8 +2655,8 @@ a chunk could evict another one.</p>
   and <code>commit_movement_intent</code> rejects occupied destinations, so the
   index stays injective without advisory checks. The rejection reads the
   occupancy field, so on a sparse world it depends on the same mirror:
-  a rematerialized chunk whose occupancy bits were not restored does not
-  reject.</li>
+  a rematerialized chunk whose occupancy bits were not restored (with
+  <code>restore_occupancy_from_index</code>) does not reject.</li>
 <li>Exactly-once application: <code>apply_path_agent_results</code> runs only inside
   the dirty-gated processing step. Sinks mirror state and never re-read
   results.</li>
