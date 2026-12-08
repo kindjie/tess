@@ -1,0 +1,10 @@
+{
+  "consumers": [
+    {
+      "version": "1.1.0",
+      "file": "1.1.0/ecs_sim_consumer.cc",
+      "sha256": "a9d01e1edd223bc931e2861d333e8cb4565775d66dfa1f95b5e0fc555cc91807",
+      "verified_against": "v1.1.0"
+    }
+  ]
+}

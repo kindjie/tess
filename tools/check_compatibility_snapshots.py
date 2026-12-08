@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Validate immutable 1.x compatibility snapshots against current sources."""
+"""Validate immutable 1.x compatibility snapshots and frozen consumers."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,10 @@ from header_manifest import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SNAPSHOTS = REPO_ROOT / "compatibility"
+DEFAULT_FROZEN_CONSUMERS = REPO_ROOT / "tests/frozen_consumers"
+FROZEN_MANIFEST = "manifest.json"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+RELEASE_VERSION_RE = re.compile(r"^1\.\d+\.\d+$")
 DEFAULT_HEADERS = REPO_ROOT / "cmake/tess-headers.json"
 DEFAULT_VERSION = REPO_ROOT / "cmake/tess-version.cmake"
 AGGREGATES = (
@@ -414,6 +419,97 @@ def check_snapshots(
   return failures
 
 
+def check_frozen_consumers(
+    frozen_root: Path,
+    header_manifest_path: Path,
+) -> list[str]:
+  """Verify the frozen supplementary consumers against their manifest.
+
+  Three rules: each listed file still has its recorded SHA-256, each file
+  includes only headers classed ``stable``, and the manifest lists exactly
+  the files present under ``frozen_root``. A missing root is not a failure;
+  a root without a manifest is.
+  """
+  if not frozen_root.is_dir():
+    return []
+  label = "frozen consumers"
+  manifest_path = frozen_root / FROZEN_MANIFEST
+  try:
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+  except OSError:
+    return [f"{label}: {FROZEN_MANIFEST} is missing"]
+  except json.JSONDecodeError as exc:
+    return [f"{label}: {FROZEN_MANIFEST} is invalid: {exc}"]
+  entries = payload.get("consumers") if isinstance(payload, dict) else None
+  if not isinstance(entries, list):
+    return [f"{label}: manifest must be an object with a consumers list"]
+
+  failures: list[str] = []
+  stable = set(load_header_manifest(header_manifest_path)["stable"])
+  listed: set[str] = set()
+  for entry in entries:
+    if not isinstance(entry, dict):
+      failures.append(f"{label}: malformed manifest entry")
+      continue
+    value = entry.get("file")
+    version = entry.get("version")
+    name = value if isinstance(value, str) and value else "<unnamed>"
+    if name in listed:
+      failures.append(f"{label}: {name} is listed more than once")
+      continue
+    listed.add(name)
+    if not isinstance(version, str) or not RELEASE_VERSION_RE.fullmatch(
+        version
+    ):
+      failures.append(f"{label}: {name}: version must be a 1.x release")
+    elif PurePosixPath(name).parts[:1] != (version,):
+      failures.append(
+          f"{label}: {name}: file must sit in its version directory"
+      )
+    if entry.get("verified_against") != f"v{version}":
+      failures.append(
+          f"{label}: {name}: verified_against must name the v{version} tag"
+      )
+    recorded = entry.get("sha256")
+    if not isinstance(recorded, str) or SHA256_RE.fullmatch(recorded) is None:
+      failures.append(f"{label}: {name}: sha256 must be 64 lowercase hex")
+      recorded = None
+    path, status = _snapshot_path(frozen_root, value, "file")
+    if status == "unsafe":
+      failures.append(
+          f"{label}: {name}: path must stay inside the frozen consumer root"
+      )
+      continue
+    if path is None:
+      failures.append(f"{label}: {name}: listed file is missing")
+      continue
+    data = path.read_bytes()
+    if recorded is not None and hashlib.sha256(data).hexdigest() != recorded:
+      failures.append(
+          f"{label}: {name}: checksum differs from the manifest; frozen "
+          "consumers must never be edited"
+      )
+    # Resolve relative quoted includes from the file's repository spelling so
+    # a path such as "../../../include/tess/detail/x.h" is still classified.
+    nominal = f"tests/frozen_consumers/{name}"
+    headers, nonliteral = direct_tess_includes(
+        data.decode("utf-8", errors="replace"), nominal
+    )
+    if nonliteral:
+      failures.append(f"{label}: {name}: include is not a literal path")
+    for header in sorted(set(headers) - stable):
+      failures.append(f"{label}: {name}: includes non-stable header {header}")
+
+  present = sorted(
+      path.relative_to(frozen_root).as_posix()
+      for path in frozen_root.rglob("*")
+      if path.is_file() and path != manifest_path
+  )
+  for unlisted in sorted(set(present) - listed):
+    failures.append(f"{label}: {unlisted} is not listed in the manifest")
+  return failures
+
+
 def _git(
     repo_root: Path, arguments: list[str]
 ) -> subprocess.CompletedProcess[str]:
@@ -483,6 +579,9 @@ def main() -> int:
   parser.add_argument("--snapshots", type=Path, default=DEFAULT_SNAPSHOTS)
   parser.add_argument("--headers", type=Path, default=DEFAULT_HEADERS)
   parser.add_argument("--version-file", type=Path, default=DEFAULT_VERSION)
+  parser.add_argument(
+      "--frozen-consumers", type=Path, default=DEFAULT_FROZEN_CONSUMERS
+  )
   args = parser.parse_args()
   version = current_version(args.version_file)
   failures = check_snapshots(
@@ -494,10 +593,14 @@ def main() -> int:
   failures.extend(
       check_snapshot_immutability(args.repo_root, args.snapshots, version)
   )
+  failures.extend(check_frozen_consumers(args.frozen_consumers, args.headers))
   if failures:
     print("\n".join(failures))
     return 1
-  print("current sources are a superset of all compatibility snapshots")
+  print(
+      "current sources are a superset of all compatibility snapshots; "
+      "frozen consumers match their manifest"
+  )
   return 0
 
 
