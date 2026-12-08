@@ -10,7 +10,9 @@
   compile-time shape, deterministic scenarios, bounded planning, cached
   terrain, diagnostics, real-browser interaction/layout harness, bounded
   browser measurement through frame scheduling, exact Wasm linear-memory
-  reporting, scenario-first startup, scenario-sharded native self-check
+  reporting, scenario-first startup, a first frame drawn before the page
+  reports ready (the Pages smoke check reads the readout from one DOM
+  snapshot), scenario-sharded native self-check
   registration, and the exact TSan exemption boundary for serial-only guided
   checks. Cheap barrier smokes run everywhere, crowd checkpoints retain
   sanitizer and platform ownership, and only the exact 2,048-route oracle is
