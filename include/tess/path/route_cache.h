@@ -22,10 +22,19 @@ namespace tess {
 // start, which can be a different tile sequence of the same cost than a
 // fresh search from that start would return, so routes can depend on what
 // the cache has seen. A consumer that needs routes independent of cache
-// history (lockstep or replay across peers, save and load) disables the
-// cache with a zero entry cap: PathRuntimeCachePolicy::max_route_entries
-// = 0 on the runtime, or set_caps() with a zero max_entries on a cache it
-// owns.
+// history (lockstep or replay across peers, save and load) selects
+// WholeWorldExactKeyOnly, or disables the cache with a zero entry cap:
+// PathRuntimeCachePolicy::max_route_entries = 0 on the runtime, or
+// set_caps() with a zero max_entries on a cache it owns.
+//
+// WholeWorldExactKeyOnly: the WholeWorldExact lifecycle without same-goal
+// suffix hits. Only an exact (start, goal) hit is served, and an entry is
+// only ever stored from a search for its own start and goal, so a served
+// route has the status, cost and tile sequence that astar_path returns
+// for that request, under the conditions WholeWorldExact needs for its
+// cost guarantee. Routes therefore do not depend on what the cache has
+// seen. A request whose start lies on a stored route runs a search where
+// WholeWorldExact would have served a suffix.
 //
 // ScopedFeasible: entries record the chunks their route crosses and are
 // retired only when one of those chunks changes. Surviving routes are
@@ -41,6 +50,7 @@ namespace tess {
 enum class UnitRouteStaleness : std::uint8_t {
   WholeWorldExact,
   ScopedFeasible,
+  WholeWorldExactKeyOnly,
 };
 
 /// Snapshot of unit-route cache occupancy, hits, misses, and invalidations.
@@ -80,7 +90,8 @@ struct UnitRouteCacheLimits {
 // Exact (start, goal) lookups and same-goal suffix lookups are served by two
 // open-addressed flat hash indexes (power-of-two capacity, linear probing)
 // instead of linear scans. The suffix index is populated per stored
-// Found-path node with first-LIVE-write-wins, which preserves the earlier
+// Found-path node (except under WholeWorldExactKeyOnly, which neither
+// builds nor reads it) with first-LIVE-write-wins, which preserves the earlier
 // linear-scan determinism: the earliest stored live entry containing a
 // queried suffix node keeps winning (scoped-mode retirement frees a slot's
 // claim; the next store covering that node re-owns it in place). Both
@@ -224,7 +235,9 @@ class UnitRouteCache {
 
   // Selects the staleness policy. Switching modes drops every entry
   // unconditionally — entries stored under one mode's semantics are never
-  // served under the other's — independent of any runtime policy flag, and
+  // served under the other's, and entries stored under
+  // WholeWorldExactKeyOnly are absent from the suffix index — independent
+  // of any runtime policy flag, and
   // resets BOTH staleness detectors to uncaptured: a stale fingerprint (or
   // snapshot) surviving a flip would re-report the other mode's edits on
   // the first refresh, spuriously advancing invalidation stats and the
@@ -457,6 +470,12 @@ class UnitRouteCache {
     return nullptr;
   }
 
+  // False under WholeWorldExactKeyOnly, where the suffix index is neither
+  // built nor read.
+  [[nodiscard]] auto serves_suffixes() const noexcept -> bool {
+    return staleness_ != UnitRouteStaleness::WholeWorldExactKeyOnly;
+  }
+
   [[nodiscard]] auto find_suffix(PathRequest request,
                                  std::size_t& suffix_offset) noexcept
       -> Entry* {
@@ -617,7 +636,7 @@ class UnitRouteCache {
         scoped && !scoped_footprint,
     });
     exact_insert(entry_index);
-    if (result.status == PathStatus::Found) {
+    if (result.status == PathStatus::Found && serves_suffixes()) {
       suffix_insert(entry_index);
     }
   }
@@ -897,7 +916,9 @@ template <typename World, typename Tag, typename Provider>
   }
   if constexpr (scope_eligible) {
     auto suffix_offset = std::size_t{0};
-    if (auto* entry = cache.find_suffix(request, suffix_offset);
+    if (auto* entry = cache.serves_suffixes()
+                          ? cache.find_suffix(request, suffix_offset)
+                          : nullptr;
         entry != nullptr) {
       if (cache.validate_for_serve(world, *entry)) {
         ++cache.suffix_hits_;

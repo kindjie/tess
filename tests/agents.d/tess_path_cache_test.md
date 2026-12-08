@@ -26,6 +26,12 @@
   route differs in tiles from a fresh search, so identity is visibly not
   promised. That last assertion depends on the obstacle map leaving ties;
   an open grid yields no difference. It does not pin which requests differ.
+- `ExactKeyOnlyServesTheRouteASearchReturns` pins the opposite promise for
+  `UnitRouteStaleness::WholeWorldExactKeyOnly`: every served route equals a
+  search's route tile for tile. It runs the same request sequence under the
+  default mode first and requires at least one difference there. Keep that
+  control: on a map without ties the key-only assertions would pass with
+  the mode doing nothing.
 - The interrupted-build case fails each allocation of the chunk-portal
   builder in turn. With Clang 16 through 19 on Linux, at any optimization
   level above `-O0`, one of them crashed in the C++ runtime's catch entry:

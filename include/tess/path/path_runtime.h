@@ -83,6 +83,12 @@ struct PathRuntimeCachePolicy {
   // UnitRouteStaleness): surviving routes are legal with truthful cost and
   // were optimal when stored; an edit elsewhere can leave them suboptimal
   // until retired. Default preserves exact whole-world invalidation.
+  // WholeWorldExactKeyOnly keeps that invalidation and serves exact
+  // (start, goal) hits only, so a cached route is the route a search
+  // returns and does not depend on earlier requests. It covers the
+  // requests the unit route cache answers: with
+  // use_unit_field_product_cache, repeated-goal groups are answered from
+  // a field product, whose tile sequence is not a search's.
   UnitRouteStaleness unit_route_staleness = UnitRouteStaleness::WholeWorldExact;
   // Opt-in portal-first serving for single-goal weighted replans (see
   // WeightedReplanStrategy). The premium cap alpha = num/den accepts a
@@ -111,7 +117,8 @@ struct PathRuntimeCachePolicy {
       std::numeric_limits<std::size_t>::max();
   // Zero disables the unit route cache: nothing is stored, so no request
   // is served from an earlier request's route (see UnitRouteStaleness for
-  // what a cached route does and does not promise).
+  // what a cached route does and does not promise, and for the mode that
+  // keeps exact hits while giving up suffix reuse).
   std::size_t max_route_entries = UnitRouteCache::default_max_entries;
   std::size_t max_route_path_nodes = UnitRouteCache::default_max_path_nodes;
   // Scoped staleness only: total budget for stored (chunk, content version)

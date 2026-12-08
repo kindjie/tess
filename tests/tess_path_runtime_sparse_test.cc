@@ -75,6 +75,34 @@ TEST(TessSparsePathRuntime, UnitCacheHitsWithinResidentSet) {
   EXPECT_EQ(runtime.stats().world_cache_invalidations, 0u);
 }
 
+// The key-only route-cache mode is not dense-only: on a sparse world a
+// request that starts on a stored route is a suffix hit by default and a
+// search under the mode.
+TEST(TessSparsePathRuntime, ExactKeyOnlyModeSearchesWhereASuffixWouldHit) {
+  Sparse world{tess::ResidencyConfig{3 * Sparse::page_byte_size}};
+  fill_chunk(world, tess::ChunkKey{0});
+  fill_chunk(world, tess::ChunkKey{1});
+
+  for (const auto key_only : {false, true}) {
+    auto runtime = make_runtime();
+    auto policy = tess::PathRuntimeCachePolicy{};
+    if (key_only) {
+      policy.unit_route_staleness =
+          tess::UnitRouteStaleness::WholeWorldExactKeyOnly;
+    }
+    (void)runtime.submit({tess::Coord3{0, 0, 0}, tess::Coord3{40, 0, 0}});
+    const auto on_route =
+        runtime.submit({tess::Coord3{20, 0, 0}, tess::Coord3{40, 0, 0}});
+    (void)runtime.process_unit_cached<Sparse, PassableTag>(world, policy);
+    EXPECT_EQ(runtime.result(on_route).status, tess::PathStatus::Found);
+    EXPECT_EQ(runtime.result(on_route).path.size(), 21u);
+    const auto stats = runtime.stats();
+    EXPECT_EQ(stats.route_cache.suffix_hits, key_only ? 0u : 1u);
+    EXPECT_EQ(stats.route_cache.misses, key_only ? 2u : 1u);
+    EXPECT_EQ(stats.route_cache.entries, key_only ? 2u : 1u);
+  }
+}
+
 TEST(TessSparsePathRuntime, InPlaceEditInvalidatesCache) {
   Sparse world{tess::ResidencyConfig{3 * Sparse::page_byte_size}};
   fill_chunk(world, tess::ChunkKey{0});

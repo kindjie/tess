@@ -165,6 +165,76 @@ TEST(TessPathRuntime, ReserveKeepsPublishedResultsAvailable) {
   EXPECT_EQ(runtime.result(ticket).path.data(), result.path.data());
 }
 
+// The same three requests as the next test, under the key-only mode: the
+// request that starts on the first route is searched, not served from that
+// route's tail, and the repeated request is still an exact hit.
+TEST(TessPathRuntime,
+     UnitCachedExactKeyOnlyPolicySearchesWhereASuffixWouldHit) {
+  World world;
+  fill_world(world);
+
+  tess::PathRequestRuntime runtime;
+  const auto policy = tess::PathRuntimeCachePolicy{
+      .unit_route_staleness = tess::UnitRouteStaleness::WholeWorldExactKeyOnly,
+  };
+  const auto first = runtime.submit(
+      tess::PathRequest{tess::Coord3{0, 0, 0}, tess::Coord3{7, 0, 0}});
+  (void)runtime.submit(
+      tess::PathRequest{tess::Coord3{0, 0, 0}, tess::Coord3{7, 0, 0}});
+  const auto on_route = runtime.submit(
+      tess::PathRequest{tess::Coord3{3, 0, 0}, tess::Coord3{7, 0, 0}});
+
+  auto results = runtime.process_unit_cached<World, PassableTag>(world, policy);
+  ASSERT_EQ(results.size(), 3u);
+  EXPECT_EQ(runtime.result(first).path.size(), 8u);
+  EXPECT_EQ(runtime.result(on_route).status, tess::PathStatus::Found);
+  EXPECT_EQ(runtime.result(on_route).path.size(), 5u);
+
+  auto stats = runtime.stats();
+  EXPECT_EQ(stats.found, 3u);
+  EXPECT_EQ(stats.route_cache.entries, 2u);
+  EXPECT_EQ(stats.route_cache.misses, 2u);
+  EXPECT_EQ(stats.route_cache.hits, 1u);
+  EXPECT_EQ(stats.route_cache.suffix_hits, 0u);
+
+  // A world change drops the routes, as it does under WholeWorldExact.
+  world.template field<PassableTag>(tess::Coord3{1, 0, 0}) = false;
+  world.mark_dirty(tess::ChunkKey{0}, tess::DirtyMask{1u},
+                   tess::Box3{tess::Coord3{1, 0, 0}, tess::Extent3{1, 1, 1}});
+  results = runtime.process_unit_cached<World, PassableTag>(world, policy);
+  ASSERT_EQ(results.size(), 3u);
+  EXPECT_EQ(runtime.result(first).path.size(), 10u);
+  stats = runtime.stats();
+  EXPECT_EQ(stats.world_cache_invalidations, 1u);
+  EXPECT_EQ(stats.route_cache.entries, 2u);
+  EXPECT_EQ(stats.route_cache.misses, 4u);
+  EXPECT_EQ(stats.route_cache.hits, 2u);
+  EXPECT_EQ(stats.route_cache.suffix_hits, 0u);
+}
+
+// The periodic deep clear pauses only under ScopedFeasible. The key-only
+// mode keeps the whole-world lifecycle, so the clear still fires.
+TEST(TessPathRuntime, UnitCachedExactKeyOnlyPolicyKeepsTheDeepClearCadence) {
+  World world;
+  fill_world(world);
+
+  tess::PathRequestRuntime runtime;
+  const auto policy = tess::PathRuntimeCachePolicy{
+      .clear_every_world_change = 1,
+      .unit_route_staleness = tess::UnitRouteStaleness::WholeWorldExactKeyOnly,
+  };
+  (void)runtime.submit(
+      tess::PathRequest{tess::Coord3{0, 0, 0}, tess::Coord3{7, 0, 0}});
+  (void)runtime.process_unit_cached<World, PassableTag>(world, policy);
+  EXPECT_EQ(runtime.stats().cache_clears, 0u);
+
+  world.mark_dirty(tess::ChunkKey{0}, tess::DirtyMask{1u},
+                   tess::Box3{tess::Coord3{0, 0, 0}, tess::Extent3{1, 1, 1}});
+  (void)runtime.process_unit_cached<World, PassableTag>(world, policy);
+  EXPECT_EQ(runtime.stats().world_cache_invalidations, 1u);
+  EXPECT_EQ(runtime.stats().cache_clears, 1u);
+}
+
 TEST(TessPathRuntime, UnitCachedRequestsReuseAndInvalidateRoutes) {
   World world;
   fill_world(world);
