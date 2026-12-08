@@ -51,7 +51,8 @@ enum class PortalSegmentStoreStatus : std::uint8_t {
 // (rebuilding both the entry list and the path-node append arena, so stale
 // path storage is reclaimed), then evicts the oldest live entries in
 // insertion order if the sweep alone cannot make room. A zero budget stores
-// nothing. Entries belong to one movement class: `for_class()` safely clears
+// nothing, and a path holding a tile outside the world's shape is never
+// stored. Entries belong to one movement class: `for_class()` safely clears
 // the cache when that class changes. Keep one cache per (world, class) to avoid
 // that conservative whole-cache fallback on the hot path. A view also works
 // on a sparse world: a segment misses once a chunk it depends on has been
@@ -231,6 +232,15 @@ class WeightedPortalSegmentCache {
     if (store_capacity_precheck(result.path.size()) !=
         PortalSegmentStoreStatus::Completed) {
       return PortalSegmentStoreStatus::CapacityExceeded;
+    }
+    // Dependency capture computes a chunk key for every tile and reads that
+    // chunk's metadata, which a dense world does not bounds check. A search
+    // result never leaves the shape, so only a hand-built path can; it is
+    // not stored, like the other no-store cases above.
+    for (const auto coord : result.path) {
+      if (!contains<typename World::shape_type>(coord)) {
+        return PortalSegmentStoreStatus::Completed;
+      }
     }
 
     // Construct every potentially allocating per-entry dependency before

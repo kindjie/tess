@@ -1205,3 +1205,21 @@ TEST(TessTopology, AxialHexProviderMayCrossDiagonalChunkSeam) {
                                                          provider);
   expect_graphs_equal(graph, fresh);
 }
+
+// The region graph numbers regions and portals with 32 bits. A world with
+// enough regions to exceed that needs tens of gigabytes of region labels, so
+// these two cases pin the narrowing step the index rebuild calls instead of
+// building such a graph. They do not show that the rebuild calls it.
+TEST(TessTopology, RegionGraphIndexCountAcceptsEvery32BitCount) {
+  constexpr auto largest = std::numeric_limits<std::uint32_t>::max();
+  EXPECT_EQ(tess::detail::region_graph_index_count(0), 0u);
+  EXPECT_EQ(tess::detail::region_graph_index_count(largest), largest);
+}
+
+TEST(TessTopologyDeathTest, RegionGraphIndexCountStopsPast32Bits) {
+  constexpr auto first_unrepresentable =
+      std::uint64_t{std::numeric_limits<std::uint32_t>::max()} + 1;
+  EXPECT_DEATH(static_cast<void>(tess::detail::region_graph_index_count(
+                   first_unrepresentable)),
+               "tess: region graph exceeds its 32-bit index space");
+}

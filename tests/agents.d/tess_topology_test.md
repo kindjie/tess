@@ -9,3 +9,6 @@
   updates return `TopologyBuildResult`; graph-wide comparison uses the
   explicitly named scalar `topology_version_sum`, never a single-chunk
   `TopologyVersion`.
+- The two `RegionGraphIndexCount` cases pin only the 32-bit narrowing helper.
+  No test builds a graph large enough to reach it through a rebuild; see the
+  comment above them.

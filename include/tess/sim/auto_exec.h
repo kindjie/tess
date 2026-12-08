@@ -64,6 +64,12 @@ struct AutoExecRunStats {
 // Planning reuses a task-owned ExecutionReport (its rows, planned ops,
 // and chunk lists are recycled between runs), so steady-state ticks plan
 // allocation-free once capacities warm up.
+//
+// A kernel exception leaves through the schedule, so that run returns no
+// dirty mask. The task holds the dirty bits of the operations in the phases
+// that had started and returns them from its next completed run, so OnDirty
+// tasks still learn of writes that landed. Chunk dirty metadata in the world
+// carries those writes immediately.
 /// Schedule task that plans, executes, merges, and drains a queued-op frame.
 template <typename World, WritePolicy Policy, typename Ack, typename ChunkFn>
 class AutoExecTask {
@@ -105,11 +111,11 @@ class AutoExecTask {
       -> ScheduleTaskResult {
     last_run_ = AutoExecRunStats{};
     if (ops_->empty()) {
-      return ScheduleTaskResult{};
+      return with_unreported_dirty(ScheduleTaskResult{});
     }
 #if TESS_HAS_EXCEPTIONS
     try {
-      return run_nonempty();
+      return with_unreported_dirty(run_nonempty());
     } catch (...) {
       // Planning/execution exceptions preserve the caller-owned queue for
       // inspection or replacement, but transient completion slots must never
@@ -118,7 +124,7 @@ class AutoExecTask {
       throw;
     }
 #else
-    return run_nonempty();
+    return with_unreported_dirty(run_nonempty());
 #endif
   }
 
@@ -181,6 +187,7 @@ class AutoExecTask {
               detail::merge_planned_dirty_after_exception(*world_, scratch_);
           TESS_ASSERT(merged.status == PlannedDirtyMergeStatus::Merged);
           last_run_.merged_dirty_chunks += merged.merged_chunk_count;
+          unreported_dirty_ |= dirty_through_phase(report.plan(), phase);
           throw;
         }
 #endif
@@ -203,6 +210,7 @@ class AutoExecTask {
               detail::merge_planned_dirty_after_exception(*world_, scratch_);
           TESS_ASSERT(fallback.status == PlannedDirtyMergeStatus::Merged);
           last_run_.merged_dirty_chunks += fallback.merged_chunk_count;
+          unreported_dirty_ |= dirty_through_phase(report.plan(), phase);
           throw;
         }
 #endif
@@ -243,6 +251,33 @@ class AutoExecTask {
     return ScheduleTaskResult{produced_dirty, 0, false};
   }
 
+  // A run that an exception ended could not return its dirty mask. The
+  // first run to complete afterwards, idle or not, returns it here.
+  [[nodiscard]] auto with_unreported_dirty(ScheduleTaskResult result) noexcept
+      -> ScheduleTaskResult {
+    result.dirty_mask |= unreported_dirty_;
+    unreported_dirty_ = DirtyMask{};
+    return result;
+  }
+
+#if TESS_HAS_EXCEPTIONS
+  // The dirty bits a run ended by an exception in `phase` owes the schedule:
+  // those of every operation in the phases that had started. Which callbacks
+  // of the throwing phase ran is not known here, so its whole mask is taken:
+  // an OnDirty task may be woken for a write that did not happen, never left
+  // asleep for one that did. Later phases never started and add nothing.
+  [[nodiscard]] static auto dirty_through_phase(
+      const ExecutionPlan& plan, const ExecutionPhase& phase) noexcept
+      -> DirtyMask {
+    auto mask = DirtyMask{};
+    const auto started = phase.first_operation() + phase.operation_count();
+    for (const auto& operation : plan.operations().first(started)) {
+      mask |= operation.field_access.dirty_mask;
+    }
+    return mask;
+  }
+#endif
+
   World* world_;
   OperationBatch* ops_;
   ChunkFn fn_;
@@ -253,6 +288,9 @@ class AutoExecTask {
   ResultHook hook_ = nullptr;
   void* hook_ctx_ = nullptr;
   AutoExecRunStats last_run_{};
+  // Dirty bits of writes that landed in a run an exception ended, held
+  // until a run completes and can return them to the schedule.
+  DirtyMask unreported_dirty_{};
   // Reused across runs; see the planning note above.
   ExecutionReport plan_report_;
 };

@@ -123,7 +123,10 @@ class ResumableWorkQueue {
    * Attaches caller-owned flow accounting; null detaches.
    *
    * Attach or detach only while the queue is empty so the retention
-   * identity starts true; the accountant must outlive the attachment.
+   * identity starts true. Keep the accountant alive for calls that use the
+   * attachment. Destruction is not one of them: it does not touch the
+   * accountant and leaves pending tickets outstanding there. Call `clear()`
+   * before destruction to count them dropped.
    */
   void set_flow_accounting(diagnostics::FlowAccounting* accounting) noexcept {
     if (!slots_.empty()) {
