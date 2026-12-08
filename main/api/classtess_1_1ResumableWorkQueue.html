@@ -342,7 +342,7 @@ template&lt;typename T&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>Attaches caller-owned flow accounting; null detaches.</p>
-<p>Attach or detach only while the queue is empty so the retention identity starts true; the accountant must outlive the attachment. </p>
+<p>Attach or detach only while the queue is empty so the retention identity starts true. Keep the accountant alive for calls that use the attachment. Destruction is not one of them: it does not touch the accountant and leaves pending tickets outstanding there. Call <span class="tt">clear()</span> before destruction to count them dropped. </p>
 
 </div>
 </div>
