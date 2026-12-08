@@ -169,6 +169,10 @@ struct PathState {
  */
 struct OffBoard {};
 
+namespace detail {
+struct TileOccupancyIndexAccess;
+}  // namespace detail
+
 /**
  * Injective tile-to-entity index mirroring ECS agent occupancy.
  *
@@ -315,6 +319,8 @@ class TileOccupancyIndex {
   }
 
  private:
+  friend struct detail::TileOccupancyIndexAccess;
+
   struct Slot {
     Coord3 tile{};
     EntityHandle entity = kNullEntityHandle;
@@ -369,6 +375,74 @@ class TileOccupancyIndex {
   std::vector<Slot> slots_;
   std::size_t size_ = 0;
 };
+
+namespace detail {
+
+// Read access to every mapping for the library's own passes. The visit
+// order follows the table layout, which depends on the index's capacity and
+// history, so it stays out of the public surface: a caller here must not
+// let a result depend on it.
+struct TileOccupancyIndexAccess {
+  template <typename Fn>
+  static void for_each_mapping(const TileOccupancyIndex& index, Fn&& fn) {
+    for (const auto& slot : index.slots_) {
+      if (!slot.entity.is_null()) {
+        fn(slot.tile, slot.entity);
+      }
+    }
+  }
+};
+
+}  // namespace detail
+
+/**
+ * Sets the occupancy field for every tile `index` maps whose bit is clear,
+ * and returns the number of bits it set.
+ *
+ * A `SparseResidentWorld` rematerializes an evicted chunk on a
+ * value-initialized page, so the chunk comes back unoccupied while `index`
+ * still maps the agents standing in it. Movement validation reads the
+ * occupancy field, not the index, and would admit a second agent onto such
+ * a tile. Call this after the last `ensure_resident()` that brings back a
+ * chunk agents stand in and before the next movement step. A
+ * `ResidencyHandle` the world no longer reports as `valid()` says its chunk
+ * was evicted; calling when nothing was lost is safe and writes nothing.
+ *
+ * Only agent occupancy comes back: the index does not see occupancy an
+ * application sets from other sources, which is the application's to
+ * refill with the page's other fields.
+ *
+ * A mapped tile without storage is skipped, so the call restores only the
+ * chunks that are resident when it runs. It changes neither residency nor
+ * the eviction order. A bit that is already set is left alone.
+ * `dirty_mask`, when not empty, is marked on the chunk of each tile
+ * written, with that tile as the bounds. The index is not modified, and
+ * the call does not allocate.
+ *
+ * The cost is one pass over the index's table, whatever the number of
+ * chunks restored. On an always-resident world the field cannot lose a bit
+ * this way and the call only repairs bits the application cleared itself.
+ */
+template <typename World, typename OccupancyTag>
+auto restore_occupancy_from_index(World& world, const TileOccupancyIndex& index,
+                                  DirtyMask dirty_mask = {}) noexcept
+    -> std::size_t {
+  auto restored = std::size_t{0};
+  detail::TileOccupancyIndexAccess::for_each_mapping(
+      index, [&world, &restored, dirty_mask](Coord3 tile, EntityHandle) {
+        auto* occupied = world.template try_field<OccupancyTag>(tile);
+        if (occupied == nullptr || static_cast<bool>(*occupied)) {
+          return;
+        }
+        *occupied = true;
+        if (dirty_mask) {
+          world.mark_dirty(world.resolve(tile).chunk_key, dirty_mask,
+                           Box3{tile, Extent3{1, 1, 1}});
+        }
+        ++restored;
+      });
+  return restored;
+}
 
 template <typename World, typename ClassOrTag, typename OccupancyTag,
           typename ReservationTag>
