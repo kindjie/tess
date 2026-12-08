@@ -318,38 +318,19 @@ auto advance_path_agents_with_pibt(
     scratch.desired.assign(n, Coord3{});
     scratch.state.assign(n, undecided);
     scratch.failure.assign(n, static_cast<std::uint8_t>(MovementStatus::Moved));
-    scratch.claimed.clear();
+    scratch.claimed.reset(n);
     scratch.committed.clear();
     scratch.committed_from.clear();
-    scratch.occupant_key.clear();
-    scratch.occupant_agent.clear();
+    detail::joint_index_occupants<Shape>(scratch, agents);
     for (std::size_t i = 0; i < n; ++i) {
       scratch.desired[i] = agents[i].position;
-      scratch.occupant_key.push_back(tile_key<Shape>(agents[i].position).value);
-      scratch.occupant_agent.push_back(static_cast<std::uint32_t>(i));
-    }
-    {
-      auto& keys = scratch.occupant_key;
-      auto& vals = scratch.occupant_agent;
-      for (std::size_t i = 1; i < keys.size(); ++i) {
-        auto key = keys[i];
-        auto val = vals[i];
-        std::size_t j = i;
-        while (j > 0 && keys[j - 1] > key) {
-          keys[j] = keys[j - 1];
-          vals[j] = vals[j - 1];
-          --j;
-        }
-        keys[j] = key;
-        vals[j] = val;
-      }
     }
 
     const auto find_occupant = [&](Coord3 coord) -> std::uint32_t {
       return detail::joint_find_occupant(scratch, tile_key<Shape>(coord).value);
     };
     const auto claim = [&](Coord3 coord) -> bool {
-      return detail::joint_claim(scratch, tile_key<Shape>(coord).value);
+      return scratch.claimed.insert(tile_key<Shape>(coord).value);
     };
 
     // 2-4: the decision machine. Decisions cannot share one scratch candidate
@@ -451,7 +432,9 @@ auto advance_path_agents_with_pibt(
           // The inherited peer failed and stays on its tile; its claim must
           // survive to protect it from later deciders (pypibt re-marks
           // `occupied_nxt` with the failed agent), so only this agent's
-          // tentative desire is undone before trying the next candidate.
+          // tentative desire is undone before trying the next candidate. The
+          // retained claim counts for the failed peer, keeping at most one
+          // claim per agent.
           scratch.desired[i] = position;
           ++frame.next_candidate;
         }

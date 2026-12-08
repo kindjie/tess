@@ -1,8 +1,13 @@
 #include <benchmark/benchmark.h>
 #include <tess/tess.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <random>
 #include <span>
 #include <vector>
 
@@ -25,7 +30,8 @@ using Schema = tess::FieldSchema<
     tess::Field<OccupancyTag, bool>, tess::Field<ReservationTag, bool>>;
 using World = tess::AlwaysResidentWorld<Colony2D, Schema>;
 
-void fill_world(World& world) {
+template <typename WorldT>
+void fill_world(WorldT& world) {
   for (auto& page : world.chunks()) {
     auto passable = page.template field_span<PassableTag>();
     auto cost = page.template field_span<CostTag>();
@@ -36,7 +42,8 @@ void fill_world(World& world) {
   }
 }
 
-void add_agent(World& world, std::vector<tess::PathAgentState>& agents,
+template <typename WorldT>
+void add_agent(WorldT& world, std::vector<tess::PathAgentState>& agents,
                tess::PathAgentRoutes& routes, std::vector<tess::Coord3> route) {
   tess::PathAgentState agent;
   agent.position = route.front();
@@ -44,7 +51,7 @@ void add_agent(World& world, std::vector<tess::PathAgentState>& agents,
   agent.has_goal = true;
   agent.last_result = tess::PathStatus::Found;
   agent.phase = tess::PathAgentPhase::Following;
-  world.field<OccupancyTag>(agent.position) = true;
+  world.template field<OccupancyTag>(agent.position) = true;
   agents.push_back(agent);
   routes.routes.push_back(std::move(route));
 }
@@ -123,6 +130,85 @@ void BM_joint_chain_reset(benchmark::State& state) {
   state.counters["agents"] = static_cast<double>(agent_count);
 }
 
+void bench_check(bool condition, const char* message) {
+  if (!condition) {
+    std::fprintf(stderr, "joint movement scaling check failed: %s\n", message);
+    std::abort();
+  }
+}
+
+template <typename Shape>
+void run_joint_scaling(benchmark::State& state,
+                       std::span<const tess::Coord3> sources,
+                       std::size_t expected_chained) {
+  using WorldT = tess::AlwaysResidentWorld<Shape, Schema>;
+  auto world = std::make_unique<WorldT>();
+  fill_world(*world);
+  std::vector<tess::PathAgentState> agents;
+  tess::PathAgentRoutes routes;
+  for (const auto p : sources) {
+    add_agent(*world, agents, routes, {p, {p.x + 1, p.y, p.z}});
+  }
+  const auto initial = agents;
+  tess::JointMoveScratch scratch;
+  scratch.reserve(agents.size());
+  tess::JointMoveStats stats;
+  for (auto _ : state) {
+    state.PauseTiming();
+    for (const auto& agent : agents) {
+      world->template field<OccupancyTag>(agent.position) = false;
+    }
+    agents = initial;
+    for (const auto& agent : agents) {
+      world->template field<OccupancyTag>(agent.position) = true;
+    }
+    state.ResumeTiming();
+    stats = tess::advance_path_agents_with_joint_movement<
+        WorldT, PassableTag, OccupancyTag, ReservationTag>(
+        *world, std::span<tess::PathAgentState>(agents), routes, scratch);
+    benchmark::DoNotOptimize(stats.frame.advanced);
+    benchmark::ClobberMemory();
+  }
+  bench_check(stats.frame.advanced == sources.size(), "agents did not advance");
+  bench_check(stats.chained == expected_chained, "unexpected chain admissions");
+  for (std::size_t i = 0; i < agents.size(); ++i) {
+    const auto dest = routes.routes[i].back();
+    bench_check(
+        agents[i].position == dest && world->template field<OccupancyTag>(dest),
+        "destination was not occupied");
+  }
+  state.counters["agents"] = static_cast<double>(agents.size());
+}
+
+void BM_joint_scattered_shuffled(benchmark::State& state) {
+  using Shape =
+      tess::Shape<tess::Extent3{1024, 1024, 1}, tess::Extent3{32, 32, 1}>;
+  const auto count = static_cast<std::int64_t>(state.range(0));
+  const auto width = count == 4096 ? 64 : 128;
+  std::vector<tess::Coord3> sources;
+  std::mt19937 random(7351);
+  // One source per 4x4 cell, with its own free destination. Shuffle the
+  // span independently of the key order to exercise sorting and claims.
+  for (std::int64_t i = 0; i < count; ++i) {
+    const auto x = 4 * (i % width) + static_cast<std::int64_t>(random() % 3);
+    const auto y = 4 * (i / width) + static_cast<std::int64_t>(random() % 4);
+    sources.push_back({x, y, 0});
+  }
+  std::shuffle(sources.begin(), sources.end(), random);
+  run_joint_scaling<Shape>(state, sources, 0);
+}
+
+void BM_joint_single_file_tail_first(benchmark::State& state) {
+  using Shape =
+      tess::Shape<tess::Extent3{32768, 8, 1}, tess::Extent3{1024, 8, 1}>;
+  const auto count = static_cast<std::int64_t>(state.range(0));
+  std::vector<tess::Coord3> sources;
+  for (std::int64_t i = 0; i < count; ++i) {
+    sources.push_back({i, 0, 0});
+  }
+  run_joint_scaling<Shape>(state, sources, sources.size() - 1);
+}
+
 BENCHMARK(BM_joint_headon_denied)
     ->Name("lab/joint_headon_denied_128x128")
     ->Arg(64)
@@ -133,5 +219,13 @@ BENCHMARK(BM_joint_chain_reset)
     ->Arg(128)
     ->Arg(512)
     ->Arg(1024);
+BENCHMARK(BM_joint_scattered_shuffled)
+    ->Name("lab/joint_scattered_shuffled_1024x1024")
+    ->Arg(4096)
+    ->Arg(16384);
+BENCHMARK(BM_joint_single_file_tail_first)
+    ->Name("lab/joint_single_file_tail_first_32768x8")
+    ->Arg(4096)
+    ->Arg(16384);
 
 }  // namespace

@@ -401,6 +401,143 @@ TEST(TessJointMovement, SharedFreeDestinationGoesToTheEarlierAgent) {
   EXPECT_EQ(agents[1].position, (tess::Coord3{1, 3, 0}));
 }
 
+TEST(TessJointMovement, ClaimsUseSpanOrderEvenWhenTileKeysDisagree) {
+  World world;
+  fill_world(world);
+  std::vector<tess::PathAgentState> agents;
+  tess::PathAgentRoutes routes;
+  const tess::Coord3 target{8, 8, 0};
+  const tess::Coord3 first{9, 8, 0};
+  const tess::Coord3 second{7, 8, 0};
+  ASSERT_GT(tess::tile_key<Joint2D>(first).value,
+            tess::tile_key<Joint2D>(second).value);
+  add_agent(world, agents, routes, {first, target});
+  add_agent(world, agents, routes, {second, target});
+
+  tess::JointMoveScratch scratch;
+  const auto stats = joint(world, agents, routes, scratch);
+  EXPECT_EQ(stats.frame.advanced, 1u);
+  EXPECT_EQ(stats.frame.movement_failures.occupied, 1u);
+  EXPECT_EQ(agents[0].position, target);
+  EXPECT_EQ(agents[1].position, second);
+}
+
+// A long single-file corridor that fits inside the test world's footprint.
+auto corridor_tile(int i) -> tess::Coord3 {
+  const auto row = i / 32;
+  const auto offset = i % 32;
+  return {row % 2 == 0 ? offset : 31 - offset, row, 0};
+}
+
+TEST(TessJointMovement, LongTailFirstChainDrainsInOneStep) {
+  constexpr int count = 256;
+  World world;
+  fill_world(world);
+  std::vector<tess::PathAgentState> agents;
+  tess::PathAgentRoutes routes;
+  for (int i = 0; i < count; ++i) {
+    add_agent(world, agents, routes, {corridor_tile(i), corridor_tile(i + 1)});
+  }
+
+  tess::JointMoveScratch scratch;
+  scratch.reserve(agents.size());
+  tess::JointMoveStats stats;
+  {
+    tess_test::ScopedAllocationCounter counter;
+    stats = joint(world, agents, routes, scratch);
+    EXPECT_EQ(counter.count(), 0u);
+  }
+  EXPECT_EQ(stats.frame.advanced, agents.size());
+  EXPECT_EQ(stats.chained, agents.size() - 1);
+  for (std::size_t i = 0; i < agents.size(); ++i) {
+    EXPECT_EQ(agents[i].position, routes.routes[i].back());
+  }
+}
+
+TEST(TessJointMovement, HeadFirstQueueAtExternalOccupantStaysBlocked) {
+  constexpr int count = 256;
+  World world;
+  fill_world(world);
+  std::vector<tess::PathAgentState> agents;
+  tess::PathAgentRoutes routes;
+  world.field<OccupancyTag>(corridor_tile(count)) = true;
+  for (int i = count - 1; i >= 0; --i) {
+    add_agent(world, agents, routes, {corridor_tile(i), corridor_tile(i + 1)});
+  }
+
+  tess::JointMoveScratch scratch;
+  scratch.reserve(agents.size());
+  const auto stats = joint(world, agents, routes, scratch);
+  EXPECT_EQ(stats.frame.advanced, 0u);
+  EXPECT_EQ(stats.frame.blocked_waits, agents.size());
+  EXPECT_EQ(stats.frame.movement_failures.occupied, agents.size());
+  for (std::size_t i = 0; i < agents.size(); ++i) {
+    EXPECT_EQ(agents[i].position, routes.routes[i].front());
+  }
+}
+
+TEST(TessJointMovement, ConvergingWalksRotateOnceAndLeaveFollowersBlocked) {
+  World world;
+  fill_world(world);
+  std::vector<tess::PathAgentState> agents;
+  tess::PathAgentRoutes routes;
+  const tess::Coord3 a{8, 8, 0};
+  const tess::Coord3 b{9, 8, 0};
+  const tess::Coord3 c{9, 9, 0};
+  const tess::Coord3 d{8, 9, 0};
+  const tess::Coord3 follower{7, 8, 0};
+  const tess::Coord3 other{7, 7, 0};
+  add_agent(world, agents, routes, {follower, a});
+  add_agent(world, agents, routes, {other, follower});
+  add_agent(world, agents, routes, {c, d});
+  add_agent(world, agents, routes, {b, c});
+  add_agent(world, agents, routes, {d, a});
+  add_agent(world, agents, routes, {a, b});
+
+  tess::JointMoveScratch scratch;
+  scratch.reserve(agents.size());
+  tess::JointMoveStats stats;
+  {
+    tess_test::ScopedAllocationCounter counter;
+    stats = joint(world, agents, routes, scratch);
+    EXPECT_EQ(counter.count(), 0u);
+  }
+  EXPECT_EQ(stats.rotations, 1u);
+  EXPECT_EQ(stats.frame.advanced, 4u);
+  EXPECT_EQ(stats.frame.blocked_waits, 2u);
+  EXPECT_EQ(agents[0].position, follower);
+  EXPECT_EQ(agents[1].position, other);
+  for (std::size_t i = 2; i < agents.size(); ++i) {
+    EXPECT_EQ(agents[i].position, routes.routes[i].back());
+  }
+}
+
+TEST(TessJointMovement, WaiterAfterVacatingAgentWinsInTheSameSweep) {
+  World world;
+  fill_world(world);
+  std::vector<tess::PathAgentState> agents;
+  tess::PathAgentRoutes routes;
+  const tess::Coord3 center{8, 8, 0};
+  const tess::Coord3 front{9, 8, 0};
+  const tess::Coord3 early{7, 8, 0};
+  const tess::Coord3 late{8, 9, 0};
+  // The first sweep has already skipped index 0 when index 1 is admitted.
+  // Index 2 wins before the next sweep gets another chance at index 0.
+  add_agent(world, agents, routes, {early, center});
+  add_agent(world, agents, routes, {center, front});
+  add_agent(world, agents, routes, {late, center});
+  add_agent(world, agents, routes, {front, {10, 8, 0}});
+
+  tess::JointMoveScratch scratch;
+  const auto stats = joint(world, agents, routes, scratch);
+  EXPECT_EQ(stats.frame.advanced, 3u);
+  EXPECT_EQ(stats.chained, 2u);
+  EXPECT_EQ(stats.frame.movement_failures.occupied, 1u);
+  EXPECT_EQ(agents[0].position, early);
+  EXPECT_EQ(agents[1].position, front);
+  EXPECT_EQ(agents[2].position, center);
+}
+
 TEST(TessJointMovement, DirtyMaskMarksBothChunksPerMove) {
   World world;
   std::vector<tess::PathAgentState> agents;
@@ -517,17 +654,21 @@ TEST(TessJointMovement, WarmPassAllocatesNothingAfterReserve) {
 
 // `reserve` is the whole documented surface of the scratch; the round
 // buffers behind it are not. Asserting only that `reserve` still compiles
-// would pass just as well with every buffer public again, so each buffer
-// name gets its own probe, and `BufferProbeControl` carries all eleven names
+// would pass just as well with every buffer public again, so each current
+// or retired buffer name gets its own probe, and the control carries them
 // in public: without it, a mistyped member name would make a probe
 // unsatisfiable for every type and the negative assertion could not fail.
 struct BufferProbeControl {
   int occupant_key = 0;
   int occupant_agent = 0;
+  int occupants = 0;
   int claimed = 0;
   int desired = 0;
   int state = 0;
   int failure = 0;
+  int first_waiter = 0;
+  int next_waiter = 0;
+  int ready = 0;
   int cycle_walk = 0;
   int on_walk = 0;
   int walked = 0;
@@ -540,6 +681,8 @@ concept HasMemberOccupantKey = requires(T& value) { value.occupant_key; };
 template <typename T>
 concept HasMemberOccupantAgent = requires(T& value) { value.occupant_agent; };
 template <typename T>
+concept HasMemberOccupants = requires(T& value) { value.occupants; };
+template <typename T>
 concept HasMemberClaimed = requires(T& value) { value.claimed; };
 template <typename T>
 concept HasMemberDesired = requires(T& value) { value.desired; };
@@ -547,6 +690,12 @@ template <typename T>
 concept HasMemberState = requires(T& value) { value.state; };
 template <typename T>
 concept HasMemberFailure = requires(T& value) { value.failure; };
+template <typename T>
+concept HasMemberFirstWaiter = requires(T& value) { value.first_waiter; };
+template <typename T>
+concept HasMemberNextWaiter = requires(T& value) { value.next_waiter; };
+template <typename T>
+concept HasMemberReady = requires(T& value) { value.ready; };
 template <typename T>
 concept HasMemberCycleWalk = requires(T& value) { value.cycle_walk; };
 template <typename T>
@@ -566,10 +715,14 @@ TEST(TessJointMovement, ScratchRoundBuffersAreNotPartOfTheSurface) {
   // pass merely because a member name was mistyped.
   static_assert(HasMemberOccupantKey<Control>);
   static_assert(HasMemberOccupantAgent<Control>);
+  static_assert(HasMemberOccupants<Control>);
   static_assert(HasMemberClaimed<Control>);
   static_assert(HasMemberDesired<Control>);
   static_assert(HasMemberState<Control>);
   static_assert(HasMemberFailure<Control>);
+  static_assert(HasMemberFirstWaiter<Control>);
+  static_assert(HasMemberNextWaiter<Control>);
+  static_assert(HasMemberReady<Control>);
   static_assert(HasMemberCycleWalk<Control>);
   static_assert(HasMemberOnWalk<Control>);
   static_assert(HasMemberWalked<Control>);
@@ -578,10 +731,14 @@ TEST(TessJointMovement, ScratchRoundBuffersAreNotPartOfTheSurface) {
 
   static_assert(!HasMemberOccupantKey<Scratch>);
   static_assert(!HasMemberOccupantAgent<Scratch>);
+  static_assert(!HasMemberOccupants<Scratch>);
   static_assert(!HasMemberClaimed<Scratch>);
   static_assert(!HasMemberDesired<Scratch>);
   static_assert(!HasMemberState<Scratch>);
   static_assert(!HasMemberFailure<Scratch>);
+  static_assert(!HasMemberFirstWaiter<Scratch>);
+  static_assert(!HasMemberNextWaiter<Scratch>);
+  static_assert(!HasMemberReady<Scratch>);
   static_assert(!HasMemberCycleWalk<Scratch>);
   static_assert(!HasMemberOnWalk<Scratch>);
   static_assert(!HasMemberWalked<Scratch>);
@@ -733,6 +890,34 @@ TEST(TessJointMovement, TickDriverDeadlockThresholdIsCappedAtTheRetryBudget) {
     EXPECT_FALSE(agents[0].has_goal) << "budget " << c.budget;
     EXPECT_FALSE(agents[1].has_goal) << "budget " << c.budget;
   }
+}
+
+// The passes make at most one successful claim per agent, which keeps the
+// claim set half full and allocation-free after reserve(). The set must
+// still terminate and answer correctly past that bound, so correctness
+// never rests on the callers' count.
+TEST(TessJointMovement, ClaimSetStaysCorrectPastItsReservedLoad) {
+  constexpr auto kLargest = ~std::uint64_t{0};
+  tess::detail::JointClaimSet claims;
+  claims.reserve(2);
+  claims.reset(2);
+  for (std::uint64_t key = 0; key < 200; ++key) {
+    EXPECT_TRUE(claims.insert(key * 4096)) << key;
+  }
+  for (std::uint64_t key = 0; key < 200; ++key) {
+    EXPECT_FALSE(claims.insert(key * 4096)) << key;
+  }
+  // The all-ones key doubles as the empty-slot marker inside the table.
+  EXPECT_TRUE(claims.insert(kLargest));
+  EXPECT_FALSE(claims.insert(kLargest));
+  EXPECT_TRUE(claims.insert(1));
+
+  // A reset forgets every claim, for a round of any size including zero.
+  claims.reset(0);
+  EXPECT_TRUE(claims.insert(0));
+  EXPECT_TRUE(claims.insert(kLargest));
+  EXPECT_TRUE(claims.insert(4096));
+  EXPECT_FALSE(claims.insert(4096));
 }
 
 }  // namespace
