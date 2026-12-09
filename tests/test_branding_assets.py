@@ -891,6 +891,17 @@ def test_traffic_lab_has_large_grid_diagnostics_and_browser_evidence():
   assert "Snapshot latency" in html
   assert "measurement-output" in app
 
+  # A page snapshot can be taken before the first animation frame, so the
+  # first frame runs before the page reports ready: a snapshot that says
+  # ready then always carries the readout the Pages smoke check looks for.
+  startup = app.split("createTessTraffic()", 1)[1]
+  first_frame = startup.index("frame(performance.now());")
+  ready = startup.index("dataset.tessTraffic = 'ready'")
+  assert first_frame < ready
+  assert "window.requestAnimationFrame(frame)" not in startup
+  assert "dataset.tessTraffic !== 'failed'" in startup
+  assert "grep -q 'C++ update' build/web-traffic-dom.html" in pages
+
   assert "tools/test_web_demo_interactions.py" in pages
   assert "open-tile click did not add a wall" in browser_test
   assert "draw stroke changed mode" in browser_test
