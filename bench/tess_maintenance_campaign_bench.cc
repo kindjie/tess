@@ -114,7 +114,7 @@ struct CampaignRebuild {
       product.nonzero += value != 0 ? 1u : 0u;
     }
     ++*rebuilds;
-    benchmark::DoNotOptimize(product.sum);
+    benchmark::DoNotOptimize(std::uint64_t{product.sum});
   }
 };
 

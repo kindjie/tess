@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -235,7 +236,7 @@ void BM_path_distance_field_product_build_8_goal_room_portals_512x512(
     TESS_PATH_DIAG_RUN(
         field = tess::build_distance_field_product<PathScaleWorld, PassableTag>(
             world, goal_set, product, scratch));
-    benchmark::DoNotOptimize(field.expanded_nodes);
+    benchmark::DoNotOptimize(std::size_t{field.expanded_nodes});
     benchmark::DoNotOptimize(product.byte_size());
   }
   bench_check(field.status == tess::PathStatus::Found,
@@ -269,7 +270,7 @@ void BM_path_weighted_field_product_build_8_goal_open_512x512(
     result = tess::build_weighted_distance_field_product<WeightedWorld,
                                                          WeightedWalker>(
         world, goals, product, scratch);
-    benchmark::DoNotOptimize(result.expanded_nodes);
+    benchmark::DoNotOptimize(std::size_t{result.expanded_nodes});
   }
   bench_check(result.status == tess::PathStatus::Found,
               "weighted field product build failed");
@@ -439,7 +440,8 @@ void BM_path_field_product_cache_stale_rejection_room_portals_512x512(
     cached = cache.lookup<PathScaleWorld, PassableTag>(world, goals);
     const auto end = std::chrono::steady_clock::now();
     state.SetIterationTime(std::chrono::duration<double>(end - begin).count());
-    benchmark::DoNotOptimize(cached);
+    // Keep the pointer used by the self-check out of the read/write barrier.
+    benchmark::DoNotOptimize(decltype(cached){cached});
   }
   bench_check(cached == nullptr,
               "stale lookup unexpectedly returned a product");

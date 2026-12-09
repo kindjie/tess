@@ -79,7 +79,8 @@ void BM_joint_headon_denied(benchmark::State& state) {
     stats = tess::advance_path_agents_with_joint_movement<
         World, PassableTag, OccupancyTag, ReservationTag>(
         world, std::span<tess::PathAgentState>(agents), routes, scratch);
-    benchmark::DoNotOptimize(stats.swaps_denied);
+    // Use a copy for the read/write barrier and keep the checked value.
+    benchmark::DoNotOptimize(std::size_t{stats.swaps_denied});
     benchmark::ClobberMemory();
   }
   if (stats.swaps_denied != pair_count) {
@@ -121,7 +122,7 @@ void BM_joint_chain_reset(benchmark::State& state) {
     stats = tess::advance_path_agents_with_joint_movement<
         World, PassableTag, OccupancyTag, ReservationTag>(
         world, std::span<tess::PathAgentState>(agents), routes, scratch);
-    benchmark::DoNotOptimize(stats.frame.advanced);
+    benchmark::DoNotOptimize(std::size_t{stats.frame.advanced});
     benchmark::ClobberMemory();
   }
   if (stats.frame.advanced != agent_count) {
@@ -166,7 +167,7 @@ void run_joint_scaling(benchmark::State& state,
     stats = tess::advance_path_agents_with_joint_movement<
         WorldT, PassableTag, OccupancyTag, ReservationTag>(
         *world, std::span<tess::PathAgentState>(agents), routes, scratch);
-    benchmark::DoNotOptimize(stats.frame.advanced);
+    benchmark::DoNotOptimize(std::size_t{stats.frame.advanced});
     benchmark::ClobberMemory();
   }
   bench_check(stats.frame.advanced == sources.size(), "agents did not advance");

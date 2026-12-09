@@ -2,6 +2,7 @@
 #include <tess/tess.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -505,7 +506,7 @@ void BM_world_metadata_lookup_by_key(benchmark::State& state) {
   auto key = tess::ChunkKey{0};
   for (auto _ : state) {
     auto& meta = world.meta(key);
-    benchmark::DoNotOptimize(meta.content_version.value);
+    benchmark::DoNotOptimize(std::uint64_t{meta.content_version.value});
     key.value = (key.value + 17) % StorageWorld::chunk_count;
   }
 }
@@ -1537,7 +1538,7 @@ void BM_path_distance_field_batch_100_shared_room_portals_512x512(
         });
     benchmark::DoNotOptimize(total_cost);
     benchmark::DoNotOptimize(total_expanded);
-    benchmark::DoNotOptimize(field.expanded_nodes);
+    benchmark::DoNotOptimize(std::size_t{field.expanded_nodes});
   }
   bench_check(field.status == tess::PathStatus::Found,
               "distance field build failed");
@@ -1636,7 +1637,7 @@ void BM_path_distance_field_batch_100_shared_sparse_512x512(
         });
     benchmark::DoNotOptimize(total_cost);
     benchmark::DoNotOptimize(total_expanded);
-    benchmark::DoNotOptimize(field.expanded_nodes);
+    benchmark::DoNotOptimize(std::size_t{field.expanded_nodes});
   }
   bench_check(field.status == tess::PathStatus::Found,
               "distance field build failed");

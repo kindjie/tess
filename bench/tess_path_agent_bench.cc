@@ -2,6 +2,7 @@
 #include <tess/tess.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -151,7 +152,7 @@ void BM_path_agent_runtime_100_unit_suffix_512x512(benchmark::State& state) {
   for (auto _ : state) {
     frame_stats = tess::process_unit_path_agents<PathWorld, PassableTag>(
         world, agents, runtime);
-    benchmark::DoNotOptimize(frame_stats.found);
+    benchmark::DoNotOptimize(std::size_t{frame_stats.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 
@@ -198,7 +199,7 @@ void BM_path_agent_tick_100_unit_clean_512x512(benchmark::State& state) {
 
     tick_stats = tess::tick_unit_path_agents<PathWorld, PassableTag>(
         tick_state, world, agents, runtime, options);
-    benchmark::DoNotOptimize(tick_stats.tick);
+    benchmark::DoNotOptimize(std::uint64_t{tick_stats.tick});
     benchmark::DoNotOptimize(agents.data());
   }
 
@@ -249,7 +250,7 @@ void BM_path_agent_tick_100_unit_dirty_world_edit_512x512(
     tess::mark_pathing_dirty(tick_state);
     tick_stats = tess::tick_unit_path_agents<PathWorld, PassableTag>(
         tick_state, world, agents, runtime, options);
-    benchmark::DoNotOptimize(tick_stats.pathing.found);
+    benchmark::DoNotOptimize(std::size_t{tick_stats.pathing.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 
@@ -349,7 +350,7 @@ void scoped_world_edit_tick(benchmark::State& state) {
     tess::mark_pathing_dirty(tick_state);
     tick_stats = tess::tick_unit_path_agents<PathWorld, PassableTag>(
         tick_state, world, agents, runtime, options);
-    benchmark::DoNotOptimize(tick_stats.pathing.found);
+    benchmark::DoNotOptimize(std::size_t{tick_stats.pathing.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 
@@ -413,7 +414,7 @@ void BM_path_agent_runtime_100_weighted_shared_512x512(
     frame_stats =
         tess::process_weighted_path_agents<WeightedPathWorld, WeightedMovement,
                                            8>(world, agents, runtime);
-    benchmark::DoNotOptimize(frame_stats.found);
+    benchmark::DoNotOptimize(std::size_t{frame_stats.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 
@@ -457,7 +458,7 @@ void BM_path_agent_tick_100_weighted_shared_dirty_512x512(
     tick_stats =
         tess::tick_weighted_path_agents<WeightedPathWorld, WeightedMovement, 8>(
             tick_state, world, agents, runtime, options);
-    benchmark::DoNotOptimize(tick_stats.pathing.found);
+    benchmark::DoNotOptimize(std::size_t{tick_stats.pathing.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 
@@ -499,7 +500,7 @@ void BM_path_agent_runtime_100_weighted_mixed_512x512(benchmark::State& state) {
     frame_stats =
         tess::process_weighted_path_agents<WeightedPathWorld, WeightedMovement,
                                            8>(world, agents, runtime);
-    benchmark::DoNotOptimize(frame_stats.found);
+    benchmark::DoNotOptimize(std::size_t{frame_stats.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 
@@ -562,7 +563,7 @@ void BM_path_agent_tick_100_weighted_goal_churn_512x512(
     tick_stats =
         tess::tick_weighted_path_agents<WeightedPathWorld, WeightedMovement, 8>(
             tick_state, world, agents, runtime, options);
-    benchmark::DoNotOptimize(tick_stats.tick);
+    benchmark::DoNotOptimize(std::uint64_t{tick_stats.tick});
     ++churn;
   }
 
@@ -671,7 +672,7 @@ void portal_first_goal_churn_tick(benchmark::State& state) {
     tick_stats =
         tess::tick_weighted_path_agents<WeightedPathWorld, WeightedMovement, 8>(
             tick_state, world, agents, runtime, options);
-    benchmark::DoNotOptimize(tick_stats.tick);
+    benchmark::DoNotOptimize(std::uint64_t{tick_stats.tick});
     const auto tick_replan = runtime.stats().portal_replan;
     sums.attempts += tick_replan.attempts;
     sums.accepted += tick_replan.accepted;
@@ -780,7 +781,7 @@ void BM_path_agent_tick_100_weighted_fresh_churn_exact_512x512(
     tick_stats =
         tess::tick_weighted_path_agents<WeightedPathWorld, WeightedMovement, 8>(
             tick_state, world, agents, runtime, options);
-    benchmark::DoNotOptimize(tick_stats.tick);
+    benchmark::DoNotOptimize(std::uint64_t{tick_stats.tick});
     ++churn;
   }
   bench_check(tick_stats.processed_paths && tick_stats.pathing.submitted == 1,
@@ -833,7 +834,7 @@ void BM_path_agent_runtime_100_unit_world_edit_512x512(
 
     frame_stats = tess::process_unit_path_agents<PathWorld, PassableTag>(
         world, agents, runtime, policy);
-    benchmark::DoNotOptimize(frame_stats.found);
+    benchmark::DoNotOptimize(std::size_t{frame_stats.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 
@@ -873,7 +874,7 @@ void run_unit_shared_goal_wall_gap_runtime(benchmark::State& state,
   for (auto _ : state) {
     frame_stats = tess::process_unit_path_agents<PathWorld, PassableTag>(
         world, agents, runtime, policy);
-    benchmark::DoNotOptimize(frame_stats.found);
+    benchmark::DoNotOptimize(std::size_t{frame_stats.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 
@@ -934,7 +935,7 @@ void run_unit_scattered_goal_wall_gap_runtime(benchmark::State& state,
   for (auto _ : state) {
     frame_stats = tess::process_unit_path_agents<PathWorld, PassableTag>(
         world, agents, runtime, policy);
-    benchmark::DoNotOptimize(frame_stats.found);
+    benchmark::DoNotOptimize(std::size_t{frame_stats.found});
     benchmark::DoNotOptimize(runtime.results().data());
   }
 

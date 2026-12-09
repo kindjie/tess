@@ -8,6 +8,9 @@
   The resolved-transition baseline family additionally times open diagonal,
   axial-hex, and stair-provider exact searches and validates every returned
   edge through the same resolved model outside the timed loop.
+- Pass scalar members and results checked after the loop to
+  `benchmark::DoNotOptimize` as copies, for example `std::size_t{stats.count}`.
+  GCC 14 can miscompile the read/write barrier for these lvalues.
 - Benchmark workflow, threshold manifests, and the paired sentinel protocol
   are documented in `CONTRIBUTING.md`; new or renamed benchmarks must stay
   coherent with `bench/workload-matrix.json`

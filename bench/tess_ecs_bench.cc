@@ -113,7 +113,7 @@ void run_collect_sort_bench(benchmark::State& state, std::size_t agent_count) {
 
   for (auto _ : state) {
     auto info = source.collect(fixture.context.batch);
-    benchmark::DoNotOptimize(info.count);
+    benchmark::DoNotOptimize(std::size_t{info.count});
   }
 
   ecs_bench_check(fixture.context.batch.size() == agent_count,
@@ -265,7 +265,7 @@ void run_tick_entt_bench(benchmark::State& state, MarchWorld<Shape>& world,
     }
     const auto stats = fixture.tick();
     advanced = stats.movement.advanced;
-    benchmark::DoNotOptimize(advanced);
+    benchmark::DoNotOptimize(std::uint64_t{advanced});
     ++steps;
   }
   if (state.iterations() > 0) {
@@ -329,7 +329,7 @@ void run_tick_raw_bench(benchmark::State& state, MarchWorld<Shape>& world,
       state.ResumeTiming();
     }
     advanced = tick().movement.advanced;
-    benchmark::DoNotOptimize(advanced);
+    benchmark::DoNotOptimize(std::uint64_t{advanced});
     ++steps;
   }
   if (state.iterations() > 0) {

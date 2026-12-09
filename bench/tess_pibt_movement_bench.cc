@@ -87,7 +87,7 @@ void BM_pibt_headon_denied(benchmark::State& state) {
                                                 OccupancyTag, ReservationTag>(
         world, std::span<tess::PathAgentState>(agents), routes, priorities,
         scratch, rank);
-    benchmark::DoNotOptimize(stats.swaps_denied);
+    benchmark::DoNotOptimize(std::size_t{stats.swaps_denied});
     benchmark::ClobberMemory();
   }
   if (stats.frame.advanced != 0) {
@@ -138,7 +138,7 @@ void BM_pibt_chain_reset(benchmark::State& state) {
                                                 OccupancyTag, ReservationTag>(
         world, std::span<tess::PathAgentState>(agents), routes, priorities,
         scratch, rank);
-    benchmark::DoNotOptimize(stats.frame.advanced);
+    benchmark::DoNotOptimize(std::size_t{stats.frame.advanced});
     benchmark::ClobberMemory();
   }
   if (stats.frame.advanced != agent_count) {

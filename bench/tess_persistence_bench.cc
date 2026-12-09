@@ -69,7 +69,7 @@ void BM_persistence_save_dense_512x512(benchmark::State& state) {
   std::vector<std::byte> bytes;
   for (auto _ : state) {
     auto result = tess::save_world_archive<Archive>(world, bytes);
-    benchmark::DoNotOptimize(result.bytes_written);
+    benchmark::DoNotOptimize(std::size_t{result.bytes_written});
     benchmark::ClobberMemory();
   }
   // `bytes` still holds the final timed save's output: check it before
@@ -113,7 +113,7 @@ void BM_persistence_load_dense_512x512(benchmark::State& state) {
   for (auto _ : state) {
     auto result =
         tess::load_world_archive<Archive>(target, bytes, tess::DirtyMask{1u});
-    benchmark::DoNotOptimize(result.bytes_processed);
+    benchmark::DoNotOptimize(std::size_t{result.bytes_processed});
     benchmark::ClobberMemory();
   }
   // A load that fails before deserializing leaves the default-initialized
