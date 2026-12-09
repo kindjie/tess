@@ -2,6 +2,33 @@
   "version": 1,
   "runs": [
     {
+      "commit": "1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb",
+      "timestamp": "2026-12-09T22:45:15Z",
+      "run_id": "48417187347",
+      "files": [
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/block-pipeline.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/block.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/diagnostics.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/ecs.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/fields.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/key.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/maintenance.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/metadata.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/parallel.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/path.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/persistence.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/query.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/queued.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/render-delta.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/residency.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/scheduler.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/spatial.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/storage.json",
+        "baselines/2026/12/1e84aa5a360dcb796038cc0a9ddad0f3060e3ecb/topology.json"
+      ],
+      "benchmark_count": 3430
+    },
+    {
       "commit": "47b7b398c5315026f5f2c399545f0a3601204938",
       "timestamp": "2026-12-08T06:08:33Z",
       "run_id": "47992979705",
