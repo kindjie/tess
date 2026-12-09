@@ -12,3 +12,6 @@
   that registers the thread-scaling sweep must itself carry every worker
   count and workload `tools/thread_scaling_report.py` expects; a grid
   split across two listings fails.
+- The source convention check rejects direct member lvalues in
+  `DoNotOptimize` across benchmark sources and shared headers. The GCC 14
+  workaround passes the scalar as a temporary.

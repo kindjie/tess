@@ -1043,7 +1043,7 @@ void BM_navigation_scale(benchmark::State& state, Mode mode,
         break;
       }
     }
-    benchmark::DoNotOptimize(fold.hash);
+    benchmark::DoNotOptimize(std::uint64_t{fold.hash});
     benchmark::DoNotOptimize(cost_sum);
   }
   // Checked pass: independent re-extraction validated against the oracle,

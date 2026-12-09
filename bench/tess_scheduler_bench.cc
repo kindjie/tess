@@ -208,7 +208,7 @@ void BM_scheduler_auto_exec_tick(benchmark::State& state) {
                            tess::WritePolicy::UniquePerChunk);
     (void)schedule.run_tick(clock);
     executed = task.last_run().executed_chunks;
-    benchmark::DoNotOptimize(executed);
+    benchmark::DoNotOptimize(std::uint64_t{executed});
   }
   scheduler_bench_check(executed == SchedWorld::chunk_count,
                         "auto-exec did not visit every resident chunk");

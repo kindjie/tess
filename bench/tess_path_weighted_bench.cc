@@ -2,6 +2,7 @@
 #include <tess/tess.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -813,7 +814,7 @@ void BM_path_weighted_portal_first_field_cache_batch_100_room_portals_512x512(
     }
     benchmark::DoNotOptimize(total_cost);
     benchmark::DoNotOptimize(total_reconstruct_expanded);
-    benchmark::DoNotOptimize(field.expanded_nodes);
+    benchmark::DoNotOptimize(std::size_t{field.expanded_nodes});
     benchmark::DoNotOptimize(result.path.data());
   }
   check_found_route(world, result,
@@ -902,7 +903,7 @@ void BM_path_weighted_distance_field_batch_100_shared_sparse_512x512(
         });
     benchmark::DoNotOptimize(total_cost);
     benchmark::DoNotOptimize(total_expanded);
-    benchmark::DoNotOptimize(field.expanded_nodes);
+    benchmark::DoNotOptimize(std::size_t{field.expanded_nodes});
   }
   bench_check(field.status == tess::PathStatus::Found,
               "distance field build failed");
@@ -953,7 +954,7 @@ void BM_path_bounded_weighted_distance_field_batch_100_shared_sparse_512x512(
         });
     benchmark::DoNotOptimize(total_cost);
     benchmark::DoNotOptimize(total_expanded);
-    benchmark::DoNotOptimize(field.expanded_nodes);
+    benchmark::DoNotOptimize(std::size_t{field.expanded_nodes});
   }
   bench_check(field.status == tess::PathStatus::Found,
               "distance field build failed");

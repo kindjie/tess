@@ -34,7 +34,7 @@ void run_collect(benchmark::State& state, std::size_t count) {
   tess::FlecsPathAgentSource source(fixture.world, fixture.context);
   for (auto _ : state) {
     auto info = source.collect(fixture.context.batch);
-    benchmark::DoNotOptimize(info.count);
+    benchmark::DoNotOptimize(std::size_t{info.count});
     benchmark::ClobberMemory();
   }
   state.SetItemsProcessed(state.iterations() *
@@ -48,7 +48,7 @@ void run_collect_apply(benchmark::State& state, std::size_t count) {
   for (auto _ : state) {
     auto info = source.collect(fixture.context.batch);
     sink.apply(fixture.context.batch);
-    benchmark::DoNotOptimize(info.count);
+    benchmark::DoNotOptimize(std::size_t{info.count});
     benchmark::ClobberMemory();
   }
   state.SetItemsProcessed(state.iterations() *

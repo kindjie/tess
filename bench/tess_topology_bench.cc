@@ -2,6 +2,7 @@
 #include <tess/tess.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -79,7 +80,7 @@ void BM_topology_region_graph_build_open_512x512(benchmark::State& state) {
   for (auto _ : state) {
     built =
         tess::build_region_graph<TopoWorld, PassableTag>(world, scratch, graph);
-    benchmark::DoNotOptimize(built.region_count);
+    benchmark::DoNotOptimize(std::size_t{built.region_count});
     benchmark::DoNotOptimize(graph.region_count());
   }
   bench_check(built.region_count > 0,
@@ -109,7 +110,7 @@ void BM_topology_region_graph_build_composed_class_512x512(
   for (auto _ : state) {
     built = tess::build_region_graph<ClassWorld, BenchWalker>(world, scratch,
                                                               graph);
-    benchmark::DoNotOptimize(built.region_count);
+    benchmark::DoNotOptimize(std::size_t{built.region_count});
     benchmark::DoNotOptimize(graph.region_count());
   }
   bench_check(built.region_count > 0,
@@ -135,7 +136,7 @@ void BM_topology_region_graph_update_single_chunk_512x512(
   for (auto _ : state) {
     updated = tess::update_region_graph<TopoWorld, PassableTag>(world, scratch,
                                                                 graph, dirty);
-    benchmark::DoNotOptimize(updated.region_count);
+    benchmark::DoNotOptimize(std::size_t{updated.region_count});
     benchmark::DoNotOptimize(graph.region_count());
   }
   bench_check(updated.status == tess::TopologyStatus::Built,
@@ -159,7 +160,7 @@ void BM_topology_reachable_far_512x512(benchmark::State& state) {
   for (auto _ : state) {
     result =
         tess::reachable<TopoShape>(graph, {kFarStart, kFarGoal}, reach_scratch);
-    benchmark::DoNotOptimize(result.visited_regions);
+    benchmark::DoNotOptimize(std::size_t{result.visited_regions});
   }
   bench_check(result.status == tess::ReachabilityStatus::Reachable,
               "far reachability query was not Reachable");

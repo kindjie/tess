@@ -56,7 +56,7 @@ void BM_render_delta_collect_sparse(benchmark::State& state) {
     tess::collect_tile_deltas(collector, *world, kTerrainDirty);
     const auto frame = collector.publish();
     last_chunks = frame.chunks().size();
-    benchmark::DoNotOptimize(last_chunks);
+    benchmark::DoNotOptimize(std::size_t{last_chunks});
   }
   render_bench_check(last_chunks > 0 && last_chunks <= kDirtyTiles,
                      "sparse collect emitted an unexpected chunk count");
@@ -80,7 +80,7 @@ void BM_render_delta_collect_box(benchmark::State& state) {
     tess::collect_tile_deltas(collector, *world, kTerrainDirty);
     const auto frame = collector.publish();
     last_chunks = frame.chunks().size();
-    benchmark::DoNotOptimize(last_chunks);
+    benchmark::DoNotOptimize(std::size_t{last_chunks});
   }
   render_bench_check(last_chunks == 64,
                      "box collect did not emit one record per chunk");
@@ -133,7 +133,7 @@ void BM_render_delta_baseline(benchmark::State& state) {
     tess::collect_baseline(collector, *world, kTerrainDirty);
     const auto frame = collector.publish();
     last_chunks = frame.chunks().size();
-    benchmark::DoNotOptimize(last_chunks);
+    benchmark::DoNotOptimize(std::size_t{last_chunks});
   }
   render_bench_check(last_chunks == DeltaWorld::chunk_count,
                      "baseline did not cover every chunk");

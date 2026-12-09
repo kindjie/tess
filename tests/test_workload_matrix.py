@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import check_workload_matrix as cwm  # noqa: E402
+
+
+def test_benchmark_barriers_copy_member_operands():
+  sources = Path(__file__).resolve().parents[1] / "bench"
+  member = re.compile(
+    r"\bDoNotOptimize\(\s*([a-zA-Z_]\w*"
+    r"(?:\s*(?:\.|->)\s*[a-zA-Z_]\w*)+)\s*\)"
+  )
+  violations = []
+  for source in sorted(sources.iterdir()):
+    if source.suffix not in {".cc", ".h"}:
+      continue
+    code = source.read_text(encoding="utf-8")
+    code = cwm.LINE_COMMENT.sub("", cwm.BLOCK_COMMENT.sub("", code))
+    violations.extend(f"{source.name}: {m}" for m in member.findall(code))
+  assert not violations, "\n".join(violations)
 
 
 def _catalog(**kwargs):
