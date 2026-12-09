@@ -294,8 +294,14 @@ createTessTraffic()
       }
       scenario.addEventListener('change', reset);
       resetButton.addEventListener('click', reset);
-      document.documentElement.dataset.tessTraffic = 'ready';
-      window.requestAnimationFrame(frame);
+      // Run the first frame before reporting ready. A DOM snapshot can be
+      // taken before the first animation frame, and a page that says ready
+      // must already show its readout. The frame schedules the next one, and
+      // marks the page failed itself if the first tick throws.
+      frame(performance.now());
+      if (document.documentElement.dataset.tessTraffic !== 'failed') {
+        document.documentElement.dataset.tessTraffic = 'ready';
+      }
     })
     .catch((error) => {
       document.documentElement.dataset.tessTraffic = 'failed';
