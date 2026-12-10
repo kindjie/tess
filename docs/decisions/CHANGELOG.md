@@ -10,6 +10,185 @@ entries from 2026-07-09 through 2026-07-10 are in
 older entries are in [`CHANGELOG-archive.md`](CHANGELOG-archive.md) and
 [`CHANGELOG-archive-2026-06.md`](CHANGELOG-archive-2026-06.md).
 
+## 2026-12-06 - Unit route cache gains a key-only mode as a staleness value
+
+- A same-goal suffix hit can return a different tile sequence of the same
+  cost than a search, so routes from the unit route cache depend on what
+  the cache has seen. Suffix hits are served for unit-cost models without
+  special transitions, and a consumer of such a model that needs the same
+  route on every peer or after a load could only disable the cache.
+  `UnitRouteStaleness::WholeWorldExactKeyOnly` keeps exact-key hits and
+  gives up suffix hits.
+- The opt-out is a third enumerator, not a new
+  `PathRuntimeCachePolicy` member. The 1.x contract fixes the public
+  data members of existing stable types and allows enumerators to be
+  appended, so a member would have had to wait for 2.0. An enumerator
+  also reaches every layer that already carries the policy, including the
+  path-agent tick configuration, with no new plumbing.
+- Folding it into the staleness enumeration costs nothing in expressible
+  behaviour. Key-only serving combined with `ScopedFeasible` would not give
+  history-independent routes, because a scoped entry can outlive an edit
+  that changes what a search returns, so that combination has no guarantee
+  a consumer could use. If 2.0 reopens the policy struct, staleness and
+  suffix reuse can be separated then.
+- Entries stored under the mode are not added to the suffix index, so a
+  store does less work. Switching to or from the mode drops every entry,
+  as every staleness switch does, which keeps the index consistent with
+  the entries it covers.
+- A new method on `PathRequestRuntime` was rejected: it would have been a
+  second configuration channel, held on the runtime, beside the policy the
+  runtime applies on every processing call.
+- The default stays `WholeWorldExact`. Changing it would change which
+  tiles existing consumers receive.
+
+## 2026-12-06 - Occupancy is restored from the index by an explicit call
+
+A `SparseResidentWorld` rematerializes an evicted chunk on a
+value-initialized page, so a chunk that is evicted and rematerialized
+under on-board agents comes back with clear occupancy bits while the
+`TileOccupancyIndex` still maps those agents.
+Movement validation reads the field, so it can admit a second agent onto
+such a tile. Since 1.1 this was a documented application duty with no
+library support: the index has no public iteration, so an application had
+to walk its own agent store to set the bits again.
+
+`restore_occupancy_from_index` now does that in one pass over the index.
+It is a free function the application calls, not something the pipeline
+does on its own.
+
+- **Not automatic.** The world does not know the index, and
+  `ensure_resident` returns only a handle. Detecting rematerialization
+  inside the movement entry points would add a residency comparison to
+  every call. Every sparse consumer would pay that, including one that
+  keeps its agent chunks resident and never needs the repair. It would
+  also change what an existing call does. An explicit call costs nothing
+  when it is not made.
+- **Whole index, not one chunk.** The table is keyed by tile hash and has
+  no per-chunk structure, so restoring one chunk scans the same slots as
+  restoring all of them. One entry point that covers every resident chunk
+  is the cheaper call after a batch of `ensure_resident` calls.
+- **Only clear bits are written.** A set bit may belong to a non-agent
+  source the index never sees, and the function has no reason to touch
+  it. The return value is the number of bits written, which is also the
+  number of dirty marks when a mask is given.
+- **No public iteration over the index.** The visit order follows the
+  table layout, which depends on capacity and history. Exposing it would
+  invite simulation results that depend on that order. The function
+  reaches the slots through a `detail` access type; the order cannot
+  affect its result, because setting bits commutes.
+- **Agent occupancy only.** The library can restore the bits of indexed
+  agents because the index holds the authoritative copy. Occupancy an
+  application sets from other sources shares the field but has no copy in
+  the library, so it is the application's to refill, like the page's
+  other fields.
+
+The function works on an always-resident world too, where it only repairs
+bits the application cleared itself.
+
+## 2026-12-06 - Frozen ECS and simulation consumer outside the 1.1.0 snapshot
+
+- The 1.1.0 compatibility snapshot reuses the 1.0.0 consumer, which reaches
+  no ECS or simulation header. A supplementary consumer for that surface,
+  written against the 1.1.0 stable headers and verified against the
+  `v1.1.0` tag, now lives at
+  `tests/frozen_consumers/1.1.0/ecs_sim_consumer.cc`.
+- It sits outside `compatibility/1.1.0/` because released snapshot
+  directories are compared byte-for-byte with their tags. Adding the file
+  there would fail that check, and weakening the check would remove the
+  guarantee that a snapshot is what was released.
+- It is built and run in the ordinary dev test tree rather than in the
+  release compatibility job, so every pull request compiles it against the
+  current headers with the project's warning flags. A source break in the
+  ECS or simulation layer then fails the pull request that causes it, not
+  the release run months later.
+- A dev-tree test is editable like any other, which a compatibility fixture
+  must not be. The manifest's per-file SHA-256, checked by the existing
+  snapshot checker on every pull request, makes an edit a visible checker
+  failure rather than a quiet fix. The same checker requires stable-only
+  includes, so the consumer cannot drift onto surface 1.x does not promise,
+  and requires the manifest to list exactly the files present, so an
+  unlisted helper cannot escape the checksum. A tag comparison was not used
+  because the consumer was written after its tag.
+- Its runtime checks assert only documented contracts: statuses and
+  enumerators for specific inputs, refusal without mutation, arrival on a
+  clear route, index synchronization, delta-frame chain and applicability
+  rules, declared defaults, constexpr arithmetic, and cheap relations that
+  follow from documented field meanings. Statistics, accounting totals,
+  schedule counts, coalescing totals, route lengths, intermediate positions,
+  and version numbers are read through structured bindings but never
+  compared with a constant. An early draft pinned several such values from
+  observed output; a frozen file that pins incidental values would turn an
+  allowed change into a false compatibility failure, so they were removed
+  before the file was frozen.
+- The one legitimate change is a deliberate, recorded 1.x behaviour
+  correction that contradicts an assertion. The file is not edited in place
+  to pass: a successor replaces it in the same pull request as the
+  correction, changing only that assertion so the successor still passes
+  against the original tag, and the manifest checksum is updated. A
+  design-decision fragment names the assertion, the correction, and why the
+  correction is within the support policy.
+- The next minor snapshot's consumer should absorb this coverage, so the
+  supplement does not become a permanent second mechanism.
+
+## 2026-12-06 - Long CI run blocks live in tools/ci_* scripts
+
+- `.github/workflows/ci.yml` and `tests/test_git_hooks.py` had reached the
+  24,000-token file limit. Ten long `run:` blocks moved verbatim into
+  `tools/ci_*.sh` scripts, and one Python heredoc into
+  `tools/ci_write_release_evidence.py`. Job ids, names, `needs`, `if`
+  conditions, matrices, triggers, permissions, step names and step order
+  are unchanged, and each step keeps its `env:` in the workflow.
+- The scripts use plain `set -e`, which is what GitHub's default shell
+  (`bash -e`) applied to the inline blocks, rather than the repository's
+  usual `set -euo pipefail`. Under pipefail the change-point download
+  could fail when `head -60` closes its pipe early. The benchmark-history
+  publication keeps the `set -euo pipefail` its block already had.
+- Workflow-contract tests read a moved block through the step that runs
+  it, so the same assertions apply to the script. The failure reporter
+  stays inline: it runs no repository code and has no checkout. Composite
+  actions and reusable workflows were not used, because reusable
+  workflows change check names and a local action needs a checkout first.
+- `tests/test_git_hooks.py` was split by topic into four modules that
+  share `tests/git_hooks_test_support.py`. Its autouse Git-isolation
+  fixture applies only to modules that import it by name.
+
+## 2026-12-06 - Harden four audit findings at their existing boundaries
+
+These exceptional corrections remove undefined behaviour or restore
+documented behaviour. They keep the existing APIs and error channels.
+
+- `PathAgentReplanQueue::request` refuses the largest `std::size_t` index.
+  Adding one to size its membership flags wrapped to zero and the subsequent
+  access was out of bounds. No agent span can contain that index, so the
+  guard belongs on the growth path. The call returns `false` and leaves the
+  queue intact.
+- `WeightedPortalSegmentCache` checks path tiles against the world shape
+  before capturing dependencies. A hand-built path can name a tile whose
+  chunk metadata a dense world would read out of bounds. Checking at the
+  cache boundary keeps the existing capacity precheck and no-store result.
+  Neither store entry point inserts the path. An out-of-shape refusal from
+  `store_checked` reports `Completed`, like its other no-store cases.
+- Region graphs retain their 32-bit index representation and sentinel. A
+  64-bit running total and one count check after the offset loop keep the
+  offset loop simple and prevent the adjacency arrays from using wrapped
+  counts. Building or updating a graph beyond the 32-bit region or portal
+  limit stops the process with a diagnostic.
+- A throwing `AutoExecTask` kernel still propagates its exception, and the
+  world records landed writes immediately. A run that throws cannot return
+  its dirty mask to the schedule. The task therefore retains the dirty bits
+  of started phases and returns them once, from its next completed run,
+  including an idle one. This keeps the schedule interface intact and wakes
+  `OnDirty` tasks for landed writes. The whole throwing phase is included
+  because the task cannot know which of its callbacks ran, so an `OnDirty`
+  task may wake for a write that did not happen.
+
+`ResumableWorkQueue` destruction was documented and pinned by a test.
+Retiring pending tickets from the destructor would dereference a caller-owned
+accountant that may already have been destroyed, the same lifetime problem
+identified for `EventStream`. Destruction leaves pending tickets outstanding
+in the accountant. A caller that wants them counted as dropped calls `clear()`
+while the accountant is alive.
+
 ## 2026-12-03 - Release 1.1.0 from main without a release candidate
 
 - The audit corrections ship as 1.1.0 cut from `main`. `main` also carries
@@ -27,6 +206,22 @@ older entries are in [`CHANGELOG-archive.md`](CHANGELOG-archive.md) and
 - The release-facing changelog keeps `1.0.0-rc.1` and later. Earlier
   sections moved unchanged to an archive file so the changelog stays under
   the 24,000-token file limit after assembly.
+
+## 2026-12-03 - Main carries a development version between releases
+
+- After 1.0.0, `main` kept declaring version 1.0.0 while it gained
+  unreleased fixes and experimental headers, so a build from `main`
+  produced a `version.h` and package that claimed to be the release with
+  different contents. `main` now moves to `<next minor>.0-dev` once a
+  release tag exists.
+- The `dev` prerelease label was chosen over a bare next version. A bare
+  `x.y.0` would require a compatibility snapshot for an unreleased minor
+  version, and a bare patch bump would predict the kind of the next release.
+  The label also makes an install of `main` reject versioned
+  `find_package` requests, which is the existing prerelease rule.
+- The cost is that the README and the packaging guide on `main` describe the
+  development checkout. The stable site is built from the release tag and
+  keeps the release wording.
 
 ## 2026-11-29 - Cap the deadlock threshold at the retry budget
 

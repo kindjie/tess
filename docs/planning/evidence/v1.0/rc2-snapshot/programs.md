@@ -205,3 +205,27 @@ byte-for-byte intact.
 This is preparation provenance, not exact-commit release evidence. The
 release-mode workflow must compile and run all three snapshots against the
 final candidate installation before publication.
+
+## 1.2.0 snapshot preparation: 2026-12-09
+
+The `compatibility/1.2.0` manifest and consumer CMake project were generated
+with the recorded Python program above after clearing the prerelease label.
+The stable and optional-stable header lists and aggregate membership equal
+the 1.1.0 manifest's. The public-name inventory adds only
+`restore_occupancy_from_index` in `tess/ecs/adapter.h`. The appended
+`UnitRouteStaleness::WholeWorldExactKeyOnly` enumerator is below the scanner's
+namespace-scope inventory.
+
+The source consumer combines the original 1.1.0 snapshot coverage with
+the supplementary 1.1.0 ECS and simulation checks and exercises both
+1.2.0 additions. The archive consumer is unchanged from 1.1.0. The archive
+fixtures were freshly produced by the recorded C++ generator compiled
+against a staged 1.2.0 installation. Each differs from its 1.1.0 counterpart
+only in the recorded library minor version and the archive checksum. The
+RC.1, 1.0.0, 1.1.0, and 1.2.0 consumer projects each configured, built, and
+passed both tests against that installation. The supplementary 1.1.0
+consumer also built and passed in the targeted test tree.
+
+This preparation records local evidence. The release-mode workflow must
+compile and run the snapshots against the final candidate installation
+before publication.

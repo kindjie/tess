@@ -16,8 +16,9 @@ being filed publicly.
 The `0.x` releases were pre-stable: their public APIs and data layouts
 changed between minor versions, and the [1.0 upgrade guide](upgrade-1.0.md)
 lists the changes from the last of them. From 1.0.0 on, the contract below
-applies; the [1.1 upgrade guide](upgrade-1.1.md) lists the corrections 1.1.0
-made to 1.0.0 behaviour. Release tags are the supported consumption points;
+applies. See the [1.2 upgrade guide](upgrade-1.2.md) for changes from 1.1.0
+and the [1.1 upgrade guide](upgrade-1.1.md) for changes from 1.0.0.
+Release tags are the supported consumption points;
 pin a tag or commit rather than a branch. The [roadmap](roadmap.md) records
 what is shipped, deferred, and out of scope.
 

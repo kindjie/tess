@@ -331,10 +331,11 @@ def test_check_repository_rejects_source_older_than_release(tmp_path):
   ) in cdv.check_repository(tmp_path)
 
 
-def test_repository_targets_v013_release():
+def test_repository_targets_v120_release():
   source = (cdv.REPO_ROOT / "cmake" / "tess-version.cmake").read_text(
     encoding="utf-8"
   )
 
   assert "set(TESS_VERSION 1.2.0)" in source
+  assert 'set(TESS_VERSION_PRERELEASE "")' in source
   assert cdv.check_repository() == []

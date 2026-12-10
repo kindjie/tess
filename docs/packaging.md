@@ -73,7 +73,7 @@ include(FetchContent)
 FetchContent_Declare(
   tess
   GIT_REPOSITORY https://github.com/kindjie/tess.git
-  GIT_TAG v1.1.0
+  GIT_TAG v1.2.0
   GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(tess)
@@ -117,18 +117,14 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="$HOME/.local"
 Then consume the exported target:
 
 ```cmake
-find_package(tess CONFIG REQUIRED)
+find_package(tess 1.2 CONFIG REQUIRED)
 target_link_libraries(my_target PRIVATE tess::tess)
 ```
 
-This development checkout identifies itself as `1.2.0-dev`. Prerelease
-packages deliberately reject versioned requests, so an install of this
-checkout is discovered unversioned, as above. Against a release, request its
-minor line: versioned discovery accepts compatible 1.x releases at or above
-the requested version, and from `v1.2.0` the request is
-`find_package(tess 1.2 CONFIG REQUIRED)`. The packaging guide of the latest
-release, reachable through the version selector, shows the request for that
-release.
+Versioned discovery accepts compatible 1.x releases at or above the
+requested version. Prerelease packages reject versioned requests. Use
+unversioned discovery when evaluating a development checkout or release
+candidate.
 
 ## Choose an include surface
 
@@ -167,7 +163,7 @@ before anything is proposed to a central registry:
   `CMakeDeps` without `CMakeToolchain` must now use the toolchain, or point
   `tess_DIR` at the package's `lib/cmake/tess`. Its test package checks the
   version against `TESS_EXPECTED_VERSION`, so a local run needs it set, for
-  example `TESS_EXPECTED_VERSION=1.2.0-dev conan create .`.
+  example `TESS_EXPECTED_VERSION=1.2.0 conan create .`.
 - `ports/tess/` — a checkout-based vcpkg overlay port. Use it with
   this command from the repository root:
 

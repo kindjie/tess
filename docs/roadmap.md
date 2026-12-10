@@ -70,18 +70,23 @@ budgeted-progress and maintenance evidence. The
 [budgeted-progress record][budgeted-progress] preserves its staged design and
 acceptance evidence.
 
-## The 1.0 and 1.1 releases
+## The 1.0, 1.1, and 1.2 releases
 
 The [v0.13-to-v1.0 execution plan][pre-rc-plan] records the completed
-prototype dispositions and the release checks. The RC.1, 1.0.0, and 1.1.0
-compatibility snapshots protect the stable surface. The 1.x compatibility
-promise is defined in the [support policy](support.md).
+prototype dispositions and the release checks. The compatibility snapshots
+for RC.1, 1.0.0, 1.1.0, and 1.2.0 protect the stable surface. The 1.x
+compatibility promise is defined in the [support policy](support.md).
 
 `v1.1.0` corrects memory-safety and wrong-result defects found by a full
 audit of 1.0.0, adds the `TESS_INSTALL` CMake option, and adds the
 experimental navigation headers. Its stable header and public-name inventory
 equals 1.0.0's. The [1.1 upgrade guide](upgrade-1.1.md) lists the behaviour
 it corrected.
+
+`v1.2.0` adds occupancy restoration from the ECS index and exact-key-only
+unit route caching. It improves joint-admission scaling and corrects
+four audit findings. The [1.2 upgrade guide](upgrade-1.2.md) lists the
+application-visible changes.
 
 ## Open after 1.0
 

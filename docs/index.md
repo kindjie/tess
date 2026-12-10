@@ -21,9 +21,8 @@ operation kernels are deterministic and operation-local; the
 [integration policy](integration-policy.md#determinism-across-thread-counts)
 gives its scope.
 
-This site documents the unreleased `v1.2.0` development API; the latest
-release is `v1.1.0`. The 1.x release line preserves the documented stable
-source API. See [support and compatibility](support.md)
+This site documents the `v1.2.0` release. The 1.x release line preserves the
+documented stable source API. See [support and compatibility](support.md)
 for the stability policy and the [roadmap](roadmap.md) for future work.
 { .tess-version }
 
@@ -187,9 +186,9 @@ C++20 compiler invoked as `c++` (verify the download against `SHA256SUMS` as
 [Installation](packaging.md) shows):
 
 ```sh
-curl -LO https://github.com/kindjie/tess/releases/download/v1.1.0/tess-1.1.0-headers.tar.gz
-tar -xzf tess-1.1.0-headers.tar.gz
-c++ -std=c++20 -Itess-1.1.0/include main.cc -o quickstart
+curl -LO https://github.com/kindjie/tess/releases/download/v1.2.0/tess-1.2.0-headers.tar.gz
+tar -xzf tess-1.2.0-headers.tar.gz
+c++ -std=c++20 -Itess-1.2.0/include main.cc -o quickstart
 ./quickstart
 ```
 
