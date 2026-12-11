@@ -2009,6 +2009,8 @@
       
         
       
+        
+      
     
     
     
@@ -2097,6 +2099,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-1.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.2
   
 
     
@@ -2412,7 +2442,7 @@ recipe below pins the release tag:</p>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nb">FetchContent_Declare</span><span class="p">(</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="s">tess</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="s">GIT_REPOSITORY</span><span class="w"> </span><span class="s">https://github.com/kindjie/tess.git</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="s">GIT_TAG</span><span class="w"> </span><span class="s">v1.1.0</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="s">GIT_TAG</span><span class="w"> </span><span class="s">v1.2.0</span>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="s">GIT_SHALLOW</span><span class="w"> </span><span class="s">TRUE</span>
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="p">)</span>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="nb">FetchContent_MakeAvailable</span><span class="p">(</span><span class="s">tess</span><span class="p">)</span>
@@ -2442,17 +2472,13 @@ by <code>cmake --install build --prefix ...</code>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>cmake<span class="w"> </span>-S<span class="w"> </span>.<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DCMAKE_PREFIX_PATH<span class="o">=</span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/.local"</span>
 </code></pre></div>
 <p>Then consume the exported target:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nb">find_package</span><span class="p">(</span><span class="s">tess</span><span class="w"> </span><span class="s">CONFIG</span><span class="w"> </span><span class="s">REQUIRED</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nb">find_package</span><span class="p">(</span><span class="s">tess</span><span class="w"> </span><span class="s">1.2</span><span class="w"> </span><span class="s">CONFIG</span><span class="w"> </span><span class="s">REQUIRED</span><span class="p">)</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nb">target_link_libraries</span><span class="p">(</span><span class="s">my_target</span><span class="w"> </span><span class="s">PRIVATE</span><span class="w"> </span><span class="s">tess::tess</span><span class="p">)</span>
 </code></pre></div>
-<p>This development checkout identifies itself as <code>1.2.0-dev</code>. Prerelease
-packages deliberately reject versioned requests, so an install of this
-checkout is discovered unversioned, as above. Against a release, request its
-minor line: versioned discovery accepts compatible 1.x releases at or above
-the requested version, and from <code>v1.2.0</code> the request is
-<code>find_package(tess 1.2 CONFIG REQUIRED)</code>. The packaging guide of the latest
-release, reachable through the version selector, shows the request for that
-release.</p>
+<p>Versioned discovery accepts compatible 1.x releases at or above the
+requested version. Prerelease packages reject versioned requests. Use
+unversioned discovery when evaluating a development checkout or release
+candidate.</p>
 <h2 id="choose-an-include-surface">Choose an include surface</h2>
 <p>The public CMake target is <code>tess::tess</code>. For a focused include surface, use
 <code>&lt;tess/pathfinding.h&gt;</code> for worlds and routing, <code>&lt;tess/simulation.h&gt;</code> for that
@@ -2486,7 +2512,7 @@ before anything is proposed to a central registry:</p>
   <code>CMakeDeps</code> without <code>CMakeToolchain</code> must now use the toolchain, or point
   <code>tess_DIR</code> at the package's <code>lib/cmake/tess</code>. Its test package checks the
   version against <code>TESS_EXPECTED_VERSION</code>, so a local run needs it set, for
-  example <code>TESS_EXPECTED_VERSION=1.2.0-dev conan create .</code>.</li>
+  example <code>TESS_EXPECTED_VERSION=1.2.0 conan create .</code>.</li>
 <li><code>ports/tess/</code> — a checkout-based vcpkg overlay port. Use it with
   this command from the repository root:</li>
 </ul>

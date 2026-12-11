@@ -1914,6 +1914,8 @@
       
         
       
+        
+      
     
     
     
@@ -2002,6 +2004,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.2
   
 
     
@@ -2229,6 +2259,15 @@ package by the release compatibility job of release-mode CI; ordinary CI runs
 the snapshot checker. The 1.1.0 snapshot reuses the 1.0.0 consumer sources
 unchanged, because 1.1.0 added no stable header or documented public name;
 its archive fixtures were produced by 1.1.0.</p>
+<p>The 1.2.0 snapshot carries forward the 1.1.0 source consumer and the
+supplementary ECS and simulation coverage below. It also checks
+<code>UnitRouteStaleness::WholeWorldExactKeyOnly</code> and
+<code>restore_occupancy_from_index</code>. The header classes and direct aggregate
+membership match 1.1.0. The public-name inventory adds only
+<code>restore_occupancy_from_index</code> in <code>tess/ecs/adapter.h</code>. The new enumerator
+is covered by the compiled consumer because the scanner records the enum
+type and does not enumerate its members. Both archive fixtures were
+produced by 1.2.0.</p>
 <p>A supplementary frozen consumer,
 <code>tests/frozen_consumers/1.1.0/ecs_sim_consumer.cc</code>, covers the stable ECS and
 simulation surface of 1.1.0: the ECS adapter concepts, shared components,
