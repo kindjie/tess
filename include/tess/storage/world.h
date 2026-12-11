@@ -256,7 +256,16 @@ class World<Shape, Schema, AlwaysResident> {
     return dirty_bounds_[static_cast<std::size_t>(key.value)];
   }
 
-  void mark_dirty(ChunkKey key, DirtyMask mask, Box3 bounds) noexcept {
+  // Forced inline together with `detail::meta_mark_dirty`; the note there
+  // gives the reason.
+#if defined(_MSC_VER)
+  __forceinline void
+#elif defined(__GNUC__) || defined(__clang__)
+  __attribute__((always_inline)) void
+#else
+  void
+#endif
+  mark_dirty(ChunkKey key, DirtyMask mask, Box3 bounds) noexcept {
     TESS_ASSERT(key.value < chunk_count);
     const auto slot = static_cast<std::size_t>(key.value);
     detail::meta_mark_dirty(dirty_masks_[slot], dirty_bounds_[slot], meta(key),
