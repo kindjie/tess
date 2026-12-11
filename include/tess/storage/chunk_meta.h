@@ -109,9 +109,23 @@ namespace detail {
 // ChunkMeta's comment), so the helpers take them by reference alongside the
 // residual struct.
 
-inline void meta_mark_dirty(DirtyMask& dirty_mask, Box3& dirty_bounds,
-                            ChunkMeta& meta, DirtyMask mask,
-                            Box3 bounds) noexcept {
+// Keep this forced inline, together with the always-resident
+// `World::mark_dirty` that calls it. With the content-version overflow check
+// in the body, Clang 19 on x86-64 costed this helper exactly at its inline
+// threshold and left it out of line, so every dirty chunk a planned run
+// merged paid a call and a by-value `Box3` copy. Forcing this helper alone
+// moves the cliff up to `World::mark_dirty`, which then goes out of line in
+// tight marking loops; both are forced. MSVC needs its spelling while
+// Clang/GCC share the GNU attribute.
+#if defined(_MSC_VER)
+__forceinline void
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline)) inline void
+#else
+inline void
+#endif
+meta_mark_dirty(DirtyMask& dirty_mask, Box3& dirty_bounds, ChunkMeta& meta,
+                DirtyMask mask, Box3 bounds) noexcept {
   if (mask.empty()) {
     return;
   }
