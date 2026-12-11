@@ -34,6 +34,464 @@ entries from 2026-07-13 through 2026-07-31 are in
 entries from 2026-07-12 and earlier are in
 [`optimization-log-archive-2026-06-07.md`](optimization-log-archive-2026-06-07.md).
 
+## 2026-12-09 - Whole-suite check of the library changes since 1.1.0
+
+**Decision:** no change merged since 1.1.0 raises instructions per
+iteration by more than 1% on any shared benchmark. One lab case is about
+4% slower in CPU time with fewer instructions; it is recorded here and
+left as is.
+
+The check compared unmodified trees at the `v1.1.0` tag (`b3e62779`) and
+at `47b7b398`, built with Clang 19.1.7 in Release on a Zen 2 SteamOS
+handheld. It covered both benchmark binaries, normal and diagnostics.
+User-mode instructions and branches per iteration used the fixed-N total
+minus the one-iteration total, divided by N minus one, with the same N
+on both sides.
+
+Of 536 shared binary and registration pairs, 532 gave an estimate. The
+four others are two manual-time registrations per binary that fix their
+own iteration counts; their equal-iteration process totals differ by
+less than 0.04%.
+
+| Instructions per iteration | Pairs |
+| --- | ---: |
+| Within ±1% | 508 |
+| Lower by more than 1% | 24 |
+| Higher by more than 1% | 0 |
+
+The 24 lower pairs are the joint and PIBT movement lab cases in both
+binaries, from -92.6% (`lab/joint_chain_reset_128x128/1024`) to -10.9%
+(`lab/pibt_chain_reset_128x128/128`). Four joint scaling registrations
+exist only at the head and have no comparison.
+
+CPU timing ran eight interleaved rounds over those 24 pairs and four
+unchanged controls; round one was discarded because the governor could
+not be pinned. Twenty pairs were faster by more than 3% in every
+retained round. `lab/pibt_headon_denied_128x128/256` (normal, -2.56%)
+and `/512` (diagnostics, -3.11%) fell short of that criterion.
+`lab/pibt_chain_reset_128x128/512` was slower in both binaries, +3.93%
+and +4.27%, while its instructions fell 35.7%. Three controls stayed
+within ±0.1% by median; one diagnostics control ranged from -10.1% to
++9.4% across rounds, so timing differences in that binary below about
+10% rest on the instruction counts, not the clock.
+
+Limits are one device, one session, one compiler and the stock unpinned
+governor. The comparison is between full builds, so it combines library,
+benchmark-source and layout effects. GCC was not scanned.
+
+## 2026-12-09 - Cost of unconditional precondition checks
+
+**Decision: rejected.** The `fail_fast` checks stay unconditional.
+
+The experiment compared `47b7b398` with a Clang 19.1.7 Release build whose
+inline `fail_fast` body was `__builtin_unreachable()`. It ran on a Zen 2
+SteamOS handheld. The unchecked compiler can remove the branch and assume
+every precondition holds, so the instruction reduction is an upper bound
+for a simple check opt-out.
+
+User-mode instructions per iteration used the fixed-N total minus the
+one-iteration total, divided by N minus one. Two checked captures
+bracketed each unchecked capture. Two registrations exceeded 0.1%
+checked-to-checked variation and two enforce fixed iteration counts.
+Of 275 registrations, 271 were usable. The median was effectively 0%
+and P10 was -0.29%. The largest reduction was -8.24%
+(`scheduler/resumable_work_step`). Across the six scheduler cases, the
+full range was -8.24% to -1.02% and P10 to P90 was -7.91% to -1.59%.
+`storage/world_dirty_mark_clear` rose from 34 to 70 instructions.
+
+CPU timing ran seven interleaved rounds with three repetitions per side
+for the fifteen largest instruction reductions and five controls. Round
+one was dropped because short checked-side controls ran about 30% slower
+on the unpinned governor. The remaining columns give each side's median
+CPU time and the median and range of the six paired percentage changes.
+
+| Benchmark | Checked ns | Unchecked ns | Paired change | Paired range |
+| --- | ---: | ---: | ---: | ---: |
+| `scheduler/auto_exec_tick` | 2380.7 | 1841.3 | -22.71% | -22.86% to -22.34% |
+| `scheduler/dirty_trigger` | 66.8 | 62.6 | -6.33% | -7.23% to -5.47% |
+| `scheduler/cadence_dispatch_100` | 785.2 | 759.9 | -3.42% | -4.02% to -2.83% |
+| `maintenance/chunk_dirty/mixed/coalescing/64/4096` | 106604.0 | 103932.0 | -2.53% | -3.19% to -1.67% |
+
+Three controls had paired medians within ±0.2%. The navigation control
+was +0.78%, and `topology/area_lookup` was +1.49% despite effectively
+equal instruction counts. The latter is consistent with code placement.
+Effects below about 2% are not attributable on this run.
+
+Follow-up: profile `scheduler/auto_exec_tick` in normal builds. The
+unchecked build saved about 0.54 µs per tick in this fixture. This
+evidence is from one unpinned device and run day.
+
+## 2026-12-09 - Joint movement admission on Linux x86-64
+
+The four standalone workloads from the 2026-12-06 joint-admission
+scaling experiment ran on a Zen 2 handheld under SteamOS. The SDK
+supplied Clang 19.1.7 and GCC 14.2. The probe used
+`-std=c++20 -O2 -DNDEBUG`. Each comparison used `40471f39` before and
+`47b7b398` after. The benchmark builds used the same post-change fixture
+source on both sides.
+
+All 24 probe comparisons were faster after the change. The handheld
+speedup was smaller than the published Mac speedup in every probe cell.
+For 65,536 shuffled agents, Clang measured about 47× on the handheld
+and 138× on the Mac. At 32,768 agents, the handheld still reduced
+convoy and blocked-queue steps from tens of seconds to a few milliseconds.
+
+Times are median milliseconds per step. Ratios are pre/post.
+
+| Workload | Agents | Clang 19 pre → post (ratio) | GCC 14 pre → post (ratio) | Mac ratio |
+| --- | ---: | ---: | ---: | ---: |
+| Scattered, shuffled | 1,024 | 0.3512 → 0.1143 (3.07×) | 0.2933 → 0.0902 (3.25×) | 9.00× |
+| Scattered, shuffled | 8,192 | 17.7244 → 1.2859 (13.78×) | 13.3536 → 1.0580 (12.62×) | 25.46× |
+| Scattered, shuffled | 65,536 | 773.3308 → 16.2853 (47.49×) | 823.5504 → 18.1076 (45.48×) | 137.77× |
+| Scattered, key order | 1,024 | 0.0564 → 0.0349 (1.62×) | 0.0611 → 0.0505 (1.21×) | 2.07× |
+| Scattered, key order | 8,192 | 0.7715 → 0.4277 (1.80×) | 0.8334 → 0.5924 (1.41×) | 3.56× |
+| Scattered, key order | 65,536 | 20.3453 → 7.2407 (2.81×) | 19.3564 → 8.6478 (2.24×) | 9.28× |
+| Moving convoy, tail first | 1,024 | 14.0929 → 0.1303 (108.16×) | 9.4706 → 0.0941 (100.64×) | 243.92× |
+| Moving convoy, tail first | 8,192 | 818.5398 → 1.1420 (716.76×) | 1396.9116 → 0.7980 (1750.52×) | 2275.74× |
+| Moving convoy, tail first | 32,768 | 15489.8457 → 3.8791 (3993.15×) | 23636.4963 → 3.8964 (6066.24×) | 9656.42× |
+| Blocked queue, head first | 1,024 | 14.7980 → 0.0538 (275.06×) | 10.0337 → 0.0699 (143.54×) | 277.83× |
+| Blocked queue, head first | 8,192 | 1185.6762 → 0.4974 (2383.75×) | 1454.5091 → 0.6176 (2355.10×) | 2541.07× |
+| Blocked queue, head first | 32,768 | 21536.1521 → 2.4010 (8969.66×) | 24053.3574 → 2.7993 (8592.63×) | 11107.69× |
+
+Fitting log time against log agent count at the three measured sizes
+gives the following time multiplier per doubling. The shuffled, convoy
+and blocked workloads still move from roughly 4× toward 2× under both
+compilers. The already ordered workload starts closer to linear.
+
+| Workload | Clang 19 pre → post | GCC 14 pre → post | Mac pre → post at same sizes |
+| --- | ---: | ---: | ---: |
+| Scattered, shuffled | 3.61× → 2.29× | 3.76× → 2.42× | 3.92× → 2.49× |
+| Scattered, key order | 2.67× → 2.43× | 2.61× → 2.36× | 2.80× → 2.18× |
+| Moving convoy, tail first | 4.04× → 1.98× | 4.82× → 2.10× | 4.49× → 2.15× |
+| Blocked queue, head first | 4.29× → 2.13× | 4.78× → 2.09× | 4.46× → 2.13× |
+
+The lab comparison used seven interleaved rounds with three replicates
+per side and Release `-O3 -DNDEBUG`. These are pre/post median CPU-time
+ratios. A dash means the comparison was unavailable.
+
+| Lab benchmark | Clang 19 | GCC 14 | Published Mac |
+| --- | ---: | ---: | ---: |
+| `lab/joint_headon_denied_128x128/64` | 1.40× | — | 1.28× |
+| `lab/joint_headon_denied_128x128/256` | 2.45× | — | 2.81× |
+| `lab/joint_headon_denied_128x128/512` | 2.46× | — | 4.22× |
+| `lab/joint_chain_reset_128x128/128` | 8.64× | — | 14.25× |
+| `lab/joint_chain_reset_128x128/512` | 9.48× | — | 15.16× |
+| `lab/joint_chain_reset_128x128/1024` | 8.57× | — | 17.27× |
+| `lab/joint_scattered_shuffled_1024x1024/4096` | 8.46× | — | — |
+| `lab/joint_scattered_shuffled_1024x1024/16384` | 23.72× | — | — |
+| `lab/joint_single_file_tail_first_32768x8/4096` | 488.82× | — | — |
+| `lab/joint_single_file_tail_first_32768x8/16384` | 2103.76× | — | — |
+| `lab/pibt_headon_denied_128x128/64` | 1.31× | 1.12× | — |
+| `lab/pibt_headon_denied_128x128/256` | 1.03× | 1.46× | — |
+| `lab/pibt_headon_denied_128x128/512` | 1.04× | 1.41× | — |
+| `lab/pibt_chain_reset_128x128/128` | 1.29× | 1.06× | — |
+| `lab/pibt_chain_reset_128x128/512` | 0.96× | 1.24× | — |
+| `lab/pibt_chain_reset_128x128/1024` | 1.20× | 1.44× | — |
+
+Clang's `lab/pibt_chain_reset_128x128/512` was the one slower lab case,
+at +3.6% CPU time, even as its instruction count fell from 1.53 million
+to 0.98 million per iteration. All six comparable GCC PIBT cases were
+faster. The original GCC joint-movement lab runs triggered the mutable
+benchmark-barrier miscompile described in the 2026-12-09 GCC barrier
+record, so those timings are excluded. The standalone movement counts
+agreed across revisions in every cell.
+
+Limits are one device, one session, external power and the stock
+unpinned governor. The slowest pre-change line cases used three timed
+steps after warm-up. Scattered fixtures use standard-library random
+distributions and shuffling, which produced different movement counts
+on the two platforms. The scaling fits summarize the measured sizes.
+
+## 2026-12-09 - GCC 14 benchmark result barrier
+
+The optimized GCC 14.2 build failed joint-movement lab self-checks that
+passed under Clang 19. The reported denied-swap or advanced count was
+wrong, while agent positions, destination occupancy and the other counts
+were correct. The pattern occurred on both sides of the admission change,
+with a different set of failing registrations. Direct fixture calls and
+50 movement tests passed under GCC in Release.
+
+The pinned Google Benchmark small-scalar overload uses a mutable
+`+m,r` asm operand. With a member of an aggregate reassigned in a loop,
+GCC scalar replacement can split the memory input and output into
+different locations. The empty asm leaves the output slot unwritten,
+and the self-check reads it. Disabling tree scalar replacement made
+the original lab benchmarks pass.
+
+A dependency-free reproduction is a three-word result returned by a
+no-inline function. Reassign it inside a loop, put the checked field
+through `asm volatile("" : "+m,r"(result.checked) : : "memory")`, then
+read that field after the loop. With an expected value of 64, GCC 14.2
+read 0 at `-O1`, `-O2` and `-O3`. GCC `-O0`, Clang `-O3` and
+GCC `-O3 -fno-tree-sra` read 64. Passing a disposable scalar copy also
+read 64.
+
+Benchmark barriers now use copies for the 37 small scalar member
+operands. The whole-suite smoke also exposed a checked pointer passed
+through a mutable barrier in the stale field-product-cache benchmark
+under GCC, along with locally stored counts in render-delta, scheduler
+and ECS checks. Each barrier now takes a disposable copy. The checks
+still read the result produced by the operation. These nine further
+failures were not reduced to separate reproductions; each failed with
+the lvalue and passed with the copy, which also shows the library
+returned the expected value in every case.
+
+The source check in `tests/test_workload_matrix.py` rejects the member
+form only. A plain local read after its own barrier is not detected
+statically; the optimized GCC one-iteration pass below is what finds it.
+
+On a Zen 2 SteamOS handheld, the pinned SDK built the patched
+`tess_bench` in Release with GCC 14.2 and Clang 19.1.7. Both runs
+reported all 275 registered cases without errors, including all ten
+joint-movement registrations. The smoke used `--benchmark_min_time=1x`.
+Two manual-time registrations use their configured counts of 2,000
+and 1,000. The registration list is unchanged. The source convention
+check also passed.
+
+The benchmark CI lanes use Clang. GCC 14 builds and tests in CI use
+Debug presets, so the optimized GCC benchmark behavior fell outside
+those lanes.
+
+## 2026-12-09 - Inlining cliff in the per-chunk dirty merge
+
+**Decision: accepted.** `detail::meta_mark_dirty` and the always-resident
+`World::mark_dirty` are forced inline. Every precondition check stays.
+
+The unchecked-preconditions experiment of the same day left
+`scheduler/auto_exec_tick` unexplained: removing the checks saved 7.6% of
+its instructions and 23% of its time, far more than the checks execute.
+This follow-up used the same Zen 2 SteamOS handheld, Release builds of
+`79b4db84` under Clang 19.1.7 and GCC 14.2, and the same subtraction of
+a one-iteration run for user-mode instructions and branches per
+iteration.
+
+The tick merges the dirty marks of 64 chunks. Each merge calls
+`World::mark_dirty`, which forwards to `meta_mark_dirty`. Clang's inline
+remarks cost that helper at 325 against a threshold of 325 with the
+`ContentVersion` overflow check in its body, and at 280 without it. Left
+out of line, each chunk paid a call, six saved registers and a 48-byte
+`Box3` copied through the stack. Marking `fail_fast` cold and noinline,
+or the overflow branch unlikely, changed none of the six scheduler
+counts.
+
+Instructions / branches per iteration under Clang 19:
+
+| Variant | `scheduler/auto_exec_tick` | `storage/world_dirty_mark_clear` |
+| --- | ---: | ---: |
+| Before | 23,745 / 2,117 | 34 / 5 |
+| Helper forced inline | 22,281 / 2,052 | 76 / 8 |
+| `Box3` passed by reference | 23,430 / 2,117 | 60 / 8 |
+| Forced at the merge call site only | 22,281 / 2,052 | 34 / 5 |
+| Helper and `World::mark_dirty` forced | 22,281 / 2,052 | 34 / 5 |
+| Checks removed | 21,945 / 1,982 | 70 / 7 |
+
+Forcing the helper alone moved the cliff up: `World::mark_dirty` then
+went out of line in the mark-and-clear loop. Forcing both keeps that
+loop as it was. The call-site variant measured the same and needed a
+friend declaration in `World`. The accepted change is two attributes and
+adds 784 bytes to the 2.5 MB text section of the benchmark binary.
+
+Of 275 registrations, 273 gave subtracted counts with both functions
+forced. The tick was the only one to move by more than 1% in
+instructions (-6.17%, branches -3.07%). Under GCC 14.2 the tick went
+from 23,567 to 23,250 instructions (-1.35%) and from 2,552 to 2,488
+branches. The other five scheduler cases,
+`storage/world_dirty_mark_clear` and
+`storage/world_dirty_chunks_iteration` kept their GCC counts.
+
+CPU time for the accepted source under Clang 19, ten interleaved rounds
+with the first dropped, as each side's median and the median and range
+of the nine paired changes:
+
+| Benchmark | Before ns | After ns | Paired change | Paired range |
+| --- | ---: | ---: | ---: | ---: |
+| `scheduler/auto_exec_tick` | 2388.0 | 1856.0 | -22.29% | -22.39% to -22.07% |
+| `scheduler/cadence_dispatch_100` | 790.7 | 781.3 | -1.25% | -1.52% to +0.04% |
+| `scheduler/dirty_trigger` | 64.2 | 67.1 | +4.53% | +4.04% to +5.59% |
+| `scheduler/empty_tick` | 29.7 | 29.7 | +0.08% | -0.40% to +1.06% |
+| `scheduler/event_trigger` | 16.6 | 16.6 | -0.35% | -1.54% to +1.02% |
+| `scheduler/resumable_work_step` | 27.2 | 27.1 | -0.05% | -0.84% to +2.14% |
+
+Four controls outside the scheduler had paired medians within ±0.04%.
+`scheduler/dirty_trigger` is about 3 ns slower at identical instruction
+and branch counts, and rose by 2.9% and 4.2% in the two other variants
+that were timed. That is consistent with code placement, and it is
+recorded here and left as is.
+
+Limits: one unpinned device and run day. Arm and MSVC were not measured;
+MSVC uses `__forceinline` and is covered by the build only. GCC was
+counted for eight registrations and not timed.
+
+## 2026-12-06 - Joint movement admission cost versus agent count
+
+A standalone probe called `advance_path_agents_with_joint_movement` for
+one step under `SwapPolicy::Forbid` on a 1024x1024 grid and a 131072x8
+strip. The original counter runs isolated four terms whose work count
+quadrupled per doubling of agents. They were occupant-index insertion sort
+(inversions between span order and tile-key order), sorted-vector claim
+insertion (shifting later claims), chain propagation (a span sweep per link
+of a tail-first convoy), and cycle discovery (revisiting blocked prefixes
+and clearing an N-byte array per start).
+
+Fresh uninstrumented timings used AppleClang 21 on arm64 with
+`-std=c++20 -O2 -DNDEBUG`. The probe reserved scratch once, warmed up, and
+took the median of 3–9 steps per workload and size with reset outside the
+timed interval. The two-credit runs shared a loaded host. One-minute load
+averages ranged from 6.31 to 11.49 around the original run and were 11.21
+around the final run. Times are in milliseconds per step.
+
+| Workload | Agents | Original | Final |
+| --- | ---: | ---: | ---: |
+| Scattered, shuffled | 1,024 | 0.2251 | 0.0250 |
+| Scattered, shuffled | 8,192 | 11.5709 | 0.4545 |
+| Scattered, shuffled | 65,536 | 818.7493 | 5.9428 |
+| Scattered, key order | 1,024 | 0.0403 | 0.0195 |
+| Scattered, key order | 8,192 | 0.6089 | 0.1712 |
+| Scattered, key order | 65,536 | 19.2460 | 2.0743 |
+| Moving convoy, tail first | 1,024 | 7.6103 | 0.0312 |
+| Moving convoy, tail first | 8,192 | 662.0132 | 0.2909 |
+| Moving convoy, tail first | 32,768 | 13,929.3905 | 1.4425 |
+| Blocked queue, head first | 1,024 | 6.5013 | 0.0234 |
+| Blocked queue, head first | 8,192 | 577.3310 | 0.2272 |
+| Blocked queue, head first | 32,768 | 11,497.5652 | 1.0351 |
+
+A log-log fit over all measured doublings gives the following slopes and
+implied time multipliers per doubling.
+
+| Workload | Original slope (multiplier) | Final slope (multiplier) |
+| --- | ---: | ---: |
+| Scattered, shuffled | 1.97 (3.91x) | 1.35 (2.56x) |
+| Scattered, key order | 1.47 (2.76x) | 1.15 (2.22x) |
+| Moving convoy, tail first | 2.17 (4.50x) | 1.10 (2.15x) |
+| Blocked queue, head first | 2.16 (4.47x) | 1.07 (2.10x) |
+
+Stage A accepted. The sorted occupant pairs preserve key lookup, the
+open-addressed claim set preserves membership, and cycle discovery
+visits each pending agent at most once. An earlier walk follows the same
+successors and already handles any cycle on that suffix.
+
+Stage B accepted. The ready heap orders waiters by sweep and span index.
+A waiter after its vacating occupant runs in that occupant's sweep.
+A waiter before it first becomes eligible in the next sweep. The heap
+therefore preserves contention and admission order. Both stages were
+checked independently against the original, with zero differences in the
+complete output streams for 27,648 joint and 4,608 PIBT cases per stage.
+The cases cover agent states, stats, observer sequences and occupancy.
+Allocation tests cover the first reserved pass and subsequent reuse.
+
+Three interleaved runs of each existing lab benchmark used the bench
+preset's Release compile flags and the same benchmark source and library on
+both sides. Median CPU times for denied head-ons at 64/256/512 pairs
+changed from 4.07/43.30/154.71 us to 3.17/15.43/36.70 us. Chain reset at
+128/512/1,024 agents changed from 59.98/361.70/898.44 us to
+4.21/23.86/52.01 us.
+
+Limits apply to one loaded host, single-step timings, and no path planning.
+The exponents summarize the measured range. Hash probes have expected
+constant cost at the chosen load factor, and scratch grows linearly.
+No Linux, GCC, or MSVC timing was measured.
+
+## 2026-12-05 - Whole-suite check of the 1.1.0 library changes
+
+**Decision:** two slowdowns the audit fixes left under one compiler were
+removed before the 1.1.0 release (#343). The remaining measured costs are
+accepted.
+
+Two measurements compared the library before the audit fixes (the merge
+base of the fix change) with the 1.1.0 contents as first prepared. The
+benchmark sources are identical on both sides.
+
+**Hosted paired runs.** `paired-bench.yml` in confirm mode over fifteen
+benchmarks on the simulation, scheduler, maintenance and render-baseline
+paths that the earlier runs had not selected.
+
+- `path/agent_tick_100_unit_clean_512x512` +3.3% [+3.0%, +4.0%], about
+  15 ns on 467 ns; `scheduler/auto_exec_tick` +1.9% [+1.4%, +2.4%], about
+  28 ns. Both are below the tool's materiality floor.
+- `maintenance/dense/fifo/512` -9.1% and `maintenance/sparse/coalescing/256`
+  -5.7%.
+- The joint-movement, PIBT, unit-tick-with-edit, cadence and render-delta
+  benchmarks moved by less than 1%, with intervals that span zero.
+
+**Steam Deck whole-suite scan.** Clang 19.1.7 in the Steam Runtime 4 SDK
+image, built and run on the device (Zen 2). Every registered benchmark in
+`tess_bench` (271, five alternating rounds) and `tess_bench_diagnostics`
+(265, two rounds) ran with `--benchmark_min_time=0.2s`. A benchmark counts
+as changed when every round's ratio is beyond 3% in one direction. The CPU
+governor was not pinned; the device refused the unattended request.
+User-mode instruction counts for a fixed iteration count
+(`perf stat -e instructions:u`) separated code costs from timing effects;
+they repeat to about five digits.
+
+- Faster in both binaries, 29 benchmarks, among them the field cache
+  family by 26% to 36%, the 512x512 goal-set and product builds by 29% to
+  73%, the cached portal segment by 51% to 53%, and the FIFO and
+  coalescing maintenance schedulers by 8% to 21%.
+- Slower in both binaries: the two shared distance-field batches
+  (`path/distance_field_batch_100_shared_room_portals_512x512` +6.3% and
+  +6.7%, its sparse form +5.3% and +6.3%) and the two portal product
+  replays (+3.5% to +4.2%, about 0.8 ns on 20 ns).
+- `fields/goalset_build_256` read +10.8% in one binary and -1.4% in the
+  other, and was first read as a code-placement effect. Its instruction
+  count was 9.4% higher in both binaries, so it was a real cost.
+- Other one-binary movements, some in opposite directions
+  (`storage/world_dirty_chunks_iteration` +37% and -34%). The two storage
+  iteration benchmarks and two weighted agent ticks had instruction counts
+  equal to within 0.01% before and after, so these are code placement.
+
+**The distance-field read (removed).** The batch is one field build and
+100 `distance_field_path` reads. The audit fixes added a size check to the
+reader's preconditions. With one more early return ahead of the walk
+loop, Clang 19 treated the loop's path append as a cold call site
+(`-Rpass-missed=inline`: cost 220, threshold 45 instead of 250) and
+stopped inlining it, which cost a call per path node. It was the only
+call site in the `tess_bench.cc` translation unit that lost inlining.
+Marking the check no-inline or moving it to its own statement did not
+help. Moving the walk into its own function did: instructions for 200
+iterations of the room-portals batch were 13.517e9 before the audit
+fixes, 13.999e9 after them and 13.492e9 with the split, and the batches
+timed within 0.6% of their figures before the audit fixes. The check
+stays.
+
+**The product build (removed).** The dense field-product builders called
+`add_chunk`, which scans the recorded chunks for a duplicate, once per
+flooded tile. The audit fixes changed that scan to start from the newest
+entry, which made builds from few goals cheaper and
+`fields/goalset_build_256`, whose flood alternates between chunks,
+dearer. The builders now test a per-chunk mark. Instructions before the
+audit fixes, after them and with the mark: `fields/goalset_build_256`
+(5000 iterations) 8.010e9, 8.763e9, 4.592e9;
+`fields/goalset_build_16_512x512` (20 iterations) 54.389e9, 10.855e9,
+0.752e9. Hosted paired runs against the first-prepared contents measured
+`fields/goalset_build_256` -62.7% [-62.8%, -62.2%] and the 512x512 build
+-91.3%; the hosted runners had not shown the 256-goal slowdown (-3.9%
+across the audit fixes).
+
+**Accepted.** The two portal product replays stay about 4% slower than
+before the audit fixes: six instructions per replay for the checks the
+fixes added, on a 20 ns read.
+
+**Scan of the release contents.** The whole-suite scan was repeated on
+2026-12-06 against the contents that were tagged (five and three rounds).
+Thirty-one benchmarks were faster in both binaries. Slower in both were
+the two portal product replays and
+`storage/world_dirty_chunks_iteration_16k`. Apart from the two replays,
+whose cost is accepted above, every benchmark slower in every round in
+either binary had instruction counts within 0.01% before and after,
+except `ecs/index_move` at +0.65%: one compare and branch per move, from the
+source check in `TileOccupancyIndex::move` that the audit fixes promoted
+from a debug assertion to a check in every build. It timed +1.7% in one
+binary and +24% in the other (about 3 ns on 13 ns) for the same added
+instruction, and is accepted.
+
+**Method note.** A movement in one binary and not the other is not
+evidence of code placement by itself: `fields/goalset_build_256` looked
+like that and was real. Counting instructions for a fixed iteration count
+decides it in seconds.
+
+Not done: a pinned-governor run, and a second Clang version or GCC on the
+device.
+
 ## 2026-11-29 - Hot-path cost of the audit fixes
 
 **Decision:** accept the measured costs below. Two regressions found by

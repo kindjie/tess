@@ -37,6 +37,16 @@ the snapshot checker. The 1.1.0 snapshot reuses the 1.0.0 consumer sources
 unchanged, because 1.1.0 added no stable header or documented public name;
 its archive fixtures were produced by 1.1.0.
 
+The 1.2.0 snapshot carries forward the 1.1.0 source consumer and the
+supplementary ECS and simulation coverage below. It also checks
+`UnitRouteStaleness::WholeWorldExactKeyOnly` and
+`restore_occupancy_from_index`. The header classes and direct aggregate
+membership match 1.1.0. The public-name inventory adds only
+`restore_occupancy_from_index` in `tess/ecs/adapter.h`. The new enumerator
+is covered by the compiled consumer because the scanner records the enum
+type and does not enumerate its members. Both archive fixtures were
+produced by 1.2.0.
+
 A supplementary frozen consumer,
 `tests/frozen_consumers/1.1.0/ecs_sim_consumer.cc`, covers the stable ECS and
 simulation surface of 1.1.0: the ECS adapter concepts, shared components,

@@ -9,6 +9,100 @@ and their rationale are recorded separately in
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-11
+
+### Added
+
+- `restore_occupancy_from_index<World, OccupancyTag>(world, index,
+  dirty_mask)` in `tess/ecs/adapter.h` sets the occupancy field again for
+  every tile the `TileOccupancyIndex` maps whose bit is clear, and returns
+  the number of bits it set. A sparse world rematerializes an evicted
+  chunk on a fresh page, so the chunk starts unoccupied while the index
+  still maps the agents standing in it, and movement validation would
+  admit a second agent onto such a tile. Until now an application had to
+  set those bits itself. Call the function after the last
+  `ensure_resident` that brings such a chunk back and before the next
+  movement step. It skips tiles whose chunk is not resident, changes
+  neither residency nor the eviction order, leaves the index unchanged,
+  and does not allocate. It restores agent occupancy only; occupancy set
+  from other sources is still the application's to refill. Nothing calls
+  it automatically.
+- `UnitRouteStaleness::WholeWorldExactKeyOnly`, a third mode for the unit
+  route cache. It keeps the whole-world invalidation of `WholeWorldExact`
+  and serves exact `(start, goal)` hits only, so a cached route has the
+  tile sequence a search returns and does not depend on earlier requests.
+  Select it through `PathRuntimeCachePolicy::unit_route_staleness` or
+  `UnitRouteCache::set_staleness`. Until now a unit-cost model without
+  special transitions, the kind that gets suffix hits, had that
+  independence only with the cache disabled by a zero entry cap. The
+  default is unchanged. A consumer that switches exhaustively over
+  `UnitRouteStaleness` needs a case for the new value.
+
+### Changed
+
+- Between releases, `main` now identifies itself as the next development
+  version (`1.2.0-dev` after 1.1.0) instead of as the last release. An
+  install of a development checkout rejects versioned `find_package`
+  requests, as every prerelease does; discover it unversioned or use a
+  release tag.
+
+### Fixed
+
+- Fixed `PathAgentReplanQueue::request` accepting the largest `std::size_t`
+  as an agent index, the value a "no agent" sentinel usually has. Growing
+  the queue's membership flags for it wrapped to zero, emptied them, and
+  then read and wrote outside them. The request is now refused and returns
+  `false`, leaving the queue unchanged.
+- Fixed `WeightedPortalSegmentCache` storing a hand-built path that holds a
+  tile outside the world's shape. On an `AlwaysResidentWorld` the store
+  could read chunk metadata out of bounds in a build without assertions.
+  `store` and `store_checked` now leave such a path out of the cache, and
+  `store_checked` returns `Completed` as it does for the other paths it
+  does not store. Paths returned by a search are stored as before.
+- A region graph build or update now stops the process with a diagnostic
+  when the graph would hold more regions or portals than its 32-bit indexes
+  can number, instead of wrapping the counts and indexing out of bounds.
+  Reaching that limit takes more than four billion regions.
+- Fixed `AutoExecTask` never reporting the dirty mask of a run that a
+  throwing kernel ended, so `OnDirty` tasks were not triggered for writes
+  that had landed. The task now returns the dirty bits of every phase that
+  had started from its next completed run, including an idle one. That mask
+  covers the whole phase that threw, so it can name a bit whose write did
+  not happen.
+- Fixed the Traffic Lab demo reporting ready before it had drawn its first
+  frame. A page snapshot taken in that gap carried the ready marker and an
+  empty readout, which made the documentation build's browser smoke check
+  fail now and then. The first frame now runs before the page reports ready.
+
+### Performance
+
+- Joint movement admission scales better when agents arrive in spawn order
+  or form long moving or blocked queues. In a one-step benchmark on an Arm
+  laptop, 65,536 shuffled agents went from 819 ms to 5.94 ms. At 32,768
+  agents a tail-first convoy went from 13.9 s to 1.44 ms, and a head-first
+  blocked queue went from 11.5 s to 1.04 ms. On a Zen 2 Linux handheld
+  under Clang 19, the same cases went from 773 ms to 16.3 ms, 15.5 s to
+  3.9 ms, and 21.5 s to 2.4 ms. The gain depends on the hardware.
+  Admission results, span-order tie-breaks, and observer order are
+  unchanged.
+- Marking a chunk dirty on an always-resident world is now forced inline.
+  Clang 19 on x86-64 had left the helper behind `World::mark_dirty` out of
+  line, so the dirty marks an `AutoExecTask` merges after a run each paid
+  a function call and a 48-byte copy. On a Zen 2 Linux handheld a
+  scheduler tick that merges 64 dirty chunks went from 2,388 ns to
+  1,856 ns under Clang 19 (6.2% fewer instructions), and used 1.3% fewer
+  instructions under GCC 14. Behaviour and every precondition check are
+  unchanged.
+
+### Documentation
+
+- `ResumableWorkQueue::set_flow_accounting` now documents what destruction
+  does with an attached accountant: the destructor does not call it, so the
+  queue may be destroyed after the accountant, and tickets still pending
+  stay outstanding in its counters. Call `clear()` first to count them
+  dropped. Behaviour is unchanged; `EventStream` already documented the
+  same rule.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added
