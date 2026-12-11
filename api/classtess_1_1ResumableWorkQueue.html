@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.1.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -342,7 +342,7 @@ template&lt;typename T&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>Attaches caller-owned flow accounting; null detaches.</p>
-<p>Attach or detach only while the queue is empty so the retention identity starts true; the accountant must outlive the attachment. </p>
+<p>Attach or detach only while the queue is empty so the retention identity starts true. Keep the accountant alive for calls that use the attachment. Destruction is not one of them: it does not touch the accountant and leaves pending tickets outstanding there. Call <span class="tt">clear()</span> before destruction to count them dropped. </p>
 
 </div>
 </div>

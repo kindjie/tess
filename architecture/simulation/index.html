@@ -2139,6 +2139,8 @@
       
         
       
+        
+      
     
     
     
@@ -2227,6 +2229,34 @@
     
   
     Integration policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade-1.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.2
   
 
     
@@ -2722,16 +2752,17 @@ of agents shifts one place), and swaps (the two-agent cycle) all fail
   ReservationTag&gt;(world, agents, routes, scratch, options, max_steps,
   dirty_mask)</code> validates every eligible agent's next route step exactly as
   <code>commit_movement_intent</code> does, claims free destinations in span order,
-  admits moves whose destinations are vacated this tick to a fixpoint, then
-  admits the remaining wants-cycles by policy and applies the admitted set at
-  once (sources clear before destinations set). A destination that is both
+  wakes moves whose destinations are vacated in ascending span-sweep order,
+  then admits the remaining wants-cycles by policy and applies the admitted
+  set at once (sources clear before destinations set). A destination both
   occupied and reserved fails <code>Reserved</code> rather than joining admission, so a
   reservation cannot vanish behind a vacating occupant. Failure handling,
   route invalidation, arrival handling, reservation clearing on entry, and
   per-move dirty marking all match the per-agent advance; outcomes are
   deterministic given the caller's span order, and input-order invariance is
   a non-goal, exactly as for <code>advance_path_agents_with_movement</code>. An
-  observer overload reports each committed move.</li>
+  observer overload reports each committed move. Admission takes expected
+  O(n log n) work and O(n) reusable scratch space per step for n agents.</li>
 <li><code>tick_weighted_path_agents_with_joint_movement&lt;World, Class, MaxCost,
   OccupancyTag, ReservationTag&gt;</code> mirrors
   <code>tick_weighted_path_agents_with_movement</code> with the joint advance in place

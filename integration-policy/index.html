@@ -16,7 +16,7 @@
         <link rel="prev" href="../use-cases/">
       
       
-        <link rel="next" href="../upgrade-1.1/">
+        <link rel="next" href="../upgrade-1.2/">
       
       
         
@@ -1901,6 +1901,8 @@
       
         
       
+        
+      
     
     
     
@@ -2135,6 +2137,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade-1.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 1.2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2593,8 +2623,13 @@ task.</p>
   different tile sequence of the same cost than a fresh search would, so
   routes can depend on cache history. A consumer that needs routes
   independent of cache history (lockstep or replay across peers, save
-  and load) disables the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr> by setting
-  <code>PathRuntimeCachePolicy::max_route_entries</code> to 0. The opt-in
+  and load) selects <code>UnitRouteStaleness::WholeWorldExactKeyOnly</code>, which
+  serves exact-key hits only, so a cached route has the tile sequence a
+  search returns. Setting <code>PathRuntimeCachePolicy::max_route_entries</code>
+  to 0 has the same effect by disabling the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr>. Both cover the
+  requests the <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr> answers; with <code>use_unit_field_product_cache</code>
+  enabled, repeated-goal groups are answered from a field product, whose
+  routes need not have a search's tile sequence. The opt-in
   <code>ScopedFeasible</code> mode is deterministic but weaker: served routes are
   legal at their stated cost and were optimal when stored, and a
   cost-lowering edit outside a route's chunk footprint can leave it
@@ -2835,13 +2870,13 @@ policy.</p>
         
         
           
-          <a href="../upgrade-1.1/" class="md-footer__link md-footer__link--next" aria-label="Next: Upgrade to 1.1">
+          <a href="../upgrade-1.2/" class="md-footer__link md-footer__link--next" aria-label="Next: Upgrade to 1.2">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Upgrade to 1.1
+                Upgrade to 1.2
               </div>
             </div>
             <div class="md-footer__button md-icon">

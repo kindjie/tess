@@ -146,6 +146,7 @@
     "park_flecs_path_agent",
     "place_entt_path_agent",
     "place_flecs_path_agent",
+    "restore_occupancy_from_index",
     "set_entt_path_agent_goal",
     "set_flecs_path_agent_goal",
     "spawn_entt_path_agent",
