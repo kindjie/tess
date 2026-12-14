@@ -178,12 +178,18 @@ fold them into the section already assembled, in this order:
    section for a version that has one. The decision and optimization logs
    need no such edit: their sections are dated, and assembly places new
    ones in date order.
-3. Rerun `tools/assemble_changelog.py --release <version> --date <date>`
-   and confirm with `--require-released <version>` that the section exists
-   once and nothing is pending.
+3. Rerun release mode with the same version and date, then confirm that
+   the section exists once and nothing is pending:
 
-A late change that needs no release note carries no fragment and needs
-none of these steps. Release mode must pass on the exact commit that is
+   ```sh
+   python3 tools/assemble_changelog.py --release <version> --date <date>
+   python3 tools/assemble_changelog.py --require-released <version>
+   ```
+
+A late change that carries no fragment in any of the three streams needs
+none of these steps. One that carries only a decision or optimization
+fragment needs all of them: assembly checks the version heading whichever
+stream is pending. Release mode must pass on the exact commit that is
 tagged, so every merge after a release-mode run costs another run: batch
 late changes.
 

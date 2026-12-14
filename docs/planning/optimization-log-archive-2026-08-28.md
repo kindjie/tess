@@ -745,7 +745,7 @@ question; P5's D* Lite screen does not.
   separately validated stable task, handle, result, adapter, and immediate-
   execution contract from promotion.
 - **Evidence and limitation:** the public sanitized bundle is retained under
-  [`evidence/v0.13/maintenance/`](../evidence/v0.13/maintenance/), separately
+  [`evidence/v0.13/maintenance/`](evidence/v0.13/maintenance/), separately
   manifested by its inner `PUBLIC_EVIDENCE_SHA256SUMS`; the raw set stays
   external and unchanged under
   `CROSS_DEVICE_EVIDENCE_V4_SHA256SUMS`, SHA-256
