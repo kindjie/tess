@@ -164,6 +164,29 @@ request:
    [support policy](support.md#deprecation-and-exceptional-corrections)
    requires.
 
+A change that carries fragments can land on `main` after step 3 has
+assembled the logs. Release mode refuses a tree with pending fragments, so
+fold them into the section already assembled, in this order:
+
+1. Merge the late pull request into `main` first, then merge `main` into
+   the release branch. Do not merge the late branch into the release
+   branch ahead of `main`: the release branch then adds and removes the
+   fragment files itself, shows no change on those paths, and its squash
+   merge leaves the fragment files that `main` gained in place.
+2. In `CHANGELOG.md`, delete the `## [<version>] - <date>` heading so its
+   body sits under `## [Unreleased]`. Assembly refuses to add a second
+   section for a version that has one. The decision and optimization logs
+   need no such edit: their sections are dated, and assembly places new
+   ones in date order.
+3. Rerun `tools/assemble_changelog.py --release <version> --date <date>`
+   and confirm with `--require-released <version>` that the section exists
+   once and nothing is pending.
+
+A late change that needs no release note carries no fragment and needs
+none of these steps. Release mode must pass on the exact commit that is
+tagged, so every merge after a release-mode run costs another run: batch
+late changes.
+
 After the merge, run release mode against the exact merged commit, then tag,
 publish, and verify as described under "Exact-SHA release mode", and
 dispatch the Pages workflow with `publish_tag`.

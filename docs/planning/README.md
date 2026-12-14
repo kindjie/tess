@@ -47,6 +47,8 @@
 - [Threshold retirement](threshold-retirement-assessment-2026-07-30.md) —
   assessed 2026-07-30
 - [Local movement resolution screening study](local-movement-resolution.md)
+- [Optimization log archive](optimization-log-archive-2026-08-28.md) —
+  2026-08-20 through 2026-08-28
 - [Optimization log archive](optimization-log-archive-2026-08-19.md) —
   2026-08-18 through 2026-08-19
 - [Optimization log archive](optimization-log-archive-2026-08-17.md) —
