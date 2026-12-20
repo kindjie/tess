@@ -16,11 +16,11 @@ a fresh query with default limits and a warmed stable A* scratch buffer.
 The host was busy. The macOS process instruction counter overcounted a
 calibration loop by up to 9.33%. Small differences are inconclusive.
 
-| Grid | Route before | Route after | Reverse before | Reverse after | A* after |
+| Grid | Forward before | After | Reverse before | After | A* after |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Open | 3.52 | 2.74 | 5.37 | 3.73 | 0.0024 |
-| Gallery | 2.39 | 1.91 | 3.93 | 2.81 | 0.0053 |
-| Street | 104.20 | 70.54 | 130.70 | 80.93 | 8.08 |
+| Open | 3.52 | 2.81 | 5.37 | 3.86 | 0.0024 |
+| Gallery | 2.39 | 1.99 | 3.93 | 2.86 | 0.0052 |
+| Street | 104.20 | 72.07 | 130.70 | 83.31 | 7.97 |
 
 The 256×96 street forces a detour through five alternating gaps. Stable
 A* used about 7.98 million instructions before the change. The two small
@@ -29,25 +29,33 @@ the stable frontier. Navigation still runs Dijkstra there. The open case
 remains over a thousand times as expensive by this measure. No shortcut
 was added. Forward routes never export reverse guidance.
 
-Reserving to the default 65,536 labels initialized a 1 MiB index even on
-a 17-node bidirectional chain. That trial took about 93 thousand instructions
-forward and 160 thousand in reverse. Reject that policy. Size labels from
-the snapshot when possible and reserve guidance only for reached labels.
+Reserving for the default 65,536 labels initialized a 1 MiB index even
+on a 17-node chain. Sizing the index to the snapshot fixed that case but
+still cost about 92,000 instructions for a 17-label forward search on a
+65,536-node graph. Starting with 32 labels and doubling up to the limit
+avoids both costs. On the street, doubling added about 2.2% to the
+snapshot-sized trial's 70.54 million instructions per route.
 
-On the same chain with default limits, each cell below takes the median
-of three interleaved runs, each reporting the median of seven batches of
-20,000 fresh queries. CPU ticks measure process user and system time on
-this host. Load varied considerably, so treat the ticks as a check for
-large regressions. The instruction estimates also fell in both directions.
+Both graph sizes below use the same reachable 17-node bidirectional chain.
+The open grid route spans four tiles. All use default limits. Each cell
+gives the median of nine runs per revision, each reporting the median of
+seven batches of 20,000 queries. CPU time combines process user and system
+time in microseconds per query (24 Mach ticks per µs on this host).
+Run-to-run variation limits the precision of small CPU differences.
 
-| Query | Instructions before | After | CPU ticks before | After |
+| Query | Instructions before | After | CPU µs before | After |
 | --- | ---: | ---: | ---: | ---: |
-| Forward | 30,104 | 24,432 | 100.6 | 80.3 |
-| Reverse | 33,375 | 25,253 | 112.6 | 70.8 |
+| 17 nodes, forward | 29,760 | 24,323 | 2.47 | 2.16 |
+| 17 nodes, reverse | 32,864 | 25,096 | 2.81 | 2.05 |
+| 65,536 nodes, forward | 29,773 | 24,246 | 2.65 | 2.41 |
+| 65,536 nodes, reverse | 32,546 | 24,636 | 3.30 | 1.99 |
+| 256×96 grid, forward | 151,032 | 135,254 | 13.85 | 12.07 |
 
 The 17-label result retains a 512-byte index alongside 1,632 bytes of
-logical payload. In the allocation test, routes of 0, 8 and 512 edges
-went from 1, 9 and 513 allocations after initialization to zero. Full
-reverse guidance went from 1,026 to two allocations on this build.
+logical payload. In a directed chain, searches reaching 1, 9 and 32 labels
+allocated nothing after initialization. Reaching 513 labels took five
+growth items, each allocating two arrays. Reverse guidance allocated two
+more arrays at the final empty pop. The previous implementation made
+513 forward and 1,026 reverse allocations on that chain.
 The advisory `lab/navigation/grid_route_*` cases isolate one prepared
 256×96 route on open and staggered layouts. No benchmark ceilings changed.

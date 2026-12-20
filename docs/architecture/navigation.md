@@ -110,14 +110,10 @@ non-adversarial keys, lookup takes expected constant time. A collision
 cluster can still require work linear in the number of occupied entries.
 High-degree enumeration resumes between individual candidates.
 
-For graphs and grids, snapshot preparation sums the graph node counts and
-grid tile counts, including nonresident tiles. Initialization reserves the
-smaller of this bound and `max_nodes` for labels. Index initialization takes
-linear work in that reservation. No label rehash occurs during search.
-The frontier and forward route still reserve their configured limits.
-
-When a custom domain has no node bound, the query starts with room for up
-to 32 labels and doubles the reservation as needed, capped at `max_nodes`.
+Every query starts with room for `min(32, max_nodes)` labels, independent
+of snapshot size. The frontier and forward route still reserve their
+configured limits. When a new label needs more space, the query doubles
+the label reservation, capping the final increase at `max_nodes`.
 Insertion takes expected amortized constant work. One seed or edge item
 can relocate and reindex all n labels in expected O(n) work, or O(n²)
 under pathological collisions. This growth changes neither the logical
