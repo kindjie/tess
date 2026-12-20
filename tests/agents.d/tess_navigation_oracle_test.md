@@ -32,3 +32,6 @@ Their small fixture vectors are built in one construction, never grown with
 Interleaved attachment rows exercise forward and reverse order. Reverse
 guidance discovers labels in descending key order, then improves two of
 them without moving either in the exported sequence.
+
+A custom domain with no node bound forces repeated label growth. Reverse
+search must reach the exact non-power-of-two limit and refuse one below it.

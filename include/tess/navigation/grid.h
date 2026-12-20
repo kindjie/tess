@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -213,6 +214,16 @@ class NavigationGrid final : public NavigationDomain {
   }
 
  private:
+  auto node_bound() const noexcept -> std::optional<std::size_t> override {
+    using Traits = ShapeTraits<shape_type>;
+    constexpr auto max = std::numeric_limits<std::size_t>::max();
+    if constexpr (Traits::chunk_count > max / Traits::local_tile_count)
+      return max;
+    else
+      return static_cast<std::size_t>(Traits::chunk_count *
+                                      Traits::local_tile_count);
+  }
+
   [[nodiscard]] static auto coordinate(std::uint64_t node) noexcept -> Coord3 {
     return coord<shape_type>(TileKey<shape_type>{node});
   }

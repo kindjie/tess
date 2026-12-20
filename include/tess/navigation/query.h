@@ -78,8 +78,9 @@ struct NavigationResult {
       -> const NavigationGuidance* {
     return guidance.find(at);
   }
-  /// Logical payload only; excludes map/allocator overhead and shared input
-  /// data.
+  /// Logical payload excludes spare capacity, allocator overhead, shared
+  /// input and the guidance index. For n > 0 labels, export reserves n
+  /// entries and bit_ceil(2*n) eight-byte index slots.
   [[nodiscard]] auto payload_bytes() const noexcept -> std::size_t {
     return route.size() * sizeof(NavigationTransition) +
            guidance.size() *
@@ -94,9 +95,14 @@ struct NavigationResult {
  * reconstruction append, reversal swap, guidance-label export or publication.
  * Heap work is logarithmic in the frontier limit. Label, guidance and
  * snapshot lookups are expected constant time for non-adversarial keys,
- * worst case linear in occupied entries. Init reserves the ceilings and
- * initializes indexes in O(max_nodes) work at load <= 0.5. No array
- * relocation, rehash or whole adjacency scan occurs during search.
+ * worst case linear in occupied entries. Index load never exceeds 0.5.
+ * For graphs and grids Init initializes the label index in linear work
+ * in the smaller of max_nodes and the combined node count. With an unknown
+ * domain size, labels grow geometrically up to max_nodes. Insertion then
+ * takes expected amortized constant work. A growth item can reindex all n
+ * labels in expected O(n) work, O(n^2) under pathological collisions.
+ * The final reverse pop initializes the guidance index in O(n) for n
+ * reached labels. Export does not rehash. No item scans a whole adjacency.
  * Allocator/callback time is outside the bound.
  * Construction moves inputs; explicit snapshot preparation and destruction are
  * not query steps. Cancellation is constant work; storage is released on query
@@ -240,6 +246,20 @@ class NavigationQuery {
     outcome_ = outcome;
     phase_ = Phase::Publish;
   }
+  // Called only for a new label. Bounded snapshots fit at Init. For custom
+  // domains cap the last doubling even when max_nodes is not a power of two.
+  auto make_label_room() -> bool {
+    if (labels_.size() == limits_.max_nodes) {
+      finish(NavigationOutcome::CapacityExceeded);
+      return false;
+    }
+    if (labels_.size() == label_capacity_) {
+      label_capacity_ +=
+          std::min(label_capacity_, limits_.max_nodes - label_capacity_);
+      labels_.reserve(label_capacity_);
+    }
+    return true;
+  }
   auto push(NavigationLocation at, std::uint64_t cost) -> bool {
     if (frontier_.size() == limits_.max_frontier) {
       finish(NavigationOutcome::CapacityExceeded);
@@ -288,11 +308,10 @@ class NavigationQuery {
           return;
         }
         frontier_.reserve(limits_.max_frontier);
-        labels_.reserve(limits_.max_nodes);
-        if (reverse_)
-          guidance_.reserve(limits_.max_nodes);
-        else
-          route_.reserve(limits_.max_route_steps);
+        label_capacity_ =
+            std::min(limits_.max_nodes, snapshot_->node_bound_.value_or(32));
+        labels_.reserve(label_capacity_);
+        if (!reverse_) route_.reserve(limits_.max_route_steps);
         phase_ = Phase::Seed;
         return;
       }
@@ -314,10 +333,7 @@ class NavigationQuery {
         }
         auto found = labels_.find(seed.location);
         if (found && found->cost <= seed.cost) return;
-        if (!found && labels_.size() == limits_.max_nodes) {
-          finish(NavigationOutcome::CapacityExceeded);
-          return;
-        }
+        if (!found && !make_label_room()) return;
         if (!push(seed.location, seed.cost)) return;
         labels_.insert_or_assign(seed.location,
                                  Label{seed.cost, {}, false, false});
@@ -335,6 +351,7 @@ class NavigationQuery {
             return;
           }
           if (reverse_) {
+            guidance_.reserve(labels_.size());
             phase_ = Phase::Export;
           } else
             finish(unknown_ ? NavigationOutcome::Indeterminate
@@ -395,20 +412,14 @@ class NavigationQuery {
           // Any finite label dominates this candidate. Remember only unseen
           // endpoints, so a later finite alternative can discharge overflow.
           if (found) return;
-          if (labels_.size() == limits_.max_nodes) {
-            finish(NavigationOutcome::CapacityExceeded);
-            return;
-          }
+          if (!make_label_room()) return;
           labels_.try_emplace(next, Label{infinity_, {}, false, false});
           ++unresolved_overflow_;
           return;
         }
         const auto cost = active_cost_ + edge.cost;
         if (found && (found->settled || found->cost <= cost)) return;
-        if (!found && labels_.size() == limits_.max_nodes) {
-          finish(NavigationOutcome::CapacityExceeded);
-          return;
-        }
+        if (!found && !make_label_room()) return;
         if (!push(next, cost)) return;
         if (found && found->cost == infinity_) --unresolved_overflow_;
         labels_.insert_or_assign(next, Label{cost, edge, true, false});
@@ -476,6 +487,7 @@ class NavigationQuery {
   NavigationOutcome outcome_ = NavigationOutcome::InvalidInput;
   std::shared_ptr<NavigationResult> result_;
   detail::DenseMap<NavigationLocation, Label, detail::NavigationHash> labels_;
+  std::size_t label_capacity_ = 0;
   std::size_t export_ = 0;
   std::vector<Frontier> frontier_;
   std::vector<NavigationTransition> route_;

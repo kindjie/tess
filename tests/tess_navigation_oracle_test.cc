@@ -552,6 +552,28 @@ class CountingDomain final : public NavigationDomain {
   std::vector<std::vector<std::size_t>> forward_, reverse_;
 };
 
+TEST(NavigationOracle, CustomDomainGrowthHonorsNonPowerOfTwoLimit) {
+  std::vector<NavigationLocalEdge> edges;
+  for (std::uint64_t i = 0; i < 256; ++i) edges.push_back({i, i + 1, i, 1});
+  const auto graph = std::make_shared<CountingDomain>(257, std::move(edges));
+  const auto snapshot = snapshot_of(graph);
+  for (const auto limit : {256u, 257u}) {
+    NavigationQuery reverse(snapshot, graph->location(256), {limit, 1, 0});
+    while (reverse.state() == AsyncResultState::Pending) reverse.advance({1});
+    ASSERT_NE(reverse.result(), nullptr);
+    if (limit == 256) {
+      EXPECT_EQ(reverse.result()->outcome, NavigationOutcome::CapacityExceeded);
+      EXPECT_TRUE(reverse.result()->guidance.empty());
+    } else {
+      EXPECT_EQ(reverse.result()->outcome, NavigationOutcome::Found);
+      ASSERT_EQ(reverse.result()->guidance.size(), 257u);
+      const auto* first = reverse.result()->guidance_at(graph->location(0));
+      ASSERT_NE(first, nullptr);
+      EXPECT_EQ(first->cost, 256u);
+    }
+  }
+}
+
 TEST(NavigationOracle, ZeroBudgetAndHighDegreeProbeOnlyOneCandidatePerItem) {
   std::vector<NavigationLocalEdge> edges;
   for (std::size_t i = 0; i < 2000; ++i) edges.push_back({0, 1, i, 1});

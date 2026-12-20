@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "allocation_counter.h"
@@ -108,7 +109,7 @@ TEST(Navigation, ChainSettlementsAndAllocationBound) {
       std::vector<std::shared_ptr<const NavigationDomain>>{graph});
   constexpr NavigationLimits limits{length + 1, 1, length};
   const auto run = [](NavigationQuery& query, std::size_t settlements,
-                      std::size_t other_items) {
+                      std::size_t other_items, bool reverse) {
     ASSERT_EQ(query.advance({1}).items_done, 1u);
     std::size_t allocations = 0;
     {
@@ -119,20 +120,62 @@ TEST(Navigation, ChainSettlementsAndAllocationBound) {
     ASSERT_NE(query.result(), nullptr);
     ASSERT_EQ(query.result()->outcome, NavigationOutcome::Found);
     EXPECT_EQ(query.result()->work_items - other_items, settlements);
-    EXPECT_EQ(allocations, 0u);
+    if (reverse) {
+      // Two arrays at export, plus a possible checked-iterator proxy.
+      EXPECT_GE(allocations, 2u);
+      EXPECT_LE(allocations, 3u);
+    } else {
+      EXPECT_EQ(allocations, 0u);
+    }
   };
   for (const std::size_t n : {0u, 8u, 512u}) {
     NavigationQuery query(snapshot, graph->location(0), graph->location(n),
                           limits);
     // Init, seed + exit, n edges + exits, n appends, swaps, two exits, publish.
-    run(query, n + 1, 6 + 3 * n + n / 2);
+    run(query, n + 1, 6 + 3 * n + n / 2, false);
     ASSERT_NE(query.result(), nullptr);
     EXPECT_EQ(query.result()->route.size(), n);
   }
   NavigationQuery reverse(snapshot, graph->location(length), limits);
   // Init, seed + exit, edges, degree exits, empty pop, exports + exit, publish.
-  run(reverse, length + 1, 6 + length + 2 * (length + 1));
+  run(reverse, length + 1, 6 + length + 2 * (length + 1), true);
   ASSERT_NE(reverse.result(), nullptr);
   EXPECT_EQ(reverse.result()->guidance.size(), length + 1);
+}
+
+TEST(Navigation, SmallGraphReservesForMembersAndExportsOnlyReachedLabels) {
+  const auto init_bytes = [](NavigationQuery& query) {
+    tess_test::ScopedAllocationCounter counter;
+    query.advance({1});
+    return counter.bytes();
+  };
+  for (const auto nodes : {17u, 65536u}) {
+    std::vector<NavigationLocalEdge> edges;
+    for (std::uint64_t i = 0; i < 16; ++i) edges.push_back({i, i + 1, i, 1});
+    const auto graph =
+        std::make_shared<NavigationGraph>(nodes, std::move(edges));
+    const auto snapshot = std::make_shared<NavigationSnapshot>(
+        std::vector<std::shared_ptr<const NavigationDomain>>{graph});
+    const auto start = graph->location(0);
+    const auto goal = graph->location(16);
+    if (nodes == 17) {
+      // Hold frontier and route reservations constant across both queries.
+      NavigationQuery defaults(snapshot, start, goal);
+      NavigationQuery fitted(snapshot, start, goal, {.max_nodes = 17});
+      EXPECT_LE(init_bytes(defaults), init_bytes(fitted) + 4096);
+    }
+    NavigationQuery reverse(snapshot, goal);
+    init_bytes(reverse);
+    std::size_t bytes = 0;
+    {
+      tess_test::ScopedAllocationCounter counter;
+      while (reverse.state() == AsyncResultState::Pending) reverse.advance({1});
+      bytes = counter.bytes();
+    }
+    ASSERT_NE(reverse.result(), nullptr);
+    ASSERT_EQ(reverse.result()->guidance.size(), 17u);
+    EXPECT_GE(bytes, reverse.result()->payload_bytes());
+    EXPECT_LT(bytes, 4096u);
+  }
 }
 }  // namespace
