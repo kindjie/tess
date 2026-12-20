@@ -61,7 +61,9 @@ TEST(TessDenseMap, MatchesSwapLastOracleThroughGrowthAndErase) {
     const bool missing = it == oracle.end();
     const auto* value = std::as_const(map).find(key);
     ASSERT_EQ(value == nullptr, missing);
-    if (!missing) ASSERT_EQ(*value, it->second);
+    if (!missing) {
+      ASSERT_EQ(*value, it->second);
+    }
     if (i % 3 == 0) {
       EXPECT_EQ(map.erase(key), !missing);
       if (!missing) {
