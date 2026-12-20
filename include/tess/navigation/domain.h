@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -109,12 +108,6 @@ class NavigationDomain {
   [[nodiscard]] virtual auto complete() const noexcept -> bool = 0;
 
  private:
-  friend class NavigationSnapshot;
-  // A reservation hint only. Custom domains need not enumerate their nodes.
-  virtual auto node_bound() const noexcept -> std::optional<std::size_t> {
-    return std::nullopt;
-  }
-
   inline static std::atomic<std::uint64_t> next_identity_{1};
   std::uint64_t identity_;
 };
@@ -180,10 +173,6 @@ class NavigationGraph final : public NavigationDomain {
   }
 
  private:
-  auto node_bound() const noexcept -> std::optional<std::size_t> override {
-    return forward_.size();
-  }
-
   std::vector<NavigationLocalEdge> edges_;
   std::vector<std::vector<std::size_t>> forward_, reverse_;
   bool complete_;
@@ -248,14 +237,6 @@ class NavigationSnapshot {
       if (!domain->valid())
         reject(NavigationPreparationError::InvalidDomain, i, id);
       complete_ = complete_ && domain->complete();
-      if (node_bound_) {
-        const auto count = domain->node_bound();
-        const auto max = std::numeric_limits<std::size_t>::max();
-        if (count)
-          *node_bound_ += std::min(*count, max - *node_bound_);
-        else
-          node_bound_.reset();
-      }
       if (!domains_.try_emplace(id, std::move(domain)).second)
         reject(NavigationPreparationError::DuplicateDomain, i, id);
     }
@@ -349,8 +330,6 @@ class NavigationSnapshot {
     if (diagnostic_.reason == NavigationPreparationError::None)
       diagnostic_ = {reason, index, id};
   }
-  friend class NavigationQuery;
-  std::optional<std::size_t> node_bound_{0};
   NavigationPreparationDiagnostic diagnostic_{};
   // Compressed rows retain input order, including parallel connections.
   struct Adjacency {

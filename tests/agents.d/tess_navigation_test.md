@@ -11,7 +11,8 @@ assertion rejects a still-indexed edge deterministically before absent storage.
 The directed chain has no stale pops. Its item equation isolates settlements
 from edge, export and reconstruction work. Count allocations after Init,
 including publication, with all assertions outside the measured scope.
-Forward queries allocate nothing after Init. Reverse export allocates two
-arrays and may allocate a checked-iterator proxy. Compare default and fitted
-Init sizes on a 17-node chain, then verify export storage stays small even
-when most nodes in the snapshot are unreachable.
+Allow at most one allocating item per doubling from 32 labels and one
+more for reverse export. Each can allocate the value and index arrays
+and, with checked iterators, a proxy. Exercise both sides of growth
+boundaries. Compare default and fitted Init sizes on 17-node and 65,536-node
+graphs and check that exporting 17 reached labels stays small on both.

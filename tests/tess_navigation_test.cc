@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <tess/navigation/query.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -111,24 +112,31 @@ TEST(Navigation, ChainSettlementsAndAllocationBound) {
   const auto run = [](NavigationQuery& query, std::size_t settlements,
                       std::size_t other_items, bool reverse) {
     ASSERT_EQ(query.advance({1}).items_done, 1u);
-    std::size_t allocations = 0;
-    {
+    // On this chain every reached label settles. A doubling can allocate
+    // both dense arrays in one item. Reverse export gets one more such item.
+    std::size_t doublings = 0;
+    for (std::size_t capacity = 32; capacity < settlements; capacity *= 2)
+      ++doublings;
+    std::size_t allocating_items = 0;
+    std::size_t peak = 0;
+    while (query.state() == AsyncResultState::Pending) {
       tess_test::ScopedAllocationCounter counter;
-      while (query.state() == AsyncResultState::Pending) query.advance({7});
-      allocations = counter.count();
+      query.advance({1});
+      if (counter.count() != 0) ++allocating_items;
+      peak = std::max(peak, counter.count());
     }
     ASSERT_NE(query.result(), nullptr);
     ASSERT_EQ(query.result()->outcome, NavigationOutcome::Found);
     EXPECT_EQ(query.result()->work_items - other_items, settlements);
-    if (reverse) {
-      // Two arrays at export, plus a possible checked-iterator proxy.
-      EXPECT_GE(allocations, 2u);
-      EXPECT_LE(allocations, 3u);
-    } else {
-      EXPECT_EQ(allocations, 0u);
-    }
+    EXPECT_LE(allocating_items, doublings + (reverse ? 1u : 0u));
+#if defined(_MSC_VER) && defined(_ITERATOR_DEBUG_LEVEL) && \
+    _ITERATOR_DEBUG_LEVEL != 0
+    EXPECT_LE(peak, 3u);  // Checked iterators can allocate a vector proxy.
+#else
+    EXPECT_LE(peak, 2u);
+#endif
   };
-  for (const std::size_t n : {0u, 8u, 512u}) {
+  for (const std::size_t n : {0u, 8u, 31u, 32u, 63u, 64u, 512u}) {
     NavigationQuery query(snapshot, graph->location(0), graph->location(n),
                           limits);
     // Init, seed + exit, n edges + exits, n appends, swaps, two exits, publish.
@@ -143,7 +151,7 @@ TEST(Navigation, ChainSettlementsAndAllocationBound) {
   EXPECT_EQ(reverse.result()->guidance.size(), length + 1);
 }
 
-TEST(Navigation, SmallGraphReservesForMembersAndExportsOnlyReachedLabels) {
+TEST(Navigation, ShortSearchStorageIsIndependentOfGraphSize) {
   const auto init_bytes = [](NavigationQuery& query) {
     tess_test::ScopedAllocationCounter counter;
     query.advance({1});
@@ -158,12 +166,10 @@ TEST(Navigation, SmallGraphReservesForMembersAndExportsOnlyReachedLabels) {
         std::vector<std::shared_ptr<const NavigationDomain>>{graph});
     const auto start = graph->location(0);
     const auto goal = graph->location(16);
-    if (nodes == 17) {
-      // Hold frontier and route reservations constant across both queries.
-      NavigationQuery defaults(snapshot, start, goal);
-      NavigationQuery fitted(snapshot, start, goal, {.max_nodes = 17});
-      EXPECT_LE(init_bytes(defaults), init_bytes(fitted) + 4096);
-    }
+    // Hold frontier and route reservations constant across both queries.
+    NavigationQuery defaults(snapshot, start, goal);
+    NavigationQuery fitted(snapshot, start, goal, {.max_nodes = 32});
+    EXPECT_EQ(init_bytes(defaults), init_bytes(fitted));
     NavigationQuery reverse(snapshot, goal);
     init_bytes(reverse);
     std::size_t bytes = 0;

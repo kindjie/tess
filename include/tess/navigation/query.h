@@ -96,11 +96,10 @@ struct NavigationResult {
  * Heap work is logarithmic in the frontier limit. Label, guidance and
  * snapshot lookups are expected constant time for non-adversarial keys,
  * worst case linear in occupied entries. Index load never exceeds 0.5.
- * For graphs and grids Init initializes the label index in linear work
- * in the smaller of max_nodes and the combined node count. With an unknown
- * domain size, labels grow geometrically up to max_nodes. Insertion then
- * takes expected amortized constant work. A growth item can reindex all n
- * labels in expected O(n) work, O(n^2) under pathological collisions.
+ * Init reserves min(32, max_nodes) labels. The reservation doubles as
+ * needed up to max_nodes. Label insertion takes expected amortized
+ * constant work. A single seed or edge item can relocate and reindex all
+ * n labels in expected O(n) work, O(n^2) under pathological collisions.
  * The final reverse pop initializes the guidance index in O(n) for n
  * reached labels. Export does not rehash. No item scans a whole adjacency.
  * Allocator/callback time is outside the bound.
@@ -246,8 +245,8 @@ class NavigationQuery {
     outcome_ = outcome;
     phase_ = Phase::Publish;
   }
-  // Called only for a new label. Bounded snapshots fit at Init. For custom
-  // domains cap the last doubling even when max_nodes is not a power of two.
+  // Called only for a new label. Cap the last doubling even when max_nodes
+  // is not a power of two.
   auto make_label_room() -> bool {
     if (labels_.size() == limits_.max_nodes) {
       finish(NavigationOutcome::CapacityExceeded);
@@ -308,8 +307,7 @@ class NavigationQuery {
           return;
         }
         frontier_.reserve(limits_.max_frontier);
-        label_capacity_ =
-            std::min(limits_.max_nodes, snapshot_->node_bound_.value_or(32));
+        label_capacity_ = std::min<std::size_t>(32, limits_.max_nodes);
         labels_.reserve(label_capacity_);
         if (!reverse_) route_.reserve(limits_.max_route_steps);
         phase_ = Phase::Seed;
