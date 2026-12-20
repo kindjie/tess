@@ -86,6 +86,7 @@
     "include/tess/navigation/query.h"
   ],
   "implementation-only": [
+    "include/tess/core/detail/dense_map.h",
     "include/tess/core/fail_fast.h",
     "include/tess/core/tag_identity.h",
     "include/tess/path/detail/astar.h",
