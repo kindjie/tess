@@ -1,8 +1,14 @@
 #include <gtest/gtest.h>
 #include <tess/navigation/query.h>
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
+
+#include "allocation_counter.h"
 
 namespace {
 using namespace tess;
@@ -93,5 +99,89 @@ TEST(Navigation, RefusalCancellationAndUnknownAreDistinct) {
   cancelled.cancel();
   EXPECT_EQ(cancelled.state(), AsyncResultState::Cancelled);
   EXPECT_EQ(cancelled.result(), nullptr);
+}
+
+TEST(Navigation, ChainSettlementsAndAllocationBound) {
+  constexpr std::size_t length = 512;
+  std::vector<NavigationLocalEdge> edges;
+  for (std::uint64_t i = 0; i < length; ++i) edges.push_back({i, i + 1, i, 1});
+  const auto graph = std::make_shared<NavigationGraph>(length + 1, edges);
+  const auto snapshot = std::make_shared<NavigationSnapshot>(
+      std::vector<std::shared_ptr<const NavigationDomain>>{graph});
+  constexpr NavigationLimits limits{length + 1, 1, length};
+  const auto run = [](NavigationQuery& query, std::size_t settlements,
+                      std::size_t other_items, bool reverse) {
+    ASSERT_EQ(query.advance({1}).items_done, 1u);
+    // On this chain every reached label settles. A doubling can allocate
+    // both dense arrays in one item. Reverse export gets one more such item.
+    std::size_t doublings = 0;
+    for (std::size_t capacity = 32; capacity < settlements; capacity *= 2)
+      ++doublings;
+    std::size_t allocating_items = 0;
+    std::size_t peak = 0;
+    while (query.state() == AsyncResultState::Pending) {
+      tess_test::ScopedAllocationCounter counter;
+      query.advance({1});
+      if (counter.count() != 0) ++allocating_items;
+      peak = std::max(peak, counter.count());
+    }
+    ASSERT_NE(query.result(), nullptr);
+    ASSERT_EQ(query.result()->outcome, NavigationOutcome::Found);
+    EXPECT_EQ(query.result()->work_items - other_items, settlements);
+    EXPECT_LE(allocating_items, doublings + (reverse ? 1u : 0u));
+#if defined(_MSC_VER) && defined(_ITERATOR_DEBUG_LEVEL) && \
+    _ITERATOR_DEBUG_LEVEL != 0
+    EXPECT_LE(peak, 3u);  // Checked iterators can allocate a vector proxy.
+#else
+    EXPECT_LE(peak, 2u);
+#endif
+  };
+  for (const std::size_t n : {0u, 8u, 31u, 32u, 63u, 64u, 512u}) {
+    NavigationQuery query(snapshot, graph->location(0), graph->location(n),
+                          limits);
+    // Init, seed + exit, n edges + exits, n appends, swaps, two exits, publish.
+    run(query, n + 1, 6 + 3 * n + n / 2, false);
+    ASSERT_NE(query.result(), nullptr);
+    EXPECT_EQ(query.result()->route.size(), n);
+  }
+  NavigationQuery reverse(snapshot, graph->location(length), limits);
+  // Init, seed + exit, edges, degree exits, empty pop, exports + exit, publish.
+  run(reverse, length + 1, 6 + length + 2 * (length + 1), true);
+  ASSERT_NE(reverse.result(), nullptr);
+  EXPECT_EQ(reverse.result()->guidance.size(), length + 1);
+}
+
+TEST(Navigation, ShortSearchStorageIsIndependentOfGraphSize) {
+  const auto init_bytes = [](NavigationQuery& query) {
+    tess_test::ScopedAllocationCounter counter;
+    query.advance({1});
+    return counter.bytes();
+  };
+  for (const auto nodes : {17u, 65536u}) {
+    std::vector<NavigationLocalEdge> edges;
+    for (std::uint64_t i = 0; i < 16; ++i) edges.push_back({i, i + 1, i, 1});
+    const auto graph =
+        std::make_shared<NavigationGraph>(nodes, std::move(edges));
+    const auto snapshot = std::make_shared<NavigationSnapshot>(
+        std::vector<std::shared_ptr<const NavigationDomain>>{graph});
+    const auto start = graph->location(0);
+    const auto goal = graph->location(16);
+    // Hold frontier and route reservations constant across both queries.
+    NavigationQuery defaults(snapshot, start, goal);
+    NavigationQuery fitted(snapshot, start, goal, {.max_nodes = 32});
+    EXPECT_EQ(init_bytes(defaults), init_bytes(fitted));
+    NavigationQuery reverse(snapshot, goal);
+    init_bytes(reverse);
+    std::size_t bytes = 0;
+    {
+      tess_test::ScopedAllocationCounter counter;
+      while (reverse.state() == AsyncResultState::Pending) reverse.advance({1});
+      bytes = counter.bytes();
+    }
+    ASSERT_NE(reverse.result(), nullptr);
+    ASSERT_EQ(reverse.result()->guidance.size(), 17u);
+    EXPECT_GE(bytes, reverse.result()->payload_bytes());
+    EXPECT_LT(bytes, 4096u);
+  }
 }
 }  // namespace

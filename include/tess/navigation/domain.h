@@ -1,5 +1,6 @@
 #pragma once
 
+#include <tess/core/detail/dense_map.h>
 #include <tess/core/fail_fast.h>
 
 #include <algorithm>
@@ -8,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -21,6 +21,15 @@ struct NavigationLocation {
   std::uint64_t node = 0;
   auto operator<=>(const NavigationLocation&) const noexcept = default;
 };
+
+namespace detail {
+/// Mix both full-width identities before reducing to a bucket index.
+struct NavigationHash {
+  auto operator()(NavigationLocation at) const noexcept -> std::uint64_t {
+    return mix64(mix64(at.domain) ^ at.node);
+  }
+};
+}  // namespace detail
 
 /// Availability is separate from endpoint membership and edge cost.
 enum class NavigationAvailability : std::uint8_t {
@@ -120,12 +129,13 @@ class NavigationGraph final : public NavigationDomain {
         forward_(nodes),
         reverse_(nodes),
         complete_(complete) {
-    std::map<std::uint64_t, bool> ids;
+    detail::DenseSet<std::uint64_t> ids;
+    ids.reserve(edges_.size());
     for (std::size_t i = 0; i < edges_.size(); ++i) {
       const auto& e = edges_[i];
       if (e.from >= nodes || e.to >= nodes ||
           e.cost == std::numeric_limits<std::uint64_t>::max() ||
-          !ids.emplace(e.id, true).second) {
+          !ids.try_emplace(e.id).second) {
         valid_ = false;
         continue;
       }
@@ -216,6 +226,7 @@ class NavigationSnapshot {
       std::vector<NavigationConnection> connections = {},
       std::uint64_t profile = 0)
       : connections_(std::move(connections)), profile_(profile) {
+    domains_.reserve(domains.size());
     for (std::size_t i = 0; i < domains.size(); ++i) {
       auto& domain = domains[i];
       if (!domain) {
@@ -226,10 +237,11 @@ class NavigationSnapshot {
       if (!domain->valid())
         reject(NavigationPreparationError::InvalidDomain, i, id);
       complete_ = complete_ && domain->complete();
-      if (!domains_.emplace(id, std::move(domain)).second)
+      if (!domains_.try_emplace(id, std::move(domain)).second)
         reject(NavigationPreparationError::DuplicateDomain, i, id);
     }
-    std::map<std::uint64_t, bool> ids;
+    detail::DenseSet<std::uint64_t> ids;
+    ids.reserve(connections_.size());
     for (std::size_t i = 0; i < connections_.size(); ++i) {
       const auto& e = connections_[i];
       auto error = NavigationPreparationError::None;
@@ -239,16 +251,18 @@ class NavigationSnapshot {
         error = NavigationPreparationError::InvalidConnectionTo;
       else if (e.cost == std::numeric_limits<std::uint64_t>::max())
         error = NavigationPreparationError::ReservedConnectionCost;
-      else if (!ids.emplace(e.id, true).second)
+      else if (!ids.try_emplace(e.id).second)
         error = NavigationPreparationError::DuplicateConnectionId;
       if (error != NavigationPreparationError::None) {
         reject(error, i, e.id);
         continue;
       }
-      forward_[e.from].push_back(i);
-      reverse_[e.to].push_back(i);
       if (e.availability == NavigationAvailability::Unavailable)
         complete_ = false;
+    }
+    if (valid_) {
+      forward_.build(connections_, false);
+      reverse_.build(connections_, true);
     }
   }
   [[nodiscard]] auto valid() const noexcept -> bool { return valid_; }
@@ -262,21 +276,21 @@ class NavigationSnapshot {
     return profile_;
   }
   [[nodiscard]] auto contains(NavigationLocation at) const noexcept -> bool {
-    const auto found = domains_.find(at.domain);
-    return found != domains_.end() && found->second->contains(at.node);
+    const auto found = lookup(at.domain);
+    return found && found->contains(at.node);
   }
   [[nodiscard]] auto availability(NavigationLocation at) const
       -> NavigationAvailability {
-    const auto found = domains_.find(at.domain);
-    return found == domains_.end() ? NavigationAvailability::Invalid
-                                   : found->second->availability(at.node);
+    const auto found = lookup(at.domain);
+    return !found ? NavigationAvailability::Invalid
+                  : found->availability(at.node);
   }
   [[nodiscard]] auto degree(NavigationLocation at, bool reverse) const
       -> std::size_t {
-    const auto& domain = domains_.at(at.domain);
+    const auto* domain = lookup(at.domain);
     const auto& index = reverse ? reverse_ : forward_;
-    const auto found = index.find(at);
-    const auto extra = found == index.end() ? 0 : found->second.size();
+    const auto* row = index.rows.find(at);
+    const auto extra = row ? row->count : 0;
     const auto local = domain->degree(at.node, reverse);
     return local > std::numeric_limits<std::size_t>::max() - extra
                ? std::numeric_limits<std::size_t>::max()
@@ -284,7 +298,7 @@ class NavigationSnapshot {
   }
   [[nodiscard]] auto edge(NavigationLocation at, std::size_t cursor,
                           bool reverse) const -> NavigationTransition {
-    const auto& domain = domains_.at(at.domain);
+    const auto* domain = lookup(at.domain);
     const auto local = domain->degree(at.node, reverse);
     if (cursor < local) {
       const auto e = domain->edge(at.node, cursor, reverse);
@@ -293,10 +307,23 @@ class NavigationSnapshot {
               false};
     }
     const auto& index = reverse ? reverse_ : forward_;
-    return {connections_[index.at(at)[cursor - local]], true};
+    return {connections_[index.indices[index.rows.find(at)->offset +
+                                       (cursor - local)]],
+            true};
   }
 
  private:
+  // A standalone grid or graph probes the same identity for every endpoint.
+  // Keep the membership check even when the snapshot has only one domain.
+  auto lookup(std::uint64_t id) const noexcept -> const NavigationDomain* {
+    if (domains_.size() == 1) {
+      const auto& [identity, domain] = *domains_.begin();
+      return identity == id ? domain.get() : nullptr;
+    }
+    const auto* domain = domains_.find(id);
+    return domain ? domain->get() : nullptr;
+  }
+
   void reject(NavigationPreparationError reason, std::size_t index,
               std::uint64_t id) noexcept {
     valid_ = false;
@@ -304,9 +331,38 @@ class NavigationSnapshot {
       diagnostic_ = {reason, index, id};
   }
   NavigationPreparationDiagnostic diagnostic_{};
-  std::map<std::uint64_t, std::shared_ptr<const NavigationDomain>> domains_;
+  // Compressed rows retain input order, including parallel connections.
+  struct Adjacency {
+    struct Row {
+      std::size_t offset = 0;
+      std::size_t count = 0;
+    };
+    detail::DenseMap<NavigationLocation, Row, detail::NavigationHash> rows;
+    std::vector<std::size_t> indices;
+
+    void build(const std::vector<NavigationConnection>& edges, bool reverse) {
+      rows.reserve(edges.size());
+      indices.resize(edges.size());
+      for (const auto& e : edges)
+        ++rows.try_emplace(reverse ? e.to : e.from).first->count;
+      std::size_t end = 0;
+      for (const auto& entry : rows) {
+        auto& row = *rows.find(entry.first);
+        end += row.count;
+        row.offset = end;
+      }
+      // Fill backwards so each row finishes with its start offset.
+      for (auto i = edges.size(); i != 0; --i) {
+        const auto& e = edges[i - 1];
+        auto& row = *rows.find(reverse ? e.to : e.from);
+        indices[--row.offset] = i - 1;
+      }
+    }
+  };
+  detail::DenseMap<std::uint64_t, std::shared_ptr<const NavigationDomain>>
+      domains_;
   std::vector<NavigationConnection> connections_;
-  std::map<NavigationLocation, std::vector<std::size_t>> forward_, reverse_;
+  Adjacency forward_, reverse_;
   std::uint64_t profile_;
   bool valid_ = true;
   bool complete_ = true;

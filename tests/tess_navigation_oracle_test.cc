@@ -552,6 +552,28 @@ class CountingDomain final : public NavigationDomain {
   std::vector<std::vector<std::size_t>> forward_, reverse_;
 };
 
+TEST(NavigationOracle, CustomDomainGrowthHonorsNonPowerOfTwoLimit) {
+  std::vector<NavigationLocalEdge> edges;
+  for (std::uint64_t i = 0; i < 256; ++i) edges.push_back({i, i + 1, i, 1});
+  const auto graph = std::make_shared<CountingDomain>(257, std::move(edges));
+  const auto snapshot = snapshot_of(graph);
+  for (const auto limit : {256u, 257u}) {
+    NavigationQuery reverse(snapshot, graph->location(256), {limit, 1, 0});
+    while (reverse.state() == AsyncResultState::Pending) reverse.advance({1});
+    ASSERT_NE(reverse.result(), nullptr);
+    if (limit == 256) {
+      EXPECT_EQ(reverse.result()->outcome, NavigationOutcome::CapacityExceeded);
+      EXPECT_TRUE(reverse.result()->guidance.empty());
+    } else {
+      EXPECT_EQ(reverse.result()->outcome, NavigationOutcome::Found);
+      ASSERT_EQ(reverse.result()->guidance.size(), 257u);
+      const auto* first = reverse.result()->guidance_at(graph->location(0));
+      ASSERT_NE(first, nullptr);
+      EXPECT_EQ(first->cost, 256u);
+    }
+  }
+}
+
 TEST(NavigationOracle, ZeroBudgetAndHighDegreeProbeOnlyOneCandidatePerItem) {
   std::vector<NavigationLocalEdge> edges;
   for (std::size_t i = 0; i < 2000; ++i) edges.push_back({0, 1, i, 1});
@@ -940,6 +962,39 @@ TEST(NavigationOracle, QueueSupersessionAndStaleContinuationPublishNothing) {
   EXPECT_EQ(queue.result(stale_ticket), nullptr);
   EXPECT_EQ(superseded.result(), nullptr);
   EXPECT_EQ(stale.result(), nullptr);
+}
+
+TEST(NavigationOracle, AttachmentRowsAndGuidanceKeepDiscoveryOrder) {
+  const auto graph = std::make_shared<NavigationGraph>(
+      4, std::vector<NavigationLocalEdge>{{2, 3, 90, 1}});
+  const auto a = graph->location(0);
+  const auto b = graph->location(1);
+  const auto c = graph->location(2);
+  const auto goal = graph->location(3);
+  const auto snapshot = std::make_shared<NavigationSnapshot>(
+      std::vector<std::shared_ptr<const NavigationDomain>>{graph},
+      std::vector<NavigationConnection>{
+          {b, goal, 8, 9}, {a, b, 7, 1}, {a, goal, 6, 5}, {b, goal, 5, 2}});
+  ASSERT_TRUE(snapshot->valid());
+  ASSERT_EQ(snapshot->degree(goal, true), 4u);
+  EXPECT_EQ(snapshot->edge(goal, 0, true).id, 90u);
+  EXPECT_EQ(snapshot->edge(goal, 1, true).id, 8u);
+  EXPECT_EQ(snapshot->edge(goal, 2, true).id, 6u);
+  EXPECT_EQ(snapshot->edge(goal, 3, true).id, 5u);
+  ASSERT_EQ(snapshot->degree(b, false), 2u);
+  EXPECT_EQ(snapshot->edge(b, 0, false).id, 8u);
+  EXPECT_EQ(snapshot->edge(b, 1, false).id, 5u);
+
+  NavigationQuery query(snapshot, goal, kLimits);
+  while (query.state() == AsyncResultState::Pending) query.advance({1});
+  ASSERT_NE(query.result(), nullptr);
+  ASSERT_EQ(query.result()->outcome, NavigationOutcome::Found);
+  std::vector<NavigationLocation> order;
+  for (const auto& entry : query.result()->guidance)
+    order.push_back(entry.first);
+  EXPECT_EQ(order, (std::vector<NavigationLocation>{goal, c, b, a}));
+  ASSERT_NE(query.result()->guidance_at(a), nullptr);
+  EXPECT_EQ(query.result()->guidance_at(a)->cost, 3u);
 }
 
 }  // namespace

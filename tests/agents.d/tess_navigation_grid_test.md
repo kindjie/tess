@@ -9,3 +9,14 @@ movement, including legacy compact overflow before common-unit scaling.
 The fixtures use different schemas and chunk shapes to prevent an accidentally
 shared coordinate/index interpretation. Synthetic vetoes prove the host seam;
 they do not establish swept geometry or downstream motion acceptance.
+
+The optimized ratio guard uses the same staggered barriers as the advisory
+grid benchmark. A direct or single-gap path would bypass the stable frontier.
+Compare medians within one process, with warm scratch and a prepared snapshot.
+Use process instructions on Apple silicon and process CPU time on Linux.
+Debug iterators and sanitizer instrumentation are outside this comparison.
+
+The instruction limit of 11.5× leaves about 23% above the observed 9.34×
+and catches the previous 13.48×. Linux reports the CPU ratio without a
+threshold pending calibration. Skip the ratio when either process counter
+reading is unavailable or the counter fails to advance.

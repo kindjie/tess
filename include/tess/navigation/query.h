@@ -1,5 +1,6 @@
 #pragma once
 
+#include <tess/core/detail/dense_map.h>
 #include <tess/navigation/domain.h>
 #include <tess/ops/async_work.h>
 
@@ -7,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -63,7 +63,10 @@ struct NavigationResult {
   /// Total route cost; guidance costs are stored individually in its labels.
   std::uint64_t cost = 0;
   std::vector<NavigationTransition> route;
-  std::map<NavigationLocation, NavigationGuidance> guidance;
+  /// Iteration follows discovery order. Use guidance_at for lookup.
+  detail::DenseMap<NavigationLocation, NavigationGuidance,
+                   detail::NavigationHash>
+      guidance;
   std::shared_ptr<const NavigationSnapshot> snapshot;
   std::uint64_t work_items = 0;
   [[nodiscard]] auto current_for(
@@ -73,15 +76,15 @@ struct NavigationResult {
   }
   [[nodiscard]] auto guidance_at(NavigationLocation at) const noexcept
       -> const NavigationGuidance* {
-    const auto found = guidance.find(at);
-    return found == guidance.end() ? nullptr : &found->second;
+    return guidance.find(at);
   }
-  /// Logical payload only; excludes map/allocator overhead and shared input
-  /// data.
+  /// Logical payload excludes spare capacity, allocator overhead, shared
+  /// input and the guidance index. For n > 0 labels, export reserves n
+  /// entries and bit_ceil(2*n) eight-byte index slots.
   [[nodiscard]] auto payload_bytes() const noexcept -> std::size_t {
     return route.size() * sizeof(NavigationTransition) +
            guidance.size() *
-               sizeof(std::pair<const NavigationLocation, NavigationGuidance>);
+               sizeof(std::pair<NavigationLocation, NavigationGuidance>);
   }
 };
 
@@ -90,11 +93,16 @@ struct NavigationResult {
  *
  * One item performs initialization, one seed, frontier pop, candidate probe,
  * reconstruction append, reversal swap, guidance-label export or publication.
- * Ordered lookup and heap work are logarithmic in the explicit capacity limits;
- * snapshot lookup is logarithmic in its prepared domain/attachment count.
- * Candidate degree never causes an unbounded loop within an item. Reservation
- * invokes allocators but initializes no array elements. Array relocation is
- * avoided by reserving ceilings. Allocator/callback time is outside the bound.
+ * Heap work is logarithmic in the frontier limit. Label, guidance and
+ * snapshot lookups are expected constant time for non-adversarial keys,
+ * worst case linear in occupied entries. Index load never exceeds 0.5.
+ * Init reserves min(32, max_nodes) labels. The reservation doubles as
+ * needed up to max_nodes. Label insertion takes expected amortized
+ * constant work. A single seed or edge item can relocate and reindex all
+ * n labels in expected O(n) work, O(n^2) under pathological collisions.
+ * The final reverse pop initializes the guidance index in O(n) for n
+ * reached labels. Export does not rehash. No item scans a whole adjacency.
+ * Allocator/callback time is outside the bound.
  * Construction moves inputs; explicit snapshot preparation and destruction are
  * not query steps. Cancellation is constant work; storage is released on query
  * destruction, outside advance. A work allowance is not a wall-clock guarantee.
@@ -237,6 +245,20 @@ class NavigationQuery {
     outcome_ = outcome;
     phase_ = Phase::Publish;
   }
+  // Called only for a new label. Cap the last doubling even when max_nodes
+  // is not a power of two.
+  auto make_label_room() -> bool {
+    if (labels_.size() == limits_.max_nodes) {
+      finish(NavigationOutcome::CapacityExceeded);
+      return false;
+    }
+    if (labels_.size() == label_capacity_) {
+      label_capacity_ +=
+          std::min(label_capacity_, limits_.max_nodes - label_capacity_);
+      labels_.reserve(label_capacity_);
+    }
+    return true;
+  }
   auto push(NavigationLocation at, std::uint64_t cost) -> bool {
     if (frontier_.size() == limits_.max_frontier) {
       finish(NavigationOutcome::CapacityExceeded);
@@ -279,11 +301,14 @@ class NavigationQuery {
         if (limits_.max_nodes == 0 || limits_.max_frontier == 0 ||
             limits_.max_frontier > frontier_.max_size() ||
             limits_.max_route_steps > route_.max_size() ||
-            limits_.max_nodes > labels_.max_size()) {
+            limits_.max_nodes > labels_.max_size() ||
+            (reverse_ && limits_.max_nodes > guidance_.max_size())) {
           finish(NavigationOutcome::CapacityExceeded);
           return;
         }
         frontier_.reserve(limits_.max_frontier);
+        label_capacity_ = std::min<std::size_t>(32, limits_.max_nodes);
+        labels_.reserve(label_capacity_);
         if (!reverse_) route_.reserve(limits_.max_route_steps);
         phase_ = Phase::Seed;
         return;
@@ -305,13 +330,11 @@ class NavigationQuery {
           return;
         }
         auto found = labels_.find(seed.location);
-        if (found != labels_.end() && found->second.cost <= seed.cost) return;
-        if (found == labels_.end() && labels_.size() == limits_.max_nodes) {
-          finish(NavigationOutcome::CapacityExceeded);
-          return;
-        }
+        if (found && found->cost <= seed.cost) return;
+        if (!found && !make_label_room()) return;
         if (!push(seed.location, seed.cost)) return;
-        labels_[seed.location] = Label{seed.cost, {}, false, false};
+        labels_.insert_or_assign(seed.location,
+                                 Label{seed.cost, {}, false, false});
         return;
       }
       case Phase::Pop: {
@@ -326,7 +349,7 @@ class NavigationQuery {
             return;
           }
           if (reverse_) {
-            export_ = labels_.begin();
+            guidance_.reserve(labels_.size());
             phase_ = Phase::Export;
           } else
             finish(unknown_ ? NavigationOutcome::Indeterminate
@@ -336,7 +359,7 @@ class NavigationQuery {
         std::pop_heap(frontier_.begin(), frontier_.end(), Greater{});
         const auto current = frontier_.back();
         frontier_.pop_back();
-        auto& label = labels_.at(current.at);
+        auto& label = *labels_.find(current.at);
         if (label.settled || label.cost != current.cost) return;
         label.settled = true;
         active_ = current.at;
@@ -386,27 +409,18 @@ class NavigationQuery {
         if (edge.cost >= infinity_ - active_cost_) {
           // Any finite label dominates this candidate. Remember only unseen
           // endpoints, so a later finite alternative can discharge overflow.
-          if (found != labels_.end()) return;
-          if (labels_.size() == limits_.max_nodes) {
-            finish(NavigationOutcome::CapacityExceeded);
-            return;
-          }
-          labels_.emplace(next, Label{infinity_, {}, false, false});
+          if (found) return;
+          if (!make_label_room()) return;
+          labels_.try_emplace(next, Label{infinity_, {}, false, false});
           ++unresolved_overflow_;
           return;
         }
         const auto cost = active_cost_ + edge.cost;
-        if (found != labels_.end() &&
-            (found->second.settled || found->second.cost <= cost))
-          return;
-        if (found == labels_.end() && labels_.size() == limits_.max_nodes) {
-          finish(NavigationOutcome::CapacityExceeded);
-          return;
-        }
+        if (found && (found->settled || found->cost <= cost)) return;
+        if (!found && !make_label_room()) return;
         if (!push(next, cost)) return;
-        if (found != labels_.end() && found->second.cost == infinity_)
-          --unresolved_overflow_;
-        labels_[next] = Label{cost, edge, true, false};
+        if (found && found->cost == infinity_) --unresolved_overflow_;
+        labels_.insert_or_assign(next, Label{cost, edge, true, false});
         return;
       }
       case Phase::Reconstruct: {
@@ -415,7 +429,7 @@ class NavigationQuery {
           phase_ = Phase::Reverse;
           return;
         }
-        const auto& label = labels_.at(reconstruction_);
+        const auto& label = *labels_.find(reconstruction_);
         if (!label.has_parent || route_.size() == limits_.max_route_steps) {
           finish(NavigationOutcome::CapacityExceeded);
           return;
@@ -434,12 +448,13 @@ class NavigationQuery {
         return;
       }
       case Phase::Export: {
-        if (export_ == labels_.end()) {
+        if (export_ == labels_.size()) {
           finish(NavigationOutcome::Found);
           return;
         }
-        const auto& [at, label] = *export_++;
-        guidance_.emplace(
+        const auto& [at, label] =
+            labels_.begin()[static_cast<std::ptrdiff_t>(export_++)];
+        guidance_.try_emplace(
             at, NavigationGuidance{label.cost, label.parent, label.has_parent});
         return;
       }
@@ -469,11 +484,14 @@ class NavigationQuery {
   Phase phase_ = Phase::Init;
   NavigationOutcome outcome_ = NavigationOutcome::InvalidInput;
   std::shared_ptr<NavigationResult> result_;
-  std::map<NavigationLocation, Label> labels_;
-  std::map<NavigationLocation, Label>::const_iterator export_{};
+  detail::DenseMap<NavigationLocation, Label, detail::NavigationHash> labels_;
+  std::size_t label_capacity_ = 0;
+  std::size_t export_ = 0;
   std::vector<Frontier> frontier_;
   std::vector<NavigationTransition> route_;
-  std::map<NavigationLocation, NavigationGuidance> guidance_;
+  detail::DenseMap<NavigationLocation, NavigationGuidance,
+                   detail::NavigationHash>
+      guidance_;
   NavigationLocation active_{}, reconstruction_{};
   std::uint64_t active_cost_ = 0, route_cost_ = 0, work_ = 0;
   std::size_t seed_ = 0, cursor_ = 0, degree_ = 0, reverse_cursor_ = 0;

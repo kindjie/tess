@@ -1552,7 +1552,8 @@ if(Python3_Interpreter_FOUND)
   )
 endif()
 
-add_executable(tess_navigation_test tess_navigation_test.cc)
+add_executable(tess_navigation_test tess_navigation_test.cc
+               allocation_counter.cc)
 target_link_libraries(
   tess_navigation_test
   PRIVATE tess::tess GTest::gtest_main
@@ -1581,3 +1582,8 @@ tess_apply_project_options(tess_navigation_grid_test)
 tess_discover_tests(
   tess_navigation_grid_test LABELS core navigation ops path storage topology
 )
+
+add_executable(tess_dense_map_test tess_dense_map_test.cc allocation_counter.cc)
+target_link_libraries(tess_dense_map_test PRIVATE tess::tess GTest::gtest_main)
+tess_apply_project_options(tess_dense_map_test)
+tess_discover_tests(tess_dense_map_test LABELS core navigation)

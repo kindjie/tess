@@ -11,6 +11,22 @@
 #include <stdexcept>
 #include <utility>
 
+#if defined(NDEBUG) && \
+    (defined(__linux__) || (defined(__APPLE__) && defined(__aarch64__)))
+#include <array>
+#include <cstdio>
+#include <ctime>
+#include <string>
+#if defined(__APPLE__)
+#include <libproc.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
+#include "navigation_route_fixture.h"
+
+#endif
+
 namespace {
 
 struct Open {};
@@ -386,3 +402,66 @@ TEST(TessNavigationGrid, UnavailableOnlyGoalDoesNotPublishFoundGuidance) {
 }
 
 }  // namespace
+
+#if defined(NDEBUG) && \
+    (defined(__linux__) || (defined(__APPLE__) && defined(__aarch64__)))
+namespace {
+auto process_work() -> std::uint64_t {
+#if defined(__APPLE__)
+  rusage_info_v4 usage{};
+  if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4,
+                      reinterpret_cast<rusage_info_t*>(&usage)) != 0)
+    return 0;
+  return usage.ri_instructions;
+#else
+  const auto ticks = std::clock();
+  return ticks == static_cast<std::clock_t>(-1)
+             ? 0
+             : static_cast<std::uint64_t>(ticks);
+#endif
+}
+
+TEST(TessNavigationGrid, SearchHeavyRouteRatio) {
+  tess_test::NavigationRouteFixture fixture(true);
+  const auto warm = fixture.astar();
+  ASSERT_EQ(warm.status, tess::PathStatus::Found);
+  ASSERT_EQ(warm.path.size(), 367u);
+  const auto result = fixture.route();
+  ASSERT_EQ(result->outcome, tess::NavigationOutcome::Found);
+  ASSERT_EQ(result->cost, 366u);
+  ASSERT_EQ(result->work_items, 121761u);
+
+  // Interleave warmed batches, reversing order on alternate samples.
+  // Process counters exclude other processes and scheduler wait time.
+  const auto measure = [&](bool navigation) {
+    std::size_t steps = 0;
+    const auto start = process_work();
+    for (int i = 0; i < 4; ++i)
+      steps += navigation ? fixture.route()->route.size()
+                          : fixture.astar().path.size() - 1;
+    const auto end = process_work();
+    EXPECT_EQ(steps, 4u * 366);
+    if (start == 0 || end <= start) return 0.0;
+    return static_cast<double>(end - start);
+  };
+  std::array<double, 7> ratios{};
+  for (std::size_t i = 0; i < ratios.size(); ++i) {
+    const bool first = i % 2 == 0;
+    const auto a = measure(first);
+    const auto b = measure(!first);
+    if (a == 0.0 || b == 0.0)
+      GTEST_SKIP() << "Process counter unavailable or did not advance";
+    ratios[i] = first ? a / b : b / a;
+  }
+  std::sort(ratios.begin(), ratios.end());
+  const auto median = ratios[ratios.size() / 2];
+  RecordProperty("median_ratio", std::to_string(median));
+#if defined(__APPLE__)
+  EXPECT_LT(median, 11.5);
+#else
+  // Record only until the Linux process CPU ratio is calibrated.
+  std::printf("Navigation / A* median process CPU ratio: %.3f\n", median);
+#endif
+}
+}  // namespace
+#endif

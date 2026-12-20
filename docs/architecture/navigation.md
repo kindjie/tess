@@ -33,10 +33,14 @@ physical passage, transforms, supports and eligibility. Overlapping coarse
 representations must not bypass obstacles in authoritative fine detail.
 
 `NavigationSnapshot` retains domain ownership and indexes connections during
-explicit preparation. Preparation is separate from budgeted querying. Domain
-and policy data, including data reachable through pointers, must remain frozen
-throughout the snapshot lifetime. `shared_ptr<const T>` alone does not prevent
-writes through another alias. All access needs external synchronization.
+explicit preparation. A single domain uses a direct identity check. Larger
+compositions use a hash index. Forward and reverse attachment indexes map
+locations to contiguous rows of connection indices.
+Each row preserves input order, including parallel connections. Local edges
+still precede attachments. Preparation is separate from budgeted querying.
+Domain and policy data, including data reachable through pointers, must stay
+frozen throughout the snapshot lifetime. `shared_ptr<const T>` alone cannot
+prevent writes through another alias. All access needs external synchronization.
 
 `NavigationSnapshot::diagnostic()` retains the first preparation failure as a
 `NavigationPreparationDiagnostic`: its `NavigationPreparationError` reason,
@@ -81,6 +85,10 @@ remaining cost and the original forward successor; costs are not reset to zero
 at exits. Successors point to earlier-settled states, so extraction terminates
 even across zero-cost cycles and repeated domain crossings. Query labels cover
 reachable states rather than a dense array over combined coordinate extents.
+Use `guidance_at` for lookup. The experimental `guidance` field now iterates
+in first-discovery order, including labels first seen as overflow placeholders.
+Improving a label leaves its position unchanged. Bucket layout and platform
+word size cannot affect iteration order.
 
 `NavigationResult` owns its route or guidance and retains the input snapshot.
 `current_for` requires identical retained snapshot identity. Every profile,
@@ -96,10 +104,26 @@ The host must call it when changing inputs and check freshness at use time.
 route steps. Refusal publishes no partial successful route or guidance.
 `advance(AsyncWorkBudget)` accounts initialization, one seed, one frontier pop,
 one candidate, reconstruction append, reversal swap, guidance-label export and
-publication. Ordered lookup and heap work are logarithmically bounded by the
-explicit capacities and prepared snapshot index sizes. High-degree enumeration
-is resumed between individual candidates. Array capacities are reserved once;
-query steps do not relocate existing array elements.
+publication. Heap work is logarithmic in the frontier limit. Label, guidance
+and snapshot indexes use linear probing with a maximum load of 0.5. For
+non-adversarial keys, lookup takes expected constant time. A collision
+cluster can still require work linear in the number of occupied entries.
+High-degree enumeration resumes between individual candidates.
+
+Every query starts with room for `min(32, max_nodes)` labels, independent
+of snapshot size. The frontier and forward route still reserve their
+configured limits. When a new label needs more space, the query doubles
+the label reservation, capping the final increase at `max_nodes`.
+Insertion takes expected amortized constant work. One seed or edge item
+can relocate and reindex all n labels in expected O(n) work, or O(n²)
+under pathological collisions. This growth changes neither the logical
+node limit nor the number of work items.
+
+On a successful reverse search, the final empty frontier pop reserves space
+for the n reached labels and initializes the guidance index in O(n) work.
+Export then visits one label per item without rehashing. The result retains
+the n entries and `bit_ceil(2*n)` eight-byte index slots. A 17-label field
+uses 64 slots (512 bytes) even if the snapshot contains 65,536 nodes.
 
 Allocator work and domain callbacks are outside the deterministic item bound;
 callbacks must not hide unbounded enumeration. Native sparse page-directory
@@ -119,8 +143,9 @@ nonmovable query alive until its `ResumableWorkQueue` ticket is retired. The
 queue retains its own FIFO, summary-scan and non-owning-context constraints;
 its whole advance is not covered by the navigation kernel bound. Flow accounting
 can attach to the existing queue. `work_items` describes deterministic query
-work; `payload_bytes` describes logical result payload, excluding allocator
-metadata and shared snapshot storage, not whole-process memory peaks.
+work. `payload_bytes` reports logical route and guidance entries. It excludes
+the guidance index, spare capacity, allocator metadata and shared snapshot
+storage.
 
 `navigation_route` is a synchronous driver over the same continuation. Hosts
 retain ownership of scheduling, physical publication, admission, occupancy,
@@ -137,7 +162,14 @@ example's narrow synthetic claims.
 
 ## Performance qualification
 
-The advisory `lab/navigation/` workloads include snapshot preparation, query
+The advisory `lab/navigation/grid_route_*` cases isolate one synchronous
+route on a prepared 256×96 unit grid. Five alternating gaps force a frontier
+search in the striped maze. On the open grid, stable A* can take a direct
+shortcut while the composed query still settles nodes in cost order. The
+optimized test compares only the search-heavy case, with a separate check
+for allocations after initialization.
+
+Other advisory `lab/navigation/` workloads include snapshot preparation, query
 scratch and retained output. They establish correctness and deterministic work
 counts; they do not yet have calibrated paired performance thresholds. The
 source classifier therefore marks this experimental directory unrepresented

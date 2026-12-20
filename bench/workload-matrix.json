@@ -1158,6 +1158,23 @@
       }
     },
     {
+      "family": "lab/navigation_grid_route",
+      "pattern": "^lab/navigation/grid_route_(open|striped_maze)_(256x96)$",
+      "captures": {
+        "layout": 1,
+        "world_extent": 2
+      },
+      "defaults": {
+        "world_extent": "256x96",
+        "chunk_extent": "16x16",
+        "layout": "open",
+        "storage": "always_resident",
+        "executor_kind": "serial",
+        "worker_count": "1",
+        "payload": "1 synchronous route on a prepared unit grid snapshot with default limits, including release of the previous route"
+      }
+    },
+    {
       "family": "lab/navigation_composed",
       "pattern": "^lab/navigation/composed_(routes|shared_goal)_32_(16x16)$",
       "captures": {
