@@ -1,6 +1,3 @@
-- Experimental navigation now reserves dense labels and reverse guidance at
-  initialization, eliminating per-label allocations. Initialization takes
-  linear work in the node limit. Label, guidance and snapshot lookups change
-  from logarithmic to expected constant time with a linear worst case.
-  `NavigationResult::guidance` changes type and iterates in discovery order.
-  Use `guidance_at` for lookup.
+- Experimental navigation stores labels contiguously and sizes the search
+  index to the graph and grid node bound when known. Reverse guidance now
+  allocates its index for the reached labels at export.

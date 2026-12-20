@@ -110,15 +110,24 @@ non-adversarial keys, lookup takes expected constant time. A collision
 cluster can still require work linear in the number of occupied entries.
 High-degree enumeration resumes between individual candidates.
 
-The initialization item reserves label storage for `max_nodes` and, for
-reverse searches, a second index and value array for guidance. Initializing
-each index costs O(`max_nodes`) once per fresh query. The default 65,536
-labels require 131,072 eight-byte slots per index in addition to value
-storage. Choose limits with both initial work and retained capacity in mind.
-No rehash or array relocation occurs during search, reconstruction or export.
-Clearing an internal map retains its arrays and advances a generation stamp.
-Only stamp wrap requires resetting all slots. A query is single-use, so
-separate calls to `navigation_route` each pay initialization.
+For graphs and grids, snapshot preparation sums the graph node counts and
+grid tile counts, including nonresident tiles. Initialization reserves the
+smaller of this bound and `max_nodes` for labels. Index initialization takes
+linear work in that reservation. No label rehash occurs during search.
+The frontier and forward route still reserve their configured limits.
+
+When a custom domain has no node bound, the query starts with room for up
+to 32 labels and doubles the reservation as needed, capped at `max_nodes`.
+Insertion takes expected amortized constant work. One seed or edge item
+can relocate and reindex all n labels in expected O(n) work, or O(n²)
+under pathological collisions. This growth changes neither the logical
+node limit nor the number of work items.
+
+On a successful reverse search, the final empty frontier pop reserves space
+for the n reached labels and initializes the guidance index in O(n) work.
+Export then visits one label per item without rehashing. The result retains
+the n entries and `bit_ceil(2*n)` eight-byte index slots. A 17-label field
+uses 64 slots (512 bytes) even if the snapshot contains 65,536 nodes.
 
 Allocator work and domain callbacks are outside the deterministic item bound;
 callbacks must not hide unbounded enumeration. Native sparse page-directory
@@ -138,8 +147,9 @@ nonmovable query alive until its `ResumableWorkQueue` ticket is retired. The
 queue retains its own FIFO, summary-scan and non-owning-context constraints;
 its whole advance is not covered by the navigation kernel bound. Flow accounting
 can attach to the existing queue. `work_items` describes deterministic query
-work; `payload_bytes` describes logical result payload, excluding allocator
-metadata and shared snapshot storage, not whole-process memory peaks.
+work. `payload_bytes` reports logical route and guidance entries. It excludes
+the guidance index, spare capacity, allocator metadata and shared snapshot
+storage.
 
 `navigation_route` is a synchronous driver over the same continuation. Hosts
 retain ownership of scheduling, physical publication, admission, occupancy,
