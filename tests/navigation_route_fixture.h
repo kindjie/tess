@@ -37,7 +37,7 @@ struct NavigationRouteFixture {
       }
     }
     world = input;
-    auto grid = std::make_shared<Grid>(world, 1);
+    grid = std::make_shared<Grid>(world, 1);
     snapshot = std::make_shared<tess::NavigationSnapshot>(
         std::vector<std::shared_ptr<const tess::NavigationDomain>>{grid});
     start = grid->coordinate_location(request.start);
@@ -51,6 +51,7 @@ struct NavigationRouteFixture {
 
   tess::PathRequest request{{15, 48, 0}, {241, 48, 0}};
   std::shared_ptr<const World> world;
+  std::shared_ptr<const Grid> grid;
   std::shared_ptr<const tess::NavigationSnapshot> snapshot;
   tess::NavigationLocation start, goal;
   tess::PathScratch scratch;
