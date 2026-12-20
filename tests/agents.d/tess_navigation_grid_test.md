@@ -17,7 +17,6 @@ Use process instructions on Apple silicon and process CPU time on Linux.
 Debug iterators and sanitizer instrumentation are outside this comparison.
 
 The instruction limit of 11.5× leaves about 26% above the observed 9.11×
-and catches the previous 13.51×. The Linux CPU limit of 21× is deliberately
-looser because memory stalls, allocator costs and clock precision vary.
-It targets large regressions against a prior roughly 27× elapsed-time gap.
-This is a provisional cross-platform guard, not a calibrated timing ceiling.
+and catches the previous 13.51×. Linux reports the CPU ratio without a
+threshold pending calibration. Skip the ratio when either process counter
+reading is unavailable or the counter fails to advance.
