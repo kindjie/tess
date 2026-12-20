@@ -5,8 +5,9 @@ snapshot trees with reserved linear-probing indexes and contiguous values.
 Keep connections in input order within forward and reverse rows. Check the
 identity directly for single-domain snapshots. Hashing even that single
 domain gave a 10.61× instruction ratio against stable grid A* on the first
-street request. The direct identity check brought it to 9.11×. The ordered
-baseline measured 13.51×.
+street request. The direct identity check brought it to 9.11× with
+snapshot-sized labels; the final growing labels measured about 9.3×. The
+ordered baseline measured 13.51×.
 
 The table gives approximate millions of instructions per request on an M3
 Max with Apple Clang 21, C++20, `-O3 -DNDEBUG`. Compare 713f6c67 with
@@ -33,8 +34,11 @@ Reserving for the default 65,536 labels initialized a 1 MiB index even
 on a 17-node chain. Sizing the index to the snapshot fixed that case but
 still cost about 92,000 instructions for a 17-label forward search on a
 65,536-node graph. Starting with 32 labels and doubling up to the limit
-avoids both costs. On the street, doubling added about 2.2% to the
-snapshot-sized trial's 70.54 million instructions per route.
+avoids both costs. On the street, doubling added about 2.2% to 3.5% to
+the snapshot-sized trial's 70.54 million instructions per route, and about
+11% to its CPU time in an interleaved same-session comparison. A 4× growth
+factor recovered most of that CPU in a scratch prototype but was not
+adopted or tested here.
 
 Both graph sizes below use the same reachable 17-node bidirectional chain.
 The open grid route spans four tiles. All use default limits. Each cell
