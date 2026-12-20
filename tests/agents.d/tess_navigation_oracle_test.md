@@ -28,3 +28,7 @@ Preparation diagnostics retain the first rejected input and its reason/index/ID.
 Their small fixture vectors are built in one construction, never grown with
 `push_back`: optimized GCC rejects the growth form under warnings as errors
 (see the comments in the two diagnostics tests).
+
+Interleaved attachment rows exercise forward and reverse order. Reverse
+guidance discovers labels in descending key order, then improves two of
+them without moving either in the exported sequence.

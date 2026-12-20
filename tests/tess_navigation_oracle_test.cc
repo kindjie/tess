@@ -942,4 +942,37 @@ TEST(NavigationOracle, QueueSupersessionAndStaleContinuationPublishNothing) {
   EXPECT_EQ(stale.result(), nullptr);
 }
 
+TEST(NavigationOracle, AttachmentRowsAndGuidanceKeepDiscoveryOrder) {
+  const auto graph = std::make_shared<NavigationGraph>(
+      4, std::vector<NavigationLocalEdge>{{2, 3, 90, 1}});
+  const auto a = graph->location(0);
+  const auto b = graph->location(1);
+  const auto c = graph->location(2);
+  const auto goal = graph->location(3);
+  const auto snapshot = std::make_shared<NavigationSnapshot>(
+      std::vector<std::shared_ptr<const NavigationDomain>>{graph},
+      std::vector<NavigationConnection>{
+          {b, goal, 8, 9}, {a, b, 7, 1}, {a, goal, 6, 5}, {b, goal, 5, 2}});
+  ASSERT_TRUE(snapshot->valid());
+  ASSERT_EQ(snapshot->degree(goal, true), 4u);
+  EXPECT_EQ(snapshot->edge(goal, 0, true).id, 90u);
+  EXPECT_EQ(snapshot->edge(goal, 1, true).id, 8u);
+  EXPECT_EQ(snapshot->edge(goal, 2, true).id, 6u);
+  EXPECT_EQ(snapshot->edge(goal, 3, true).id, 5u);
+  ASSERT_EQ(snapshot->degree(b, false), 2u);
+  EXPECT_EQ(snapshot->edge(b, 0, false).id, 8u);
+  EXPECT_EQ(snapshot->edge(b, 1, false).id, 5u);
+
+  NavigationQuery query(snapshot, goal, kLimits);
+  while (query.state() == AsyncResultState::Pending) query.advance({1});
+  ASSERT_NE(query.result(), nullptr);
+  ASSERT_EQ(query.result()->outcome, NavigationOutcome::Found);
+  std::vector<NavigationLocation> order;
+  for (const auto& entry : query.result()->guidance)
+    order.push_back(entry.first);
+  EXPECT_EQ(order, (std::vector<NavigationLocation>{goal, c, b, a}));
+  ASSERT_NE(query.result()->guidance_at(a), nullptr);
+  EXPECT_EQ(query.result()->guidance_at(a)->cost, 3u);
+}
+
 }  // namespace
