@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 #include <tess/navigation/query.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <vector>
+
+#include "allocation_counter.h"
 
 namespace {
 using namespace tess;
@@ -93,5 +97,42 @@ TEST(Navigation, RefusalCancellationAndUnknownAreDistinct) {
   cancelled.cancel();
   EXPECT_EQ(cancelled.state(), AsyncResultState::Cancelled);
   EXPECT_EQ(cancelled.result(), nullptr);
+}
+
+TEST(Navigation, ChainSettlementsAndAllocationBound) {
+  constexpr std::size_t length = 512;
+  std::vector<NavigationLocalEdge> edges;
+  for (std::uint64_t i = 0; i < length; ++i) edges.push_back({i, i + 1, i, 1});
+  const auto graph = std::make_shared<NavigationGraph>(length + 1, edges);
+  const auto snapshot = std::make_shared<NavigationSnapshot>(
+      std::vector<std::shared_ptr<const NavigationDomain>>{graph});
+  constexpr NavigationLimits limits{length + 1, 1, length};
+  const auto run = [](NavigationQuery& query, std::size_t settlements,
+                      std::size_t other_items) {
+    ASSERT_EQ(query.advance({1}).items_done, 1u);
+    std::size_t allocations = 0;
+    {
+      tess_test::ScopedAllocationCounter counter;
+      while (query.state() == AsyncResultState::Pending) query.advance({7});
+      allocations = counter.count();
+    }
+    ASSERT_NE(query.result(), nullptr);
+    ASSERT_EQ(query.result()->outcome, NavigationOutcome::Found);
+    EXPECT_EQ(query.result()->work_items - other_items, settlements);
+    EXPECT_EQ(allocations, 0u);
+  };
+  for (const std::size_t n : {0u, 8u, 512u}) {
+    NavigationQuery query(snapshot, graph->location(0), graph->location(n),
+                          limits);
+    // Init, seed + exit, n edges + exits, n appends, swaps, two exits, publish.
+    run(query, n + 1, 6 + 3 * n + n / 2);
+    ASSERT_NE(query.result(), nullptr);
+    EXPECT_EQ(query.result()->route.size(), n);
+  }
+  NavigationQuery reverse(snapshot, graph->location(length), limits);
+  // Init, seed + exit, edges, degree exits, empty pop, exports + exit, publish.
+  run(reverse, length + 1, 6 + length + 2 * (length + 1));
+  ASSERT_NE(reverse.result(), nullptr);
+  EXPECT_EQ(reverse.result()->guidance.size(), length + 1);
 }
 }  // namespace

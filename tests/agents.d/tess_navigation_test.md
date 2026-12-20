@@ -7,3 +7,7 @@ Zero-cost cycles deliberately defeat strict distance-descent extraction.
 
 Direct graph lookup covers invalid graphs, missing nodes and cursors; the first
 assertion rejects a still-indexed edge deterministically before absent storage.
+
+The directed chain has no stale pops. Its item equation isolates settlements
+from edge, export and reconstruction work. Count allocations after Init,
+including publication, with all assertions outside the measured scope.
