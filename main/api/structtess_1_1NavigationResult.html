@@ -150,8 +150,9 @@ std::uint64_t&#160;</td><td class="memItemRight"><b>cost</b> = 0</td></tr>
 <tr class="memdesc:aded45af05612dae50de676dee40ba4d5"><td class="mdescLeft">&#160;</td><td class="mdescRight">Total route cost; guidance costs are stored individually in its labels. <br /></td></tr>
 <tr class="memitem:ae759d14492a841823de35484c0d9d2fa" id="r_ae759d14492a841823de35484c0d9d2fa"><td class="memItemLeft"><a id="ae759d14492a841823de35484c0d9d2fa" name="ae759d14492a841823de35484c0d9d2fa"></a>
 std::vector&lt; <a class="el" href="structtess_1_1NavigationTransition.html">NavigationTransition</a> &gt;&#160;</td><td class="memItemRight"><b>route</b></td></tr>
-<tr class="memitem:aa41945de0742d9402344ef18ef67de24" id="r_aa41945de0742d9402344ef18ef67de24"><td class="memItemLeft"><a id="aa41945de0742d9402344ef18ef67de24" name="aa41945de0742d9402344ef18ef67de24"></a>
-std::map&lt; <a class="el" href="structtess_1_1NavigationLocation.html">NavigationLocation</a>, <a class="el" href="structtess_1_1NavigationGuidance.html">NavigationGuidance</a> &gt;&#160;</td><td class="memItemRight"><b>guidance</b></td></tr>
+<tr class="memitem:ad7437ebbc707cea34a03292f2b6c3137" id="r_ad7437ebbc707cea34a03292f2b6c3137"><td class="memItemLeft"><a id="ad7437ebbc707cea34a03292f2b6c3137" name="ad7437ebbc707cea34a03292f2b6c3137"></a>
+detail::DenseMap&lt; <a class="el" href="structtess_1_1NavigationLocation.html">NavigationLocation</a>, <a class="el" href="structtess_1_1NavigationGuidance.html">NavigationGuidance</a>, detail::NavigationHash &gt;&#160;</td><td class="memItemRight"><b>guidance</b></td></tr>
+<tr class="memdesc:ad7437ebbc707cea34a03292f2b6c3137"><td class="mdescLeft">&#160;</td><td class="mdescRight">Iteration follows discovery order. Use guidance_at for lookup. <br /></td></tr>
 <tr class="memitem:a3686f6db08f3dc05e1271da98f132137" id="r_a3686f6db08f3dc05e1271da98f132137"><td class="memItemLeft"><a id="a3686f6db08f3dc05e1271da98f132137" name="a3686f6db08f3dc05e1271da98f132137"></a>
 std::shared_ptr&lt; const <a class="el" href="classtess_1_1NavigationSnapshot.html">NavigationSnapshot</a> &gt;&#160;</td><td class="memItemRight"><b>snapshot</b></td></tr>
 <tr class="memitem:a43cca884a16bdb8dc4db6fcb49e0b6d7" id="r_a43cca884a16bdb8dc4db6fcb49e0b6d7"><td class="memItemLeft"><a id="a43cca884a16bdb8dc4db6fcb49e0b6d7" name="a43cca884a16bdb8dc4db6fcb49e0b6d7"></a>
@@ -183,7 +184,7 @@ std::uint64_t&#160;</td><td class="memItemRight"><b>work_items</b> = 0</td></tr>
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Logical payload only; excludes map/allocator overhead and shared input data. </p>
+<p>Logical payload excludes spare capacity, allocator overhead, shared input and the guidance index. For n &gt; 0 labels, export reserves n entries and bit_ceil(2*n) eight-byte index slots. </p>
 
 </div>
 </div>

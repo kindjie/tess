@@ -1,5 +1,7 @@
 var NAVTREEINDEX3 =
 {
+"structtess_1_1WorldArchiveSaveResult.html":[5,0,0,256],
+"structtess_1_1World_3_01Shape_00_01Schema_00_01SparseResident_01_4_1_1ResidentChunkRef.html":[5,0,0,253,0],
 "structtess_1_1debug_1_1imgui_1_1BoolFieldEditIntent.html":[5,0,0,0,0,0],
 "structtess_1_1debug_1_1imgui_1_1BoolFieldEditResult.html":[5,0,0,0,0,1],
 "structtess_1_1diagnostics_1_1AllocationCounters.html":[5,0,0,1,0],

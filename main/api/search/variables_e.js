@@ -1,7 +1,7 @@
 var searchData=
 [
-  ['stale_0',['stale',['../structtess_1_1diagnostics_1_1FlowCounters.html#ac5d688c3c5c530006622bb1c88827914',1,'tess::diagnostics::FlowCounters']]],
-  ['superseded_1',['superseded',['../structtess_1_1diagnostics_1_1FlowCounters.html#a361625e5ff734eebc4bca82563de9c7c',1,'tess::diagnostics::FlowCounters']]],
-  ['swaps_2',['swaps',['../structtess_1_1JointMoveStats.html#a087acd7f077475acbd85be6e48cc400d',1,'tess::JointMoveStats']]],
-  ['swaps_5fdenied_3',['swaps_denied',['../structtess_1_1JointMoveStats.html#a9e34b51decb3969e01abff2987584171',1,'tess::JointMoveStats']]]
+  ['rejected_0',['rejected',['../structtess_1_1diagnostics_1_1FlowCounters.html#ad0e01c6ed73e0199fc603d6a77ccb8f6',1,'tess::diagnostics::FlowCounters']]],
+  ['residence_5fticks_5faccumulated_1',['residence_ticks_accumulated',['../structtess_1_1diagnostics_1_1FlowCounters.html#a8bbe91641eb73e59b60e6f0505bf7cbd',1,'tess::diagnostics::FlowCounters']]],
+  ['retention_5fidentity_5fok_2',['retention_identity_ok',['../structtess_1_1diagnostics_1_1FlowHealthSnapshot.html#a1358109ba475f386ca4ee6646dece93f',1,'tess::diagnostics::FlowHealthSnapshot']]],
+  ['rotations_3',['rotations',['../structtess_1_1JointMoveStats.html#af17f94bf3f5cf79e29ebdd08d3591886',1,'tess::JointMoveStats']]]
 ];
