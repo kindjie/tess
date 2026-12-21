@@ -154,8 +154,8 @@ class NavigationGrid final : public NavigationDomain {
         .to = static_cast<std::uint64_t>(tile_key<shape_type>(to).value),
         .id = cursor,
         .availability = NavigationAvailability::Blocked};
-    // Only reverse cursors enumerate from the wrong endpoint for identity.
-    // Recover the original candidate, including its forward clearance cells.
+    // Reverse cursors enumerate from the far endpoint, so rescan from the
+    // forward source to recover the forward edge's ordinal as its identity.
     if (reverse) {
       ordinal = 0;
       detail::for_each_regular_candidate<shape_type, step_policy>(
