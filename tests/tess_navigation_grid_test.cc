@@ -80,6 +80,42 @@ TEST(TessNavigationGrid, ReverseKeepsForwardEndpointsCostAndIdentity) {
   EXPECT_TRUE(grid.complete());
 }
 
+TEST(TessNavigationGrid, ClippedCursorsKeepForwardOrdinalsAcrossChunks) {
+  auto world = open_world(2);
+  world->field<Open>({4, 0, 0}) = false;
+  world->field<Cost>({3, 1, 0}) = 7;
+  // The lower boundary clips -y and both downward diagonals. A blocked
+  // destination still occupies its slot, as does a blocked corner.
+  const auto check = [](const auto& grid, std::size_t count) {
+    constexpr tess::Coord3 from{3, 0, 0};
+    const auto node = grid.coordinate_location(from).node;
+    ASSERT_EQ(grid.degree(node, false), count);
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto edge = grid.edge(node, i, false);
+      ASSERT_EQ(edge.from, node);
+      EXPECT_EQ(edge.id, i);
+      const auto reverse = find_edge(
+          grid, from, tess::coord<Shape>(tess::TileKey<Shape>{edge.to}), true);
+      EXPECT_EQ(reverse.id, i);
+      EXPECT_EQ(reverse.availability, edge.availability);
+      EXPECT_EQ(reverse.cost, edge.cost);
+    }
+    EXPECT_EQ(grid.edge(node, count, false).availability,
+              tess::NavigationAvailability::Invalid);
+  };
+  tess::NavigationGrid<World, Movement> regular{world, 3};
+  tess::NavigationGrid<World, Diagonal> diagonal{std::move(world), 3};
+  check(regular, 3);
+  check(diagonal, 5);
+  const auto node = regular.coordinate_location({3, 0, 0}).node;
+  EXPECT_EQ(regular.edge(node, 0, false).availability,
+            tess::NavigationAvailability::Blocked);
+  EXPECT_EQ(regular.edge(node, 2, false).cost, 7u * 3u);
+  EXPECT_EQ(diagonal.edge(node, 3, false).availability,
+            tess::NavigationAvailability::Blocked);
+  EXPECT_EQ(diagonal.edge(node, 4, false).cost, 2u * 181u * 3u);
+}
+
 TEST(TessNavigationGrid, DiagonalClearanceAndCommonUnitScaling) {
   auto world = open_world(2);
   world->field<Open>({4, 3, 0}) = false;
@@ -457,7 +493,7 @@ TEST(TessNavigationGrid, SearchHeavyRouteRatio) {
   const auto median = ratios[ratios.size() / 2];
   RecordProperty("median_ratio", std::to_string(median));
 #if defined(__APPLE__)
-  EXPECT_LT(median, 11.5);
+  EXPECT_LT(median, 10.0);
 #else
   // Record only until the Linux process CPU ratio is calibrated.
   std::printf("Navigation / A* median process CPU ratio: %.3f\n", median);

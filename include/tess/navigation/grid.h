@@ -136,33 +136,37 @@ class NavigationGrid final : public NavigationDomain {
     if (!contains(node))
       return {.availability = NavigationAvailability::Invalid};
     const auto at = coordinate(node);
-    Coord3 other{};
+    detail::RegularTransitionCandidate selected{};
     std::size_t ordinal = 0;
     bool found = false;
     detail::for_each_regular_candidate<shape_type, step_policy>(
         at, [&](auto candidate) {
           if (ordinal++ == cursor) {
-            other = candidate.to;
+            selected = candidate;
             found = true;
           }
         });
     if (!found) return {.availability = NavigationAvailability::Invalid};
-    const auto from = reverse ? other : at;
-    const auto to = reverse ? at : other;
+    const auto from = reverse ? selected.to : at;
+    const auto to = reverse ? at : selected.to;
     NavigationLocalEdge result{
         .from = static_cast<std::uint64_t>(tile_key<shape_type>(from).value),
         .to = static_cast<std::uint64_t>(tile_key<shape_type>(to).value),
+        .id = cursor,
         .availability = NavigationAvailability::Blocked};
-    ordinal = 0;
-    std::uint32_t multiplier = 1;
-    detail::for_each_regular_candidate<shape_type, step_policy>(
-        from, [&](auto candidate) {
-          if (candidate.to == to) {
-            result.id = ordinal;
-            multiplier = candidate.multiplier;
-          }
-          ++ordinal;
-        });
+    // Reverse cursors enumerate from the far endpoint, so rescan from the
+    // forward source to recover the forward edge's ordinal as its identity.
+    if (reverse) {
+      ordinal = 0;
+      detail::for_each_regular_candidate<shape_type, step_policy>(
+          from, [&](auto candidate) {
+            if (candidate.to == to) {
+              result.id = ordinal;
+              selected = candidate;
+            }
+            ++ordinal;
+          });
+    }
     const auto source = availability(result.from);
     if (source != NavigationAvailability::Legal) {
       result.availability = source;
@@ -174,11 +178,15 @@ class NavigationGrid final : public NavigationDomain {
       result.availability = destination;
       return result;
     }
-    const auto clearance = model_type::regular_availability(*world_, from, to);
-    if (clearance == TransitionAvailability::Blocked) return result;
-    if (clearance == TransitionAvailability::MissingTopology) {
-      result.availability = NavigationAvailability::Unavailable;
-      return result;
+    // Enumeration already proved adjacency. Only diagonals have corner cells.
+    if (selected.clearance_count != 0) {
+      const auto clearance =
+          model_type::regular_availability(*world_, from, to);
+      if (clearance == TransitionAvailability::Blocked) return result;
+      if (clearance == TransitionAvailability::MissingTopology) {
+        result.availability = NavigationAvailability::Unavailable;
+        return result;
+      }
     }
     const auto resolved = world_->resolve(to);
     const auto* page = world_->try_chunk(resolved.chunk_key);
@@ -190,7 +198,8 @@ class NavigationGrid final : public NavigationDomain {
       result.availability = NavigationAvailability::Overflow;
       return result;
     }
-    const auto cost = entry * multiplier;  // Two compact factors fit uint64.
+    // Two compact factors fit uint64.
+    const auto cost = entry * selected.multiplier;
     constexpr auto infinity = std::numeric_limits<std::uint64_t>::max();
     if (cost >= std::numeric_limits<std::uint32_t>::max() ||
         cost > (infinity - 1) / scale_) {
