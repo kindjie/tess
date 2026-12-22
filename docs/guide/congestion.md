@@ -275,10 +275,27 @@ platform.
 
 ## Route spreading composes with pricing
 
-The library's equal-cost tie-break seed
-(`PathAgentReplanOptions::equal_cost_tie_seed` on
-`process_weighted_path_agent_replans`) distributes agents across
-routes the planner scores identically. Adding it lowered the
+Set `PathAgentReplanOptions::equal_cost_tie_seed` to a nonzero value
+when calling `process_weighted_path_agent_replans`. Each agent index
+then gets a repeatable seed. This can spread walkers over equal-cost
+routes even on open unit-cost floor. It cannot make a costlier route
+competitive or guarantee balanced lanes. Zero keeps the canonical route.
+Unit replans ignore the option.
+
+Keep the seed and agent indices stable across replans. The planner ranks
+lane coordinates consistently, so moving forward can preserve a lane.
+The available lanes and turn order can still change. Retain a usable
+route and replan when it becomes invalid or contention persists. Replanning
+every step can add bends and repeat the search work.
+
+Budget for extra probes on open floor and a full weighted search when
+a direct attempt fails, even for a one-tile detour. On a 256-tile line
+with one blocker, a seeded query retired about 13 times as many
+instructions as the canonical shortcut. `max_requests` limits the number
+of searches per call. Their individual costs can vary.
+
+The pricing screen below predates the use of seeds on direct unit-cost
+routes. In that screen, adding the seed lowered the
 aggregate settle-tick ratio for each of the three screened pricing
 policies, and changed the stall-gated queue policy from 13 of 14 safe
 cells to 14 of 14. **This does not claim universal benefit**: the
