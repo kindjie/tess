@@ -282,11 +282,20 @@ routes even on open unit-cost floor. It cannot make a costlier route
 competitive or guarantee balanced lanes. Zero keeps the canonical route.
 Unit replans ignore the option.
 
-Budget for extra probes on open floor and a full weighted search when
-a direct attempt fails, even for a one-tile detour. `max_requests` limits
-the number of searches per call. Their individual costs can vary.
+Keep the seed and agent indices stable across replans. The planner ranks
+lane coordinates consistently, so moving forward can preserve a lane.
+The available lanes and turn order can still change. Retain a usable
+route and replan when it becomes invalid or contention persists. Replanning
+every step can add bends and repeat the search work.
 
-In the original pricing screen, adding the seed lowered the
+Budget for extra probes on open floor and a full weighted search when
+a direct attempt fails, even for a one-tile detour. On a 256-tile line
+with one blocker, a seeded query retired about 13 times as many
+instructions as the canonical shortcut. `max_requests` limits the number
+of searches per call. Their individual costs can vary.
+
+The pricing screen below predates the use of seeds on direct unit-cost
+routes. In that screen, adding the seed lowered the
 aggregate settle-tick ratio for each of the three screened pricing
 policies, and changed the stall-gated queue policy from 13 of 14 safe
 cells to 14 of 14. **This does not claim universal benefit**: the

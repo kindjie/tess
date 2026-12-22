@@ -1292,6 +1292,88 @@ TEST(TessPathAgentTick, SeededReplansSpreadAcrossBothArmsOfATurn) {
   }
 }
 
+void fill_turn(World& world) {
+  fill_world(world);
+  for (int y = 4; y < 32; ++y) {
+    for (int x = 0; x < 28; ++x) {
+      world.field<PassableTag>({x, y, 0}) = false;
+    }
+  }
+}
+
+TEST(TessPathAgentTick, SeededIndexOrderedStartsSpreadAcrossLanes) {
+  World world;
+  fill_turn(world);
+  std::array<tess::PathAgentState, 16> agents{};
+  for (std::size_t i = 0; i < agents.size(); ++i) {
+    agents[i].position = {static_cast<std::int64_t>(i), 0, 0};
+    tess::set_path_agent_goal(agents[i], {31, 31, 0});
+  }
+  tess::PathAgentRoutes routes;
+  routes.ensure_size(agents.size());
+  tess::PathAgentReplanQueue queue;
+  queue.request_all(agents);
+  tess::PathScratch scratch;
+  const auto stats =
+      tess::process_weighted_path_agent_replans<World, WeightedMovement>(
+          world, agents, routes, queue, scratch,
+          {.max_requests = agents.size(), .equal_cost_tie_seed = 4095});
+  ASSERT_EQ(stats.found, agents.size());
+  std::array<bool, 4> used{};
+  for (const auto& route : routes.routes) {
+    const auto crossing = std::find_if(route.begin(), route.end(),
+                                       [](auto c) { return c.x == 20; });
+    ASSERT_NE(crossing, route.end());
+    ASSERT_GE(crossing->y, 0);
+    ASSERT_LT(crossing->y, 4);
+    used[static_cast<std::size_t>(crossing->y)] = true;
+  }
+  EXPECT_GE(std::count(used.begin(), used.end(), true), 3);
+}
+
+TEST(TessPathAgentTick, WalkingWithFrequentReplansKeepsTheFirstLane) {
+  World world;
+  fill_turn(world);
+  tess::PathScratch scratch;
+  const tess::Coord3 goal{31, 31, 0};
+  std::array<int, 4> columns{};
+  for (std::uint64_t seed = 1; seed <= 64; ++seed) {
+    SCOPED_TRACE(seed);
+    tess::Coord3 position{};
+    std::int64_t row = -1;
+    bool crossed = false;
+    for (int step = 0; step < 62; ++step) {
+      const auto result = tess::weighted_astar_path<World, WeightedMovement>(
+          world, {position, goal}, scratch, tess::PathTieBreak{seed});
+      ASSERT_EQ(result.status, tess::PathStatus::Found);
+      ASSERT_GE(result.path.size(), 2u);
+      if (step == 0) {
+        const auto crossing =
+            std::find_if(result.path.begin(), result.path.end(),
+                         [](auto c) { return c.x == 20; });
+        ASSERT_NE(crossing, result.path.end());
+        row = crossing->y;
+      }
+      position = result.path[1];
+      if (position.x == 20) {
+        crossed = true;
+        EXPECT_EQ(position.y, row);
+      }
+      if (position.y == 20) {
+        break;
+      }
+    }
+    ASSERT_TRUE(crossed);
+    ASSERT_EQ(position.y, 20);
+    ASSERT_GE(position.x, 28);
+    ASSERT_LT(position.x, 32);
+    ++columns[static_cast<std::size_t>(position.x - 28)];
+  }
+  for (const auto count : columns) {
+    EXPECT_GE(count, 4);
+  }
+}
+
 TEST(TessPathAgentTick, ReplanQueueCanDiversifyEqualCostWeightedRoutes) {
   World world;
   fill_world(world);

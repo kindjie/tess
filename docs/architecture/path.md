@@ -644,9 +644,15 @@ With a nonzero seed, dense orthogonal weighted search with default steps
 and no special edges still tries a straight line for aligned endpoints.
 When two coordinates differ, probes from both endpoints advance along both
 axes until they reach a blocked or non-unit tile or the other endpoint.
-These probes estimate lane widths. The seed and endpoint indices select a turn
-within the rectangle. The search tries both axis orders, checking every
-orthogonal step for passability and unit entry cost. A hit costs linear
+The probes estimate lane widths. For each axis, the search mixes the seed
+with an axis identifier, then ranks absolute coordinates in the probed
+interval by hash. The lowest rank wins. Narrowing an interval preserves
+its winner if that coordinate remains available.
+
+If both probes reach the opposite endpoint, the search first tries one
+lane along the longer axis, leaving the final lateral move until the end.
+Otherwise it selects a lane from each end. It can try both axis orders.
+Every orthogonal step must be passable and cost one. A hit costs linear
 work in Manhattan distance and reports path length in nodes for both
 counts. A miss, a blocked straight line, or a change on all three axes
 goes to seeded heap A\* without the canonical detour shortcut. This can

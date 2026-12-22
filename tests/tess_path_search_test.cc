@@ -128,22 +128,23 @@ TEST(TessPathSearch, WeightedSerpentineMatchesDijkstraOracle) {
 using SeedWorld = SerpWorld<SerpTopDown2D>;
 using Route = std::vector<tess::Coord3>;
 
-void check_seeded_routes(const SeedWorld& world, tess::PathRequest request,
+template <typename World>
+void check_seeded_routes(const World& world, tess::PathRequest request,
                          std::uint32_t cost, std::vector<Route>& routes) {
   tess::PathScratch scratch;
   scratch.reserve_nodes(64);
   for (std::uint64_t seed = 1; seed <= 64; ++seed) {
     SCOPED_TRACE(seed);
     const auto search = [&] {
-      return tess::weighted_astar_path<SeedWorld, SerpMovement>(
+      return tess::weighted_astar_path<World, SerpMovement>(
           world, request, scratch, tess::PathTieBreak{seed});
     };
     const auto result = search();
     ASSERT_EQ(result.status, tess::PathStatus::Found);
     ASSERT_EQ(result.cost, cost);
-    ASSERT_EQ(result.path.size(), cost + 1u);
-    EXPECT_TRUE(tess_test::valid_path_walk(world, result.path, request.start,
+    ASSERT_TRUE(tess_test::valid_path_walk(world, result.path, request.start,
                                            request.goal));
+    ASSERT_EQ(result.path.size(), cost + 1u);
     const Route path(result.path.begin(), result.path.end());
     const auto replay = search();
     ASSERT_EQ(replay.status, tess::PathStatus::Found);
@@ -162,6 +163,41 @@ TEST(TessPathSearch, SeededOpenFloorSpreadsOptimalRoutes) {
   std::vector<Route> routes;
   check_seeded_routes(world, {{0, 0, 0}, {7, 7, 0}}, 14, routes);
   EXPECT_GE(routes.size(), 4u);
+}
+
+TEST(TessPathSearch, SeededRoutesStayInPlaneOrReachAllThreeCoordinates) {
+  SerpWorld<SerpChunked3D> world;
+  tess_test::fill_passable(world, true);
+  tess_test::fill_cost(world, 1);
+  for (const auto goal :
+       {tess::Coord3{7, 0, 3}, tess::Coord3{0, 7, 3}, tess::Coord3{7, 7, 3}}) {
+    std::vector<Route> routes;
+    const auto cost = static_cast<std::uint32_t>(goal.x + goal.y + goal.z);
+    check_seeded_routes(world, {{0, 0, 0}, goal}, cost, routes);
+    EXPECT_GE(routes.size(), 4u);
+  }
+}
+
+TEST(TessPathSearch, SeededTurnCanTakeTheVerticalArmFirst) {
+  SeedWorld world;
+  tess_test::fill_passable(world, true);
+  tess_test::fill_cost(world, 1);
+  for (int y = 0; y < 6; ++y) {
+    for (int x = 2; x < 8; ++x) {
+      world.field<SerpPassableTag>({x, y, 0}) = false;
+    }
+  }
+  tess::PathScratch scratch;
+  for (std::uint64_t seed = 1; seed <= 16; ++seed) {
+    const tess::PathRequest request{{0, 0, 0}, {7, 7, 0}};
+    const auto result = tess::weighted_astar_path<SeedWorld, SerpMovement>(
+        world, request, scratch, tess::PathTieBreak{seed});
+    ASSERT_EQ(result.status, tess::PathStatus::Found);
+    EXPECT_TRUE(tess_test::valid_path_walk(world, result.path, request.start,
+                                           request.goal));
+    EXPECT_EQ(result.cost, 14u);
+    EXPECT_EQ(result.reached_nodes, result.path.size());
+  }
 }
 
 TEST(TessPathSearch, SeededSingleDetourUsesBothSides) {

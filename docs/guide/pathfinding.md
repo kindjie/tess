@@ -183,7 +183,9 @@ const auto nearest = tess::nearest_target<World, PassableTag>(
     different optimal routes even on open unit-cost floor. Repeating a seed
     on the same inputs repeats the route. Zero keeps the canonical shortcuts.
     Seeded direct routes take extra probes, and a blocked line can require
-    full A\* instead of a quick detour. For per-agent seeds, set
+    full A\* instead of a quick detour. Keep a usable route between replans.
+    Reusing a seed helps preserve a lane, but frequent replans from new
+    tiles can still add bends. For per-agent seeds, set
     `equal_cost_tie_seed` as described in
     [route spreading](congestion.md#route-spreading-composes-with-pricing)
     and [simulation](../architecture/simulation.md).

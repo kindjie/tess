@@ -19,3 +19,7 @@
 - Seeded weighted routes use the same 8×8 world without the maze. The open
   square and single blocker exercise the direct and parallel-detour shortcuts
   separately. The two-gap barrier in `tess_path_test` defeats both shortcuts.
+  Keep xz, yz and three-axis queries in a 3D world. A forced xy search can
+  lose diversity or report the right cost while ending on the wrong layer.
+  The vertical-first turn checks reached nodes because a heap fallback can
+  hide a missing bend order behind the same optimal cost.

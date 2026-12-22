@@ -934,19 +934,52 @@ template <typename World, typename Class, typename Provider>
         };
         const auto start_limit = probe(request.start, request.goal);
         const auto goal_limit = probe(request.goal, request.start);
-        const auto lane = [](std::int64_t from, std::int64_t limit,
-                             std::uint64_t key) {
-          const auto choices = detail::abs_delta(from, limit) + 1;
-          const auto offset = static_cast<std::int64_t>(
-              detail::PackedOpenNode::mix_tie(key) % choices);
-          return from < limit ? from + offset : from - offset;
+        // Rank absolute lanes independently of the current tile. As a
+        // replan narrows the interval, its winner stays preferred while
+        // still in range. Mix the seed first so consecutive agent seeds
+        // cannot cancel consecutive coordinates.
+        const auto lane = [&](auto axis, Coord3 from, Coord3 limit) {
+          constexpr auto kAxisStride = 0x9e3779b97f4a7c15ULL;
+          const auto ordinal = axis == &Coord3::x   ? 1U
+                               : axis == &Coord3::y ? 2U
+                                                    : 3U;
+          const auto key = detail::PackedOpenNode::mix_tie(
+              tie_break.seed + ordinal * kAxisStride);
+          const auto rank = [key](std::int64_t coordinate) {
+            return detail::PackedOpenNode::mix_tie(
+                key + static_cast<std::uint64_t>(coordinate));
+          };
+          auto best = from.*axis;
+          auto lowest = rank(best);
+          const auto step = best < limit.*axis ? 1 : -1;
+          for (auto i = best; i != limit.*axis;) {
+            i += step;
+            const auto score = rank(i);
+            if (score < lowest) {
+              lowest = score;
+              best = i;
+            }
+          }
+          return best;
         };
+
+        // When both probes reach the other endpoint, try a single lane
+        // along the longer axis. Still validate every step below.
+        // Splitting both axes can pull a replan out of its preferred lane
+        // and into the goal column well before the end of the corridor.
+        const bool probes_clear =
+            start_limit == request.goal && goal_limit == request.start;
+        if (probes_clear &&
+            detail::abs_delta(request.start.*second, request.goal.*second) <
+                detail::abs_delta(request.start.*first, request.goal.*first)) {
+          std::swap(first, second);
+        }
         const auto try_bend = [&](auto across, auto along) {
-          auto turn = request.start;
-          turn.*across = lane(request.start.*across, start_limit.*across,
-                              tie_break.seed ^ start);
-          turn.*along = lane(request.goal.*along, goal_limit.*along,
-                             tie_break.seed ^ goal);
+          auto turn = request.goal;
+          turn.*across = lane(across, request.start, start_limit);
+          if (!probes_clear) {
+            turn.*along = lane(along, request.goal, goal_limit);
+          }
           direct_current = request.start;
           scratch.path_.push_back(direct_current);
           TESS_DIAG_EVENT(path_reconstruct_node);
