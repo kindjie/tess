@@ -1,13 +1,14 @@
 #include <gtest/gtest.h>
 #include <tess/tess.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <vector>
 
 #include "path_test_util.h"
 
-// Coverage for the real A* heap search loop. Every fixture here defeats
+// Coverage for A* search. Each serpentine fixture defeats
 // all pre-A* fast paths (see path_test_util.h), so Found results can only
 // come from the banded two-list unit search or the weighted binary-heap
 // search. Fast paths structurally return
@@ -122,6 +123,61 @@ TEST(TessPathSearch, WeightedSerpentineMatchesDijkstraOracle) {
                                          endpoints.goal));
   EXPECT_GT(result.expanded_nodes, result.path.size());
   EXPECT_GE(result.reached_nodes, result.expanded_nodes);
+}
+
+using SeedWorld = SerpWorld<SerpTopDown2D>;
+using Route = std::vector<tess::Coord3>;
+
+void check_seeded_routes(const SeedWorld& world, tess::PathRequest request,
+                         std::uint32_t cost, std::vector<Route>& routes) {
+  tess::PathScratch scratch;
+  scratch.reserve_nodes(64);
+  for (std::uint64_t seed = 1; seed <= 64; ++seed) {
+    SCOPED_TRACE(seed);
+    const auto search = [&] {
+      return tess::weighted_astar_path<SeedWorld, SerpMovement>(
+          world, request, scratch, tess::PathTieBreak{seed});
+    };
+    const auto result = search();
+    ASSERT_EQ(result.status, tess::PathStatus::Found);
+    ASSERT_EQ(result.cost, cost);
+    ASSERT_EQ(result.path.size(), cost + 1u);
+    EXPECT_TRUE(tess_test::valid_path_walk(world, result.path, request.start,
+                                           request.goal));
+    const Route path(result.path.begin(), result.path.end());
+    const auto replay = search();
+    ASSERT_EQ(replay.status, tess::PathStatus::Found);
+    EXPECT_EQ(replay.cost, cost);
+    EXPECT_EQ(Route(replay.path.begin(), replay.path.end()), path);
+    if (std::find(routes.begin(), routes.end(), path) == routes.end()) {
+      routes.push_back(path);
+    }
+  }
+}
+
+TEST(TessPathSearch, SeededOpenFloorSpreadsOptimalRoutes) {
+  SeedWorld world;
+  tess_test::fill_passable(world, true);
+  tess_test::fill_cost(world, 1);
+  std::vector<Route> routes;
+  check_seeded_routes(world, {{0, 0, 0}, {7, 7, 0}}, 14, routes);
+  EXPECT_GE(routes.size(), 4u);
+}
+
+TEST(TessPathSearch, SeededSingleDetourUsesBothSides) {
+  SeedWorld world;
+  tess_test::fill_passable(world, true);
+  tess_test::fill_cost(world, 1);
+  world.field<SerpPassableTag>({3, 3, 0}) = false;
+  std::vector<Route> routes;
+  check_seeded_routes(world, {{0, 3, 0}, {7, 3, 0}}, 9, routes);
+  for (int y : {2, 4}) {
+    EXPECT_TRUE(
+        std::any_of(routes.begin(), routes.end(), [y](const Route& path) {
+          return std::find(path.begin(), path.end(), tess::Coord3{3, y, 0}) !=
+                 path.end();
+        }));
+  }
 }
 
 // --- start == goal semantics (audit H4) -----------------------------------

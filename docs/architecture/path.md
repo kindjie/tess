@@ -67,10 +67,10 @@ flowchart TB
 ## Public Surface
 
 - `PathRequest` contains a start and goal `Coord3`.
-- `PathTieBreak` optionally seeds deterministic tertiary ordering among A\*
-  nodes with equal search cost and progress. A zero seed preserves canonical
-  tile-index ordering; nonzero seeds can change route shape but not optimal
-  cost or passability.
+- `PathTieBreak` selects among equal-cost weighted routes. Zero preserves
+  canonical shortcuts and tile-index ordering. A nonzero seed can vary
+  direct routes and breaks heap ties deterministically at equal `(f, g)`.
+  Passability and optimal cost are independent of the seed.
 - `PathStatus` reports `NotComputed`, `Found`, `InvalidStart`, `InvalidGoal`,
   `NoPath`, `Indeterminate`, `CostOverflow`, or `NoCandidate`. `NotComputed`
   means a default, cleared, stale, or model-mismatched product has no current
@@ -623,9 +623,9 @@ fixed-point octile distance for diagonal steps, and axial distance for hex
 steps. A model with special provider transitions uses a zero heuristic because
 an extra edge may make geometric progress more cheaply than the regular
 lattice. Tie-breaking is deterministic by lower total score, then higher path
-cost for equal-score nodes, then tile-key order. Preferring higher path cost
-on equal-score nodes avoids open-grid wavefront expansion while preserving
-shortest paths.
+cost for equal-score nodes, then tile-key order by default.
+Preferring higher path cost on equal-score nodes avoids open-grid wavefront
+expansion while preserving shortest paths.
 
 `weighted_astar_path` charges the destination tile's positive integral
 entry cost for each move. The start tile's cost is not charged, but start and
@@ -635,13 +635,24 @@ treated as blocked, and oversized integral costs saturate to the public
 model's admissible heuristic in model ticks, so it preserves optimal weighted
 paths while skipping the unit-cost-only bucket queue and route cache. The
 default orthogonal model also includes an exact direct Manhattan fast path
-when every entered tile on a probed route has cost 1; no positive-cost path
-can beat that Manhattan lower bound. For axis-aligned routes where the
-straight line is blocked, it can also return a one-tile parallel detour when
-every entered detour tile has cost 1; any positive-cost path around the
-blocked line needs at least Manhattan+2 moves.
+when every entered tile on a probed route has cost 1. No positive-cost path
+can beat that Manhattan lower bound. With a zero seed and a blocked straight
+line, it can also return a one-tile parallel detour when every entered tile
+has cost 1. Any path around the blocked line needs at least Manhattan+2 moves.
 
-Before entering open-set A\*, the implementation probes direct Manhattan
+With a nonzero seed, dense orthogonal weighted search with default steps
+and no special edges still tries a straight line for aligned endpoints.
+When two coordinates differ, probes from both endpoints advance along both
+axes until they reach a blocked or non-unit tile or the other endpoint.
+These probes estimate lane widths. The seed and endpoint indices select a turn
+within the rectangle. The search tries both axis orders, checking every
+orthogonal step for passability and unit entry cost. A hit costs linear
+work in Manhattan distance and reports path length in nodes for both
+counts. A miss, a blocked straight line, or a change on all three axes
+goes to seeded heap A\* without the canonical detour shortcut. This can
+increase work and change node counts as well as the chosen route.
+
+Before entering open-set A\*, unit-cost `astar_path` probes direct Manhattan
 paths in the shape-relevant axis orders. If any route is fully passable, it
 returns that direct shortest path immediately. If a direct probe hits a blocked
 tile whose axis plane is fully blocked, it returns `NoPath` immediately because

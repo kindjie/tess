@@ -856,7 +856,6 @@ template <typename World, typename Class, typename Provider>
   // non-resident chunk (a missing chunk reads as blocked), so the scan would
   // risk a false NoPath; it runs for dense worlds only. Sparse searches fall
   // straight through to the full A* below, which honors MissingChunkPolicy.
-  // Dense codegen is unchanged (the guard is compiled away).
   if constexpr (Space::is_dense && !Model::has_special_transitions &&
                 std::is_same_v<typename Model::step_policy,
                                movement::DefaultSteps> &&
@@ -864,10 +863,11 @@ template <typename World, typename Class, typename Provider>
                                lattice::Orthogonal>) {
     auto direct_current = request.start;
     auto direct_axis_blocked = false;
-    const auto append_unit_axis = [&](auto Coord3::* member) {
-      while (direct_current.*member != request.goal.*member) {
+    const auto append_unit_axis = [&](auto Coord3::* member,
+                                      const Coord3& target) {
+      while (direct_current.*member != target.*member) {
         direct_current.*member +=
-            direct_current.*member < request.goal.*member ? 1 : -1;
+            direct_current.*member < target.*member ? 1 : -1;
         const auto direct_index = detail::tile_index<Shape>(direct_current);
         TESS_DIAG_EVENT(path_passability_check);
         if (!detail::is_passable_index<World, Class>(world, direct_index)) {
@@ -897,12 +897,74 @@ template <typename World, typename Class, typename Provider>
           scratch.path_.clear();
           scratch.path_.push_back(direct_current);
           TESS_DIAG_EVENT(path_reconstruct_node);
-          return append_unit_axis(first_member) &&
-                 append_unit_axis(second_member) &&
-                 append_unit_axis(third_member);
+          return append_unit_axis(first_member, request.goal) &&
+                 append_unit_axis(second_member, request.goal) &&
+                 append_unit_axis(third_member, request.goal);
         };
     auto direct_path_found = false;
-    if constexpr (ShapeTraits<Shape>::degenerate_z) {
+    if (tie_break.seed != 0) {
+      const auto try_plane = [&](auto first, auto second) {
+        if (request.start.*first == request.goal.*first ||
+            request.start.*second == request.goal.*second) {
+          // A straight line has just one Manhattan route.
+          return try_unit_direct_order(&Coord3::x, &Coord3::y, &Coord3::z);
+        }
+
+        // Estimate lane widths by probing inward from both endpoints.
+        // A probe along just one axis can follow an entire side corridor.
+        // Only the orthogonal unit steps checked below become path nodes.
+        const auto probe = [&](Coord3 from, Coord3 to) {
+          while (from.*first != to.*first || from.*second != to.*second) {
+            auto next = from;
+            for (auto member : {first, second}) {
+              if (from.*member != to.*member) {
+                next.*member += from.*member < to.*member ? 1 : -1;
+              }
+            }
+            const auto index = detail::tile_index<Shape>(next);
+            TESS_DIAG_EVENT(path_passability_check);
+            if (!detail::is_passable_index<World, Class>(world, index) ||
+                detail::tile_entry_cost_index<World, Class>(world, index) !=
+                    1) {
+              break;
+            }
+            from = next;
+          }
+          return from;
+        };
+        const auto start_limit = probe(request.start, request.goal);
+        const auto goal_limit = probe(request.goal, request.start);
+        const auto lane = [](std::int64_t from, std::int64_t limit,
+                             std::uint64_t key) {
+          const auto choices = detail::abs_delta(from, limit) + 1;
+          const auto offset = static_cast<std::int64_t>(
+              detail::PackedOpenNode::mix_tie(key) % choices);
+          return from < limit ? from + offset : from - offset;
+        };
+        const auto try_bend = [&](auto across, auto along) {
+          auto turn = request.start;
+          turn.*across = lane(request.start.*across, start_limit.*across,
+                              tie_break.seed ^ start);
+          turn.*along = lane(request.goal.*along, goal_limit.*along,
+                             tie_break.seed ^ goal);
+          direct_current = request.start;
+          scratch.path_.push_back(direct_current);
+          TESS_DIAG_EVENT(path_reconstruct_node);
+          return append_unit_axis(across, turn) &&
+                 append_unit_axis(along, turn) &&
+                 append_unit_axis(across, request.goal) &&
+                 append_unit_axis(along, request.goal);
+        };
+        return try_bend(first, second) || try_bend(second, first);
+      };
+      if (request.start.z == request.goal.z) {
+        direct_path_found = try_plane(&Coord3::x, &Coord3::y);
+      } else if (request.start.y == request.goal.y) {
+        direct_path_found = try_plane(&Coord3::x, &Coord3::z);
+      } else if (request.start.x == request.goal.x) {
+        direct_path_found = try_plane(&Coord3::y, &Coord3::z);
+      }
+    } else if constexpr (ShapeTraits<Shape>::degenerate_z) {
       direct_path_found =
           try_unit_direct_order(&Coord3::x, &Coord3::y, &Coord3::z) ||
           try_unit_direct_order(&Coord3::y, &Coord3::x, &Coord3::z);
@@ -932,7 +994,8 @@ template <typename World, typename Class, typename Provider>
     const auto append_unit_detour_axis = [&](auto Coord3::* primary,
                                              auto Coord3::* detour,
                                              std::int64_t detour_step) {
-      if (!direct_axis_blocked) {
+      // Let seeded A* choose between equally short detours.
+      if (tie_break.seed != 0 || !direct_axis_blocked) {
         return false;
       }
       direct_current = request.start;

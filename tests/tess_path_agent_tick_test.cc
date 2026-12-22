@@ -1245,6 +1245,53 @@ TEST(TessPathAgentTick, WarmCustomReplanQueueDrainDoesNotAllocate) {
   EXPECT_EQ(counter.count(), 0u);
 }
 
+TEST(TessPathAgentTick, SeededReplansSpreadAcrossBothArmsOfATurn) {
+  World world;
+  fill_world(world);
+  for (int y = 4; y < 32; ++y) {
+    for (int x = 4; x < 28; ++x) {
+      world.field<PassableTag>({x, y, 0}) = false;
+    }
+  }
+  std::array<tess::PathAgentState, 64> agents{};
+  for (auto& agent : agents) {
+    agent.position = {0, 0, 0};
+    tess::set_path_agent_goal(agent, {31, 31, 0});
+  }
+  tess::PathAgentRoutes routes;
+  routes.ensure_size(agents.size());
+  tess::PathAgentReplanQueue queue;
+  queue.request_all(agents);
+  tess::PathScratch scratch;
+  const auto stats =
+      tess::process_weighted_path_agent_replans<World, WeightedMovement>(
+          world, agents, routes, queue, scratch,
+          {.max_requests = agents.size(), .equal_cost_tie_seed = 1});
+  ASSERT_EQ(stats.found, agents.size());
+
+  std::array<int, 4> horizontal{};
+  std::array<int, 4> vertical{};
+  for (const auto& route : routes.routes) {
+    ASSERT_EQ(route.size(), 63u);
+    const auto row = std::find_if(route.begin(), route.end(),
+                                  [](auto coord) { return coord.x == 16; });
+    const auto column = std::find_if(route.begin(), route.end(),
+                                     [](auto coord) { return coord.y == 16; });
+    ASSERT_NE(row, route.end());
+    ASSERT_NE(column, route.end());
+    ASSERT_GE(row->y, 0);
+    ASSERT_LT(row->y, 4);
+    ASSERT_GE(column->x, 28);
+    ASSERT_LT(column->x, 32);
+    ++horizontal[static_cast<std::size_t>(row->y)];
+    ++vertical[static_cast<std::size_t>(column->x - 28)];
+  }
+  for (std::size_t i = 0; i < 4; ++i) {
+    EXPECT_GE(horizontal[i], 4);
+    EXPECT_GE(vertical[i], 4);
+  }
+}
+
 TEST(TessPathAgentTick, ReplanQueueCanDiversifyEqualCostWeightedRoutes) {
   World world;
   fill_world(world);

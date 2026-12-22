@@ -15,9 +15,12 @@
   ticks preserve the retry budget, while boxed-in goals under the legacy policy
   eventually become terminal and stop consuming processing. Weighted drains
   can derive deterministic per-agent equal-cost tie seeds without changing the
-  bounded FIFO contract. The generic callback drain owns only queue and agent
-  lifecycle: it copies borrowed results immediately, commits earlier FIFO
-  entries across a later callback exception, leaves the throwing entry intact,
+  bounded FIFO contract. The turn fixture has a side corridor at the start
+  to defeat width estimates along the axes. Requiring at least four of 64 routes
+  per lane at each midpoint catches skew without pinning hash frequencies.
+  The generic callback drain owns only queue and agent lifecycle. It copies
+  borrowed results immediately, commits earlier FIFO entries across a later
+  callback exception, leaves the throwing entry intact,
   and stays allocation-free after caller reservation. A warm clean tick must
   still advance every agent while allocating nothing and skipping path
   processing.

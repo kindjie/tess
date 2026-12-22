@@ -178,9 +178,15 @@ const auto nearest = tess::nearest_target<World, PassableTag>(
     opt-in PIBT tier additionally lets a blocked agent yield *off* its
     route, which resolves a head-on that `Forbid` alone leaves blocked.
     Neither movement tier spreads a crowd across alternative routes.
-    At planning time, callers can price congested tiles or set
-    `equal_cost_tie_seed` to distribute routes of equal cost. See
-    [simulation](../architecture/simulation.md).
+    At planning time, callers can price congested tiles or pass a nonzero
+    `PathTieBreak` seed to `weighted_astar_path`. Different seeds can pick
+    different optimal routes even on open unit-cost floor. Repeating a seed
+    on the same inputs repeats the route. Zero keeps the canonical shortcuts.
+    Seeded direct routes take extra probes, and a blocked line can require
+    full A\* instead of a quick detour. For per-agent seeds, set
+    `equal_cost_tie_seed` as described in
+    [route spreading](congestion.md#route-spreading-composes-with-pricing)
+    and [simulation](../architecture/simulation.md).
 
 [api-astar-path]: https://tess.owx.dev/api/classtess_1_1PathScratch.html#a7b7d735ab95ab0db2275b679188873b4
 [api-cached-astar-path]: https://tess.owx.dev/api/classtess_1_1PathScratch.html#aa95ff184a9767db00624e49b36b8d090

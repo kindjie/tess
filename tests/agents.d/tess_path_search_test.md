@@ -16,3 +16,6 @@
   route products, the weighted batch (astar-fallback and shared-field
   branches), `PathRequestRuntime` unit and weighted processing, and agent
   ticks arriving immediately when the goal equals the position.
+- Seeded weighted routes use the same 8×8 world without the maze. The open
+  square and single blocker exercise the direct and parallel-detour shortcuts
+  separately. The two-gap barrier in `tess_path_test` defeats both shortcuts.

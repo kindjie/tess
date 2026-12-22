@@ -25,11 +25,11 @@ enum class MissingChunkPolicy : std::uint8_t {
 };
 
 /**
- * Selects a deterministic tertiary ordering among equal `(f, g)` A* nodes.
+ * Selects deterministically among equal-cost weighted routes.
  *
- * Zero preserves the canonical tile-index ordering. A nonzero seed may choose
- * a different path only when candidates have identical search cost and
- * progress; it cannot relax passability or change the optimal result cost.
+ * Zero preserves canonical shortcuts and tile-index ordering. A nonzero seed
+ * can vary direct unit-cost routes and orders A* nodes with equal `(f, g)`.
+ * It cannot relax passability or change the optimal result cost.
  */
 struct PathTieBreak {
   std::uint64_t seed = 0;
