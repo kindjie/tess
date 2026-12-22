@@ -1371,6 +1371,8 @@ TEST(TessPathAgentTick, WalkingWithFrequentReplansKeepsTheFirstLane) {
   }
   for (const auto count : columns) {
     EXPECT_GE(count, 4);
+    // Drawing both turns on a clear floor drifts walkers into one column.
+    EXPECT_LE(count, 32);
   }
 }
 

@@ -71,6 +71,17 @@ Probing, ranking and verifying at most two direct attempts remain linear
 in Manhattan distance. Other geometries and heap fallback can still
 concentrate traffic. At entry cost two, all 256 test walks used one row.
 
+Doorways cost more than the initial attempt because more queries fall back
+to the heap. On a 64×64 map split by a wall at x=31 with one opening,
+instructions per seeded search were:
+
+| Opening and request | Initial direct | Final | Heap only |
+| --- | ---: | ---: | ---: |
+| 3 wide, (2, 2) to (61, 29) | 214,878 | 239,578 | 255,758 |
+| 3 wide, (2, 16) to (61, 20) | 81,088 | 102,016 | 153,580 |
+| 8 wide, (2, 2) to (61, 29) | 114,649 | 161,632 | 208,831 |
+| 8 wide, (2, 16) to (61, 20) | 18,503 | 27,634 | 95,711 |
+
 Final zero-seed searches retired 1,597, 6,045 and 23,709 instructions
 on the three squares, against 1,622, 6,166 and 24,214 originally.
 Zero-seed result and diagnostic counter digests matched the original on
