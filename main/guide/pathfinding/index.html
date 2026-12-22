@@ -2636,9 +2636,17 @@ tiles; <code>Permit</code> and <code>PermitOnDeadlock</code> relax that delibera
 opt-in PIBT tier additionally lets a blocked agent yield <em>off</em> its
 route, which resolves a head-on that <code>Forbid</code> alone leaves blocked.
 Neither movement tier spreads a crowd across alternative routes.
-At planning time, callers can price congested tiles or set
-<code>equal_cost_tie_seed</code> to distribute routes of equal cost. See
-<a href="../../architecture/simulation/">simulation</a>.</p>
+At planning time, callers can price congested tiles or pass a nonzero
+<code>PathTieBreak</code> seed to <code>weighted_astar_path</code>. Different seeds can pick
+different optimal routes even on open unit-cost floor. Repeating a seed
+on the same inputs repeats the route. Zero keeps the canonical shortcuts.
+Seeded direct routes take extra probes, and a blocked line can require
+full A* instead of a quick detour. Keep a usable route between replans.
+Reusing a seed helps preserve a lane, but frequent replans from new
+tiles can still add bends. For per-agent seeds, set
+<code>equal_cost_tie_seed</code> as described in
+<a href="../congestion/#route-spreading-composes-with-pricing">route spreading</a>
+and <a href="../../architecture/simulation/">simulation</a>.</p>
 </div>
 
 
