@@ -86,7 +86,7 @@ def run(script, *args):
   )
 
 
-@pytest.mark.parametrize("suffix", [".cc", ".h", ".h.in", ".cpp", ".hpp"])
+@pytest.mark.parametrize("suffix", [".cc", ".h", ".h.in", ".cpp", ".hpp", ".inc"])
 def test_staged_index_and_tracked_ci(repo, suffix):
   path = repo / ("bad name" + suffix)
   stage(path, "// first\nstd::set<int> s;\n")

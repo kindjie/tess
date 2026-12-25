@@ -19,7 +19,7 @@ import sys
 
 SUFFIXES = (
   ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
-  ".inl", ".ipp", ".tpp", ".ixx", ".cppm", ".mm", ".cu", ".cuh",
+  ".inc", ".inl", ".ipp", ".tpp", ".ixx", ".cppm", ".mm", ".cu", ".cuh",
 )
 # Consume comments and literals together so neither can open the other.
 # A digit separator in a numeric literal is not a character quote.
