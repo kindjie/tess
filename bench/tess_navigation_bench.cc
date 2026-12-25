@@ -9,13 +9,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <limits>
-#include <map>
 #include <memory>
 #include <queue>
 #include <source_location>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -172,7 +173,7 @@ void check_composed_step(const tess::NavigationTransition& step,
   // Both grids share GridShape, so one node-to-coordinate table built from
   // the public coordinate_location inverts either grid's node keys.
   static const auto coordinates = [&] {
-    std::map<std::uint64_t, tess::Coord3> table;
+    std::unordered_map<std::uint64_t, tess::Coord3> table;
     for (std::int64_t y = 0; y < 16; ++y)
       for (std::int64_t x = 0; x < 16; ++x)
         table[composition.origin->coordinate_location({x, y, 0}).node] = {x, y,
@@ -540,13 +541,25 @@ struct OracleEdge {
   std::uint64_t id = 0, cost = 0, key = 0;
   bool identified = false;
 };
+// Keep the reference indexes independent of the query's hash and table.
+struct LocationHash {
+  auto operator()(tess::NavigationLocation at) const noexcept -> std::size_t {
+    return static_cast<std::size_t>(at.node * 4 + at.domain);
+  }
+};
+using Endpoints = std::pair<tess::NavigationLocation, tess::NavigationLocation>;
+struct EndpointHash {
+  auto operator()(const Endpoints& edge) const noexcept -> std::size_t {
+    return LocationHash{}(edge.first) * 131 + LocationHash{}(edge.second);
+  }
+};
 struct Oracle {
   std::vector<tess::NavigationLocation> states;  // legal, role-relative
-  std::map<tess::NavigationLocation, std::uint32_t> index;
+  std::unordered_map<tess::NavigationLocation, std::uint32_t, LocationHash>
+      index;
   std::vector<OracleEdge> edges;  // legal only
   std::vector<std::vector<std::uint32_t>> reverse;
-  std::map<std::pair<tess::NavigationLocation, tess::NavigationLocation>,
-           std::vector<std::uint32_t>>
+  std::unordered_map<Endpoints, std::vector<std::uint32_t>, EndpointHash>
       by_endpoints;
   void add_state(tess::NavigationLocation at) {
     index.emplace(at, static_cast<std::uint32_t>(states.size()));
@@ -559,7 +572,7 @@ struct Oracle {
     edges.push_back(edge);
   }
   // Array Dijkstra with a binary heap on reversed edges: deliberately a
-  // different container shape from production's ordered-map labels.
+  // different container shape from production's hash table of labels.
   [[nodiscard]] auto distances_to(std::uint32_t goal) const
       -> std::vector<std::uint64_t> {
     std::vector<std::uint64_t> dist(states.size(), kInfinite);
@@ -735,15 +748,16 @@ auto make_workload(std::size_t requests, std::size_t goals,
 }
 auto workload(std::size_t requests, std::size_t goals, bool refused = false)
     -> const Workload& {
-  static std::map<std::tuple<std::size_t, std::size_t, bool>, Workload> cache;
-  auto found = cache.find({requests, goals, refused});
-  if (found == cache.end())
-    found = cache
-                .emplace(std::tuple{requests, goals, refused},
-                         refused ? make_workload(requests, goals, Yard, Cellar)
+  using Key = std::tuple<std::size_t, std::size_t, bool>;
+  // Few configurations. Keep references stable as new ones are appended.
+  static std::deque<std::pair<Key, Workload>> cache;
+  const Key key{requests, goals, refused};
+  for (const auto& [cached, load] : cache)
+    if (cached == key) return load;
+  return cache
+      .emplace_back(key, refused ? make_workload(requests, goals, Yard, Cellar)
                                  : make_workload(requests, goals, 4, 4))
-                .first;
-  return found->second;
+      .second;
 }
 
 // Order-sensitive fold over complete extracted transitions. The timed loops

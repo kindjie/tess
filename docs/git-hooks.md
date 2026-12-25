@@ -83,7 +83,8 @@ rather than presuming a count mismatch.
 ## Hooks
 
 - `pre-commit`: staged whitespace, conflict markers, public-safety patterns,
-  C++ formatting, staged-file token limits, and GitHub noreply email.
+  ordered node containers, C++ formatting, staged-file token limits, and
+  GitHub noreply email.
 - `commit-msg`: non-empty subject and 72-character subject limit.
 - `pre-push`: dev configure and build, then the affected-test subset
   selected by CTest labels from the pushed range's changed paths
@@ -104,9 +105,10 @@ rather than presuming a count mismatch.
   (`tests/test_git_hooks_test_selection.py`), and the CI dev job
   asserts label propagation after every build.
 
-Hooks do not rewrite files or staged content. Conflict, public-safety, and
-token checks read exact blobs from the Git index, including a symlink's link
-text rather than its worktree target. Unmerged entries, gitlinks, missing
+Hooks do not rewrite files or staged content. Conflict, public-safety,
+node container and token checks read exact blobs from the Git index,
+including a symlink's link text rather than its worktree target.
+Unmerged entries, gitlinks, missing
 objects, and malformed Git output fail closed. Fix the reported issue, stage
 the result, and retry the Git command.
 
@@ -126,6 +128,38 @@ UV_CACHE_DIR=build/uv-cache \
   uv run --no-project --with-requirements requirements-dev.txt -- \
   python tools/git_hooks.py ci
 ```
+
+### Ordered node containers
+
+From the repository root, run `python3 tools/check_node_containers.py`
+to check all indexed C++ sources and headers, including header templates.
+Add `--staged` to check only staged changes, as pre-commit does.
+The [style policy](style.md) covers alternatives and review.
+
+The scanner counts qualified names, including `using` declarations,
+class template argument deduction and `std::pmr` forms. It also checks
+`#include <map>` and `#include <set>`. A comment containing
+`node-container-ok:` followed by a nonempty reason applies only on the
+line where the spelling starts. Each include needs its own comment.
+Comments and literals are otherwise ignored. This is a lexical check.
+It cannot resolve type or namespace aliases, unqualified names or macro
+expansion, or a name split by a backslash at the end of a line. It checks
+inactive preprocessor branches too. A comment after a long declaration can
+be moved to another line by `clang-format`, so follow the form in the
+[style policy](style.md).
+
+Tess uses no baseline. For migrations elsewhere, `--create-baseline FILE`
+writes a new sorted JSON object of paths and counts from the whole index.
+It refuses to overwrite a file. `--baseline FILE` rejects new paths with
+violations and increased counts, and reports reductions. With `--staged`,
+the limits also come from the index, so stage the baseline first.
+Full scans read the named baseline file from disk. Add `--update`
+to lower or remove entries after a successful full scan. Neither write
+mode accepts `--staged`. Changes that preserve a file's count can pass
+the ratchet, so review replacements and baseline edits. Renaming a file
+that has an entry fails until its entry is renamed by hand. A repository
+without a pre-commit hook needs the full scan: `--staged` passes when
+nothing is staged.
 
 ### Pre-push range semantics
 
@@ -165,6 +199,8 @@ It runs, using the same pattern lists and limits as the pre-commit hook:
 
 - conflict markers over exact indexed text blobs;
 - public-safety deny patterns over indexed filenames and text blobs;
+- the [ordered node container check](#ordered-node-containers) over indexed
+  C++ sources and headers;
 - a repo-wide `clang-format --dry-run -Werror` over tracked C++ files using
   the pinned `clang-format` from the development requirements;
 - the strict under-24000-token limit over indexed text blobs, using GPT-5's
@@ -209,13 +245,11 @@ under the limit.
 
 The hook-only checks (`user.email` and commit-message subject) do not run in
 `ci` mode. Both current numeric-prefix and legacy GitHub noreply addresses are
-accepted. The hook runner's unit tests live in
-`tests/test_git_hooks.py` and its `tests/test_git_hooks_*.py` siblings,
-and run in the same CI job:
+accepted. The hook runner and scanner tests run in the same CI job:
 
 ```sh
 uv run --no-project --with-requirements requirements-dev.txt -- \
-  pytest tests/test_git_hooks*.py
+  pytest tests/test_git_hooks*.py tests/test_node_containers.py
 ```
 
 ## Bypass

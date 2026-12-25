@@ -5,9 +5,8 @@
 #include <array>
 #include <cstdint>
 #include <limits>
-#include <set>
 #include <span>
-#include <utility>
+#include <unordered_set>
 #include <vector>
 
 #include "allocation_counter.h"
@@ -46,11 +45,6 @@ auto local_id(tess::LocalCoord3 coord) -> tess::LocalTileId {
   return tess::local_tile_id<Shape>(coord);
 }
 
-auto region_key(tess::RegionRef region)
-    -> std::pair<std::uint64_t, std::uint32_t> {
-  return {region.chunk.value, region.region.value};
-}
-
 // Straightforward portal-scan BFS mirroring the documented reachability
 // semantics. Used as the oracle for reachable() equivalence tests.
 template <typename Shape>
@@ -75,19 +69,19 @@ auto reference_reachable(const tess::RegionGraph& graph, tess::Coord3 start,
   }
 
   std::vector<tess::RegionRef> frontier{start_region};
-  std::set<std::pair<std::uint64_t, std::uint32_t>> visited;
-  visited.insert(region_key(start_region));
+  std::vector<tess::RegionRef> visited{start_region};
   while (!frontier.empty()) {
     const auto current = frontier.back();
     frontier.pop_back();
     for (const auto& portal : graph.portals()) {
-      if (portal.from != current || visited.contains(region_key(portal.to))) {
+      if (portal.from != current ||
+          std::ranges::find(visited, portal.to) != visited.end()) {
         continue;
       }
       if (portal.to == goal_region) {
         return {tess::ReachabilityStatus::Reachable, visited.size() + 1};
       }
-      visited.insert(region_key(portal.to));
+      visited.push_back(portal.to);
       frontier.push_back(portal.to);
     }
   }
@@ -712,7 +706,7 @@ TEST(TessTopology, RegionGraphExposesDenseRegionIndex) {
                                                          graph);
 
   EXPECT_EQ(graph.region_count(), 4u);
-  std::set<std::uint32_t> seen;
+  std::unordered_set<std::uint32_t> seen;
   for (const auto& topology : graph.local_topologies()) {
     for (const auto& region : topology.regions()) {
       const auto index =

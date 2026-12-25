@@ -458,12 +458,18 @@ def git_clang_format_binary() -> str | None:
   return venv_tool("git-clang-format") or shutil.which("git-clang-format")
 
 
+def check_node_containers(*args: str) -> int:
+  scanner = SCRIPT_PATH.with_name("check_node_containers.py")
+  return run([sys.executable, str(scanner), *args]).returncode
+
+
 def pre_commit() -> int:
   status("running pre-commit checks")
   checks = (
     check_staged_whitespace,
     check_conflict_markers,
     check_public_safety,
+    lambda: check_node_containers("--staged"),
     check_cpp_format,
     check_inventory_counts,
     check_token_limits,
@@ -482,6 +488,7 @@ def ci_checks() -> int:
   checks = (
     check_tracked_conflict_markers,
     check_tracked_public_safety,
+    check_node_containers,
     check_repo_format,
     check_tracked_token_limits,
     check_agents_drift,

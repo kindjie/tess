@@ -5,7 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -39,14 +39,20 @@ auto make_collector(std::uint32_t threshold = 64, bool coalesce = true)
   return collector;
 }
 
-auto frame_tile_set(const tess::DeltaFrame& frame)
-    -> std::set<std::pair<std::int64_t, std::int64_t>> {
-  std::set<std::pair<std::int64_t, std::int64_t>> tiles;
+using TileList = std::vector<std::pair<std::int64_t, std::int64_t>>;
+
+void sort_unique(TileList& tiles) {
+  std::ranges::sort(tiles);
+  tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+}
+
+auto frame_tile_set(const tess::DeltaFrame& frame) -> TileList {
+  TileList tiles;
   for (const auto& chunk : frame.chunks()) {
     if (chunk.tile_count != 0) {
       for (std::uint32_t i = 0; i < chunk.tile_count; ++i) {
         const auto& tile = frame.tiles()[chunk.first_tile + i];
-        tiles.emplace(tile.coord.x, tile.coord.y);
+        tiles.emplace_back(tile.coord.x, tile.coord.y);
       }
     } else {
       const auto end_x = chunk.bounds.origin.x +
@@ -55,11 +61,12 @@ auto frame_tile_set(const tess::DeltaFrame& frame)
                          static_cast<std::int64_t>(chunk.bounds.extent.y);
       for (auto y = chunk.bounds.origin.y; y < end_y; ++y) {
         for (auto x = chunk.bounds.origin.x; x < end_x; ++x) {
-          tiles.emplace(x, y);
+          tiles.emplace_back(x, y);
         }
       }
     }
   }
+  sort_unique(tiles);
   return tiles;
 }
 
@@ -130,10 +137,11 @@ TEST(TessDeltaFrame, SmallDirtyBoxesEmitPerTileRecordsMatchingLegacy) {
   // Legacy comparison set captured BEFORE the new collector clears the
   // dirty metadata.
   const auto legacy = tess::render_tile_deltas(world, kTerrainBit);
-  std::set<std::pair<std::int64_t, std::int64_t>> legacy_tiles;
+  TileList legacy_tiles;
   for (const auto& delta : legacy) {
-    legacy_tiles.emplace(delta.coord.x, delta.coord.y);
+    legacy_tiles.emplace_back(delta.coord.x, delta.coord.y);
   }
+  sort_unique(legacy_tiles);
 
   tess::collect_tile_deltas(collector, world, kTerrainBit);
   const auto frame = collector.publish();
@@ -706,7 +714,7 @@ struct ScriptRng {
 template <typename WorldT>
 void script_tick(WorldT& world, tess::DeltaCollector& collector,
                  std::uint64_t tick, ScriptRng& rng,
-                 std::map<std::uint64_t, tess::Coord3>& truth,
+                 std::unordered_map<std::uint64_t, tess::Coord3>& truth,
                  std::int64_t max_x, std::int64_t max_y) {
   collector.begin_tick(tick);
   const auto writes = 1 + rng.next() % 4;
@@ -759,7 +767,7 @@ void script_tick(WorldT& world, tess::DeltaCollector& collector,
 template <typename WorldT>
 void expect_entities_match(
     const tess_test::RenderReplayGrid<WorldT, TerrainTag, DecorTag>& grid,
-    const std::map<std::uint64_t, tess::Coord3>& truth) {
+    const std::unordered_map<std::uint64_t, tess::Coord3>& truth) {
   ASSERT_EQ(grid.entity_count(), truth.size());
   for (const auto& [value, coord] : truth) {
     const auto tile = grid.entity_tile(tess::EntityHandle{value});
@@ -776,7 +784,7 @@ TEST(TessDeltaFrame, RandomizedPerTickReplayMatchesProjection) {
   tess::DeltaCollector collector;
   collector.reserve(World::chunk_count, 4096, 32);
   tess_test::RenderReplayGrid<World, TerrainTag, DecorTag> grid;
-  std::map<std::uint64_t, tess::Coord3> truth;
+  std::unordered_map<std::uint64_t, tess::Coord3> truth;
   ScriptRng rng{1234};
 
   // Late join: the fresh grid rejects the first delta frame and enters
@@ -807,7 +815,7 @@ TEST(TessDeltaFrame, CoalescedEightTickFramesReplayIdentically) {
   tess::DeltaCollector collector;
   collector.reserve(World::chunk_count, 4096, 32);
   tess_test::RenderReplayGrid<World, TerrainTag, DecorTag> grid;
-  std::map<std::uint64_t, tess::Coord3> truth;
+  std::unordered_map<std::uint64_t, tess::Coord3> truth;
   ScriptRng rng{777};
 
   tess::collect_baseline(collector, world, kTerrainBit);
@@ -837,7 +845,7 @@ TEST(TessDeltaFrame, LossyConsumerReconvergesThroughABaseline) {
   tess::DeltaCollector collector;
   collector.reserve(World::chunk_count, 4096, 32);
   tess_test::RenderReplayGrid<World, TerrainTag, DecorTag> grid;
-  std::map<std::uint64_t, tess::Coord3> truth;
+  std::unordered_map<std::uint64_t, tess::Coord3> truth;
   ScriptRng rng{424242};
 
   tess::collect_baseline(collector, world, kTerrainBit);

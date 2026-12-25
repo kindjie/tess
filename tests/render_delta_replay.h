@@ -2,10 +2,11 @@
 
 #include <tess/tess.h>
 
+#include <cstddef>
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <tuple>
+#include <unordered_map>
 
 // Test-only consumer model for the DeltaFrame protocol: a shadow
 // grid applied with invalidation semantics (re-reading the CURRENT world
@@ -154,8 +155,16 @@ class RenderReplayGrid {
     shadow_[TileKey{coord.x, coord.y, coord.z}] = read(coord, world);
   }
 
-  std::map<TileKey, TileValues> shadow_;
-  std::map<std::uint64_t, tess::Coord3> entities_;
+  struct TileHash {
+    auto operator()(const TileKey& key) const noexcept -> std::size_t {
+      const auto [x, y, z] = key;
+      return (static_cast<std::size_t>(z) * 131 + static_cast<std::size_t>(y)) *
+                 131 +
+             static_cast<std::size_t>(x);
+    }
+  };
+  std::unordered_map<TileKey, TileValues, TileHash> shadow_;
+  std::unordered_map<std::uint64_t, tess::Coord3> entities_;
   tess::RenderVersion version_{0};  // fresh consumer: baseline-only entry
 };
 

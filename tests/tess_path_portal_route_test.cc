@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <set>
+#include <unordered_set>
 
 namespace {
 
@@ -280,7 +280,7 @@ TEST(TessPathPortalRoute, MultiSeamLShapedRouteCrossesChunkBoundaries) {
     ASSERT_EQ(tess::manhattan_distance(result.path[i - 1], result.path[i]), 1u);
   }
 
-  std::set<std::uint64_t> chunks;
+  std::unordered_set<std::uint64_t> chunks;
   for (const auto coord : result.path) {
     chunks.insert(tess::chunk_key<Mid2D>(tess::tile_key<Mid2D>(coord)).value);
   }
