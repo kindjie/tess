@@ -13,7 +13,7 @@ C++ code follows the
   review and a reason on the line that names the container. Put it right
   after the angle bracket, where `clang-format` leaves it:
 
-  ```cpp
+  ```text
   std::map<  // node-container-ok: reference benchmark measures tree insertion
       int, int>
       counts;
