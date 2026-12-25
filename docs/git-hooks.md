@@ -138,9 +138,10 @@ The [style policy](style.md) covers alternatives and review.
 
 The scanner counts qualified names, including `using` declarations,
 class template argument deduction and `std::pmr` forms. It also checks
-`#include <map>` and `#include <set>`. A comment containing
-`node-container-ok:` followed by a nonempty reason applies only on the
-line where the spelling starts. Each include needs its own comment.
+`#include <map>` and `#include <set>`. An exception
+is a whole `// node-container-ok: <reason>` comment on the line where the
+spelling starts. Other wording before it and block comments do not count.
+Each include needs its own comment.
 Comments and literals are otherwise ignored. This is a lexical check.
 It cannot resolve type or namespace aliases, unqualified names or macro
 expansion, or a name split by a backslash at the end of a line. It checks
