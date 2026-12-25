@@ -9,6 +9,7 @@ import pytest
 
 from git_hooks_test_support import isolate_git_repository_environment  # noqa: F401
 import check_node_containers as nodes
+import git_hooks as hooks
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 
@@ -34,6 +35,9 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
   '// node-container-ok: prior line\nstd::set s{1};',
   'std::map m{}; auto s = "// node-container-ok: fake";',
   "auto n = 1'000; std::map m{};",
+  "auto n = 1'000; std::map m{}; auto c = 'x';",
+  "// one comment\\\r\nstd::map m{};\r\nstd::set s{1};",
+  'auto s = LR"a-long-delim(")a-long-delim"; std::map m{};',
 ])
 def test_rejected(source):
   assert len(nodes.scan(source)) == 1
@@ -49,6 +53,7 @@ def test_rejected(source):
   r'''auto text = "\"std::map //"; char c = '"';''',
   '''auto text = u8R"tag(" std::map )"\n#include <set>\n)tag";''',
   'auto s = R"(std::set)";',
+  "/* never closed\nstd::map m{};",
   "std::set<int> s; // node-container-ok: ordered reference",
   "std::pmr::map m{}; /* node-container-ok: ordered reference */",
   "#include <set>  // node-container-ok: ordered reference",
@@ -156,10 +161,14 @@ def test_cannot_add_or_raise(repo, path):
     result = run("check_node_containers.py", "--baseline", baseline, *option)
     assert result.returncode == 1
     assert f"{path}:1" in result.stdout
+    limit = 1 if path == "old.cc" else 0
+    assert f"{path}: 2 node containers, limit {limit}" in result.stdout
     assert json.loads(baseline.read_text()) == {"old.cc": 1}
 
 
-@pytest.mark.parametrize("invalid", ["[]", '{"bad.h": -1}', '{"bad.h": true}'])
+@pytest.mark.parametrize("invalid", [
+  "[]", '{"bad.h": -1}', '{"bad.h": true}', '{"a.h": 1, "a.h": 9}',
+])
 def test_invalid_baseline_is_never_rewritten(repo, invalid):
   baseline = repo / "counts.json"
   baseline.write_text(invalid)
@@ -209,3 +218,50 @@ def test_staged_limits_ignore_unstaged_increase(repo):
   result = run(*args)
   assert result.returncode == 1
   assert "old.h:2" in result.stdout
+
+
+def test_staged_rename_is_scanned(repo):
+  stage(repo / "old.cc", "std::set<int> s;\n" + "// filler\n" * 20)
+  tree = subprocess.check_output(["git", "write-tree"], text=True).strip()
+  commit = subprocess.check_output([
+    "git", "-c", "user.name=fixture", "-c", "user.email=fixture",
+    "commit-tree", tree, "-m", "fixture",
+  ], text=True).strip()
+  subprocess.run(["git", "update-ref", "HEAD", commit], check=True)
+  subprocess.run(["git", "mv", "old.cc", "new.cc"], check=True)
+  subprocess.run(["git", "config", "diff.renames", "true"], check=True)
+  result = run("check_node_containers.py", "--staged")
+  assert result.returncode == 1
+  assert "new.cc:1" in result.stdout
+
+
+def test_unmerged_entry_fails_closed(repo):
+  blob = subprocess.check_output(
+    ["git", "hash-object", "-w", "--stdin"], input=b"// clean\n",
+  ).decode().strip()
+  subprocess.run(
+    ["git", "update-index", "--index-info"], check=True,
+    input=f"100644 {blob} 2\ta.cc\n".encode(),
+  )
+  result = run("check_node_containers.py")
+  assert result.returncode == 1
+  assert "unmerged" in result.stdout
+
+
+def test_documented_exception_survives_the_formatter(tmp_path):
+  tool = hooks.clang_format_binary()
+  if tool is None:
+    pytest.skip("clang-format is not installed")
+  comment = "// node-container-ok: reference benchmark measures tree insertion"
+  style = (TOOLS.parent / "docs/style.md").read_text(encoding="utf-8")
+  assert f"std::map<  {comment}" in style
+  source = f"""std::map<  {comment}
+    int, int>
+    counts;
+"""
+  formatted = subprocess.run(
+    [tool, "--style=file", f"--assume-filename={TOOLS.parent / 'tests/x.cc'}"],
+    input=source, text=True, stdout=subprocess.PIPE, check=True,
+  ).stdout
+  assert "node-container-ok" in formatted
+  assert nodes.scan(formatted) == []

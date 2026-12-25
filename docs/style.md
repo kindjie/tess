@@ -10,8 +10,15 @@ C++ code follows the
   IDs, a sorted `std::vector` for ordered lookups, or an unordered container
   for hash lookups. `std::map`, `std::multimap`, `std::set`, `std::multiset`
   and their `std::pmr` equivalents are banned. A rare exception needs
-  review and a same-line comment such as
-  `// node-container-ok: reference benchmark measures tree insertion`.
+  review and a reason on the line that names the container. Put it right
+  after the angle bracket, where `clang-format` leaves it:
+
+  ```cpp
+  std::map<  // node-container-ok: reference benchmark measures tree insertion
+      int, int>
+      counts;
+  ```
+
   Explain the include separately. See
   [Git hooks](git-hooks.md#ordered-node-containers).
 - Build local test and benchmark targets with project warning flags by default.

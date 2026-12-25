@@ -143,7 +143,10 @@ class template argument deduction and `std::pmr` forms. It also checks
 line where the spelling starts. Each include needs its own comment.
 Comments and literals are otherwise ignored. This is a lexical check.
 It cannot resolve type or namespace aliases, unqualified names or macro
-expansion. It checks inactive preprocessor branches too.
+expansion, or a name split by a backslash at the end of a line. It checks
+inactive preprocessor branches too. A comment after a long declaration can
+be moved to another line by `clang-format`, so follow the form in the
+[style policy](style.md).
 
 Tess uses no baseline. For migrations elsewhere, `--create-baseline FILE`
 writes a new sorted JSON object of paths and counts from the whole index.
@@ -153,7 +156,10 @@ the limits also come from the index, so stage the baseline first.
 Full scans read the named baseline file from disk. Add `--update`
 to lower or remove entries after a successful full scan. Neither write
 mode accepts `--staged`. Changes that preserve a file's count can pass
-the ratchet, so review replacements and baseline edits.
+the ratchet, so review replacements and baseline edits. Renaming a file
+that has an entry fails until its entry is renamed by hand. A repository
+without a pre-commit hook needs the full scan: `--staged` passes when
+nothing is staged.
 
 ### Pre-push range semantics
 

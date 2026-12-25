@@ -108,13 +108,20 @@ def indexed_sources(staged: bool):
     yield path, source.decode("utf-8-sig", errors="replace")
 
 
+def reject_duplicates(pairs: list) -> dict:
+  """A bad merge can leave two limits for a path. JSON would keep the last."""
+  if len(dict(pairs)) != len(pairs):
+    raise ValueError("baseline names a path twice")
+  return dict(pairs)
+
+
 def load_baseline(path: Path, staged: bool) -> dict[str, int]:
   if staged:
     relative = path.absolute().relative_to(Path.cwd()).as_posix()
     data = subprocess.check_output(["git", "cat-file", "blob", ":" + relative])
   else:
     data = path.read_bytes()
-  counts = json.loads(data)
+  counts = json.loads(data, object_pairs_hook=reject_duplicates)
   if not isinstance(counts, dict) or any(
     type(n) is not int or n < 0 for n in counts.values()
   ):
@@ -142,6 +149,11 @@ def check(staged: bool, baseline: Path | None, update: bool) -> int:
     counts[path] = len(hits)
     if len(hits) > limits.get(path, 0):
       failed = True
+      if baseline:
+        print(
+          f"{ascii(path)[1:-1]}: {len(hits)} node containers, limit "
+          f"{limits.get(path, 0)}. All are listed.", file=sys.stderr,
+        )
       for line, name in hits:
         print(
           f"{ascii(path)[1:-1]}:{line}: {name} is banned. Use a sorted "
