@@ -6,8 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <random>
-#include <set>
 #include <stdexcept>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1133,7 +1133,7 @@ TEST(TessPathRuntime, RepeatedGoalGroupingMatchesAstarOracle) {
           continue;
         }
         ++candidates;
-        std::set<std::uint64_t> chunks;
+        std::unordered_set<std::uint64_t> chunks;
         for (const auto start : starts[g]) {
           chunks.insert(
               tess::chunk_key<Runtime2D>(tess::tile_key<Runtime2D>(start))

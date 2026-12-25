@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <exception>
 #include <iostream>
-#include <map>
+#include <unordered_map>
 
 namespace {
 
@@ -33,7 +33,7 @@ void paint(World& world, tess::Coord3 coord, char glyph) {
 // version. Everything a real renderer needs from the frame contract.
 struct Consumer {
   std::array<std::array<char, 16>, 8> shadow{};
-  std::map<std::uint64_t, tess::Coord3> markers;
+  std::unordered_map<std::uint64_t, tess::Coord3> markers;
   tess::RenderVersion version{};  // {0}: only a baseline can seed us
 
   Consumer() {

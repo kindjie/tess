@@ -98,7 +98,9 @@ python3 tools/git_hooks.py install
 The hooks enforce repository hygiene (see
 [`docs/git-hooks.md`](docs/git-hooks.md)): no email addresses, absolute
 local paths, or other personal identifiers in any committed file, plus
-per-file token limits. CI runs the same checks as a backstop.
+per-file token limits. Pre-commit and CI also reject ordered node containers
+in C++ sources and headers. See the [container policy](docs/style.md)
+for alternatives and the exception format.
 
 ## Quality gates
 
@@ -291,8 +293,9 @@ otherwise easy to read as "my pull request was checked by all of this":
   `ctest --preset dev`
 - **[PR]** Installed header file-set drift check: `tess_installed_headers_file_set`
 - **[PR]** Installed package smoke test: `tools/install_smoke.sh`
-- **[PR]** Hook backstop checks: `tools/git_hooks.py ci` repository hygiene plus
-  pytest for the repo tools (`tests/test_git_hooks.py`,
+- **[PR]** Hook backstop checks: `tools/git_hooks.py ci` repository hygiene
+  and ordered node container checks plus pytest for the repo tools
+  (`tests/test_git_hooks.py`, `tests/test_node_containers.py`,
   `tests/test_benchmark_tools.py`, `tests/test_check_public_surface.py`)
   and the bidirectional public-surface manifest gate
   (`tools/check_public_surface.py` against

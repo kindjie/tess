@@ -6,6 +6,14 @@ C++ code follows the
 ## Local Policy
 
 - Format C++ with `clang-format` using the repository `.clang-format`.
+- Avoid node allocation and pointer chasing. Use a dense table for compact
+  IDs, a sorted `std::vector` for ordered lookups, or an unordered container
+  for hash lookups. `std::map`, `std::multimap`, `std::set`, `std::multiset`
+  and their `std::pmr` equivalents are banned. A rare exception needs
+  review and a same-line comment such as
+  `// node-container-ok: reference benchmark measures tree insertion`.
+  Explain the include separately. See
+  [Git hooks](git-hooks.md#ordered-node-containers).
 - Build local test and benchmark targets with project warning flags by default.
 - Keep project warnings clean as errors. The `dev-werror`, `dev-asan`,
   `dev-tsan`, `release`, `bench`, `bench-profile`, and `windows-msvc` presets
