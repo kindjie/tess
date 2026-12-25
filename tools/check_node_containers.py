@@ -31,7 +31,8 @@ LEXEMES = re.compile(
   r"|'(?:\\.|[^'\\\n])*'",
   re.DOTALL,
 )
-EXCEPTION = re.compile(r"\bnode-container-ok:[ \t]*\S")
+# The whole comment, so no other wording and no block comment can excuse.
+EXCEPTION = re.compile(r"//[ \t]*node-container-ok:[ \t]*\w")
 USES = re.compile(
   r"\bstd\s*::\s*(?:pmr\s*::\s*)?(?:multi)?(?:map|set)\b"
   r"|^[ \t]*#[ \t]*include[ \t]*<(?:map|set)>",
@@ -47,10 +48,8 @@ def scan(source: str) -> list[tuple[int, str]]:
   def mask(match: re.Match) -> str:
     text = match.group()
     if match["comment"]:
-      first = bisect_right(starts, match.start())
-      for offset, line in enumerate(text.removesuffix("*/").split("\n")):
-        if EXCEPTION.search(line):
-          excused.add(first + offset)
+      if EXCEPTION.match(text):
+        excused.add(bisect_right(starts, match.start()))
       return re.sub(r"[^\n]", " ", text)
     if text[0].isdigit():
       return text

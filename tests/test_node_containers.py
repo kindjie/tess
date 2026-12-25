@@ -31,7 +31,10 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
   "#include <map>",
   "# include /* gap */ <set>",
   "std::set<int> s; // node-container-ok:   ",
-  "std::map m{}; /* node-container-ok: */",
+  "std::set<int> s; // node-container-ok: .",
+  "std::map m{}; /* node-container-ok: ordered reference */",
+  "std::set<int> s; // no-node-container-ok: ordered reference",
+  "std::set<int> s; // not node-container-ok: ordered reference",
   '// node-container-ok: prior line\nstd::set s{1};',
   'std::map m{}; auto s = "// node-container-ok: fake";',
   "auto n = 1'000; std::map m{};",
@@ -55,7 +58,7 @@ def test_rejected(source):
   'auto s = R"(std::set)";',
   "/* never closed\nstd::map m{};",
   "std::set<int> s; // node-container-ok: ordered reference",
-  "std::pmr::map m{}; /* node-container-ok: ordered reference */",
+  "std::pmr::map m{}; //node-container-ok: ordered reference",
   "#include <set>  // node-container-ok: ordered reference",
 ])
 def test_ignored(source):
@@ -65,11 +68,12 @@ def test_ignored(source):
 def test_exception_is_local_and_include_needs_its_own():
   source = """#include <map>
 std::map<int, int> m; // node-container-ok: ordered reference
-/* node-container-ok:
-   reason on another line */ std::set<int> s;
+// node-container-ok: ordered reference \\
+   std::map in the same comment
+std::set<int> s;
 auto x = R"(// node-container-ok: fake)"; std::set<int> t;
 """
-  assert [line for line, _ in nodes.scan(source)] == [1, 4, 5]
+  assert [line for line, _ in nodes.scan(source)] == [1, 5, 6]
 
 
 @pytest.fixture
