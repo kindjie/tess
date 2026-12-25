@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <latch>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -212,27 +213,24 @@ TEST(TessPhaseExecutor, WorkerPoolReportsFirstFailureInOperationOrder) {
 }
 
 TEST(TessPhaseExecutor, WorkerPoolWarmDispatchDoesNotAllocate) {
-  tess::WorkerPoolPhaseExecutor executor{2};
+  constexpr std::size_t workers = 2;
+  tess::WorkerPoolPhaseExecutor executor{workers};
   executor.reserve_operations(256);
   std::atomic<std::uint64_t> sum = 0;
 
-  // One warmup phase, then warm phases must not allocate on the caller
-  // thread or in worker callbacks. ScopedAllocationCounter counts
-  // process-globally while the pool's persistent worker threads are live, so
-  // a platform/runtime allocation on a worker early in the warm sequence
-  // (lazy TLS, a condvar fallback path) could otherwise fail the guard
-  // spuriously: run several warm dispatches and require only the LAST one to
-  // be allocation-free, which still pins the steady-state contract.
-  (void)executor.for_each_operation(
-      0, 256, [&](std::size_t index) -> tess::PlannedExecutionResult {
-        sum += index;
+  // One worker can finish several phases while its peer is still starting.
+  // Give each worker a single-operation run and block the first until both
+  // have entered, so the process-wide counter excludes ASan thread startup.
+  std::latch ready{workers};
+  const auto warmup = executor.for_each_operation(
+      0, workers, [&](std::size_t) -> tess::PlannedExecutionResult {
+        ready.arrive_and_wait();
         return tess::PlannedExecutionResult{};
       });
+  ASSERT_EQ(warmup.status, tess::PlannedExecutionStatus::Executed);
 
   tess_test::ScopedAllocationCounter counter;
-  std::size_t count_before_last = 0;
   for (std::size_t phase = 0; phase < 8; ++phase) {
-    count_before_last = counter.count();
     const auto result = executor.for_each_operation(
         0, 256, [&](std::size_t index) -> tess::PlannedExecutionResult {
           sum += index;
@@ -240,7 +238,8 @@ TEST(TessPhaseExecutor, WorkerPoolWarmDispatchDoesNotAllocate) {
         });
     EXPECT_EQ(result.status, tess::PlannedExecutionStatus::Executed);
   }
-  EXPECT_EQ(counter.count(), count_before_last);
+  EXPECT_EQ(counter.count(), 0u);
+  EXPECT_EQ(sum.load(), 8u * (255u * 256u / 2u));
 }
 
 TEST(TessPhaseExecutor, WorkerPoolCreateRunStopCyclesAreSafe) {
