@@ -225,7 +225,7 @@ preserves the documented stable source API. See
 ## Performance
 
 Representative single-threaded medians on an Apple M3 Max (Apple Clang
-21.0.0, Release, 15 repetitions, commit `6b0f3c22cb66`):
+21.0.0, Release, 15 repetitions, commit `993143311b17`):
 
 - Open 512x512 A*, corner to corner: 3.46 us.
 - Warm tick for 100 agents with retained routes, including a per-agent route
