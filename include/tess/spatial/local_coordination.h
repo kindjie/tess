@@ -73,7 +73,6 @@ class LocalCoordinationScratch {
     option_feasible_.reserve(option_count);
     demand_coords_.reserve(option_count);
     congestion_.reserve(option_count);
-    claimed_.reserve(request_count);
     decisions_.reserve(request_count);
   }
 
@@ -90,7 +89,6 @@ class LocalCoordinationScratch {
   std::vector<std::uint8_t> option_feasible_;
   std::vector<Coord3> demand_coords_;
   std::vector<LocalCongestion> congestion_;
-  std::vector<Coord3> claimed_;
   std::vector<LocalMoveDecision> decisions_;
 };
 
@@ -112,9 +110,9 @@ namespace detail {
 /// Resolves caller-filtered local destinations by priority and stable agent ID.
 ///
 /// This resolver is intended for bounded local cohorts. Duplicate options are
-/// removed within each request, and ordered claims are inserted into a compact
-/// scratch vector; the worst case is quadratic in the largest per-request
-/// option count and in the request count.
+/// removed within each request, which is quadratic in the largest per-request
+/// option count. Sorting and the claim lookups are O(n log n) in the request
+/// and option counts.
 template <typename CanEnterFn>
 [[nodiscard]] auto resolve_local_moves(
     std::span<const LocalMoveRequest> requests,
@@ -125,7 +123,6 @@ template <typename CanEnterFn>
   scratch.option_feasible_.assign(options.size(), 0);
   scratch.demand_coords_.clear();
   scratch.congestion_.clear();
-  scratch.claimed_.clear();
   scratch.decisions_.clear();
 
   scratch.request_order_.resize(requests.size());
@@ -208,6 +205,17 @@ template <typename CanEnterFn>
               return requests[lhs].agent < requests[rhs].agent;
             });
 
+  // Every feasible destination has one entry in the sorted congestion table,
+  // and a destination is granted at most once, so `reserved` also records
+  // whether it is claimed.
+  const auto find_congestion = [&](Coord3 coord) {
+    return std::lower_bound(scratch.congestion_.begin(),
+                            scratch.congestion_.end(), coord,
+                            [](const LocalCongestion& lhs, Coord3 rhs) {
+                              return detail::local_coord_less(lhs.coord, rhs);
+                            });
+  };
+
   auto reserved_count = std::size_t{};
   for (const auto request_index : scratch.request_order_) {
     const auto& request = requests[request_index];
@@ -216,8 +224,7 @@ template <typename CanEnterFn>
       const auto option_index = request.option_offset + j;
       const auto& option = options[option_index];
       if (scratch.option_feasible_[option_index] == 0 ||
-          std::binary_search(scratch.claimed_.begin(), scratch.claimed_.end(),
-                             option.to, detail::local_coord_less)) {
+          find_congestion(option.to)->reserved != 0) {
         continue;
       }
       if (best == options.size() ||
@@ -231,10 +238,7 @@ template <typename CanEnterFn>
       continue;
     }
     const auto& chosen = options[best];
-    const auto claimed =
-        std::lower_bound(scratch.claimed_.begin(), scratch.claimed_.end(),
-                         chosen.to, detail::local_coord_less);
-    scratch.claimed_.insert(claimed, chosen.to);
+    find_congestion(chosen.to)->reserved = 1;
     scratch.decisions_[request_index] = LocalMoveDecision{
         request.agent,
         request.from,
@@ -242,16 +246,6 @@ template <typename CanEnterFn>
         chosen.preference,
         LocalMoveDecisionStatus::Reserved,
     };
-    const auto congestion =
-        std::lower_bound(scratch.congestion_.begin(), scratch.congestion_.end(),
-                         chosen.to, [](const LocalCongestion& lhs, Coord3 rhs) {
-                           return detail::local_coord_less(lhs.coord, rhs);
-                         });
-    if (congestion != scratch.congestion_.end() &&
-        congestion->coord == chosen.to &&
-        congestion->reserved != std::numeric_limits<std::uint32_t>::max()) {
-      ++congestion->reserved;
-    }
     ++reserved_count;
   }
 

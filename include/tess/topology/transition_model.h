@@ -413,10 +413,22 @@ class ResolvedTransitionModel {
   constexpr void for_each_forward(const World& world, Coord3 from,
                                   std::uint64_t from_index, Sink&& sink) const {
     (void)from_index;
-    detail::for_each_regular_candidate<shape_type, step_policy>(
-        from, [&](detail::RegularTransitionCandidate candidate) {
-          emit_candidate(world, candidate, candidate.to, sink);
-        });
+    if constexpr (uses_face_steps) {
+      if (contains<shape_type>(from)) {
+        const auto origin = world.resolve(from);
+        for_each_face(
+            world, from, origin, world.try_chunk(origin.chunk_key),
+            [](const auto& page, LocalTileId tile) {
+              return class_type::entry_cost(page, tile);
+            },
+            sink);
+      }
+    } else {
+      detail::for_each_regular_candidate<shape_type, step_policy>(
+          from, [&](detail::RegularTransitionCandidate candidate) {
+            emit_candidate(world, candidate, candidate.to, sink);
+          });
+    }
     provider_.for_each_forward(
         world, from, [&](SpecialTransitionCandidate candidate) {
           emit_special_candidate(world, candidate, candidate.to, sink);
@@ -442,10 +454,21 @@ class ResolvedTransitionModel {
         !class_type::passable(*origin_page, origin.local_tile_id)) {
       return;
     }
-    detail::for_each_regular_candidate<shape_type, step_policy>(
-        to, [&](detail::RegularTransitionCandidate candidate) {
-          emit_candidate(world, candidate, to, sink);
-        });
+    if constexpr (uses_face_steps) {
+      // Every reverse edge enters `to`. It is still priced once per passable
+      // neighbor, because a movement class may throw or count its calls.
+      for_each_face(
+          world, to, origin, origin_page,
+          [&](const auto&, LocalTileId) {
+            return class_type::entry_cost(*origin_page, origin.local_tile_id);
+          },
+          sink);
+    } else {
+      detail::for_each_regular_candidate<shape_type, step_policy>(
+          to, [&](detail::RegularTransitionCandidate candidate) {
+            emit_candidate(world, candidate, to, sink);
+          });
+    }
     provider_.for_each_reverse(
         world, to, [&](SpecialTransitionCandidate candidate) {
           emit_special_candidate(world, candidate, to, sink);
@@ -587,6 +610,110 @@ class ResolvedTransitionModel {
                    : TransitionAvailability::Blocked;
       }
     }
+  }
+
+  static constexpr bool uses_face_steps =
+      std::is_same_v<step_policy, movement::DefaultSteps> &&
+      std::is_same_v<typename ShapeTraits<shape_type>::lattice_type,
+                     lattice::Orthogonal>;
+
+  // Visits the face neighbors of a contained tile in the order of
+  // for_each_orthogonal_face_candidate. A neighbor inside the origin's chunk
+  // shares its page, and its local id and tile key differ from the origin's
+  // by the same axis stride, so only steps across a chunk boundary resolve a
+  // coordinate.
+  template <typename Page, typename EntryCost, typename Sink>
+  static constexpr void for_each_face(const World& world, Coord3 origin,
+                                      ResolvedTile<shape_type> resolved,
+                                      const Page* page, EntryCost entry_cost,
+                                      Sink&& sink) {
+    constexpr auto chunk = ShapeTraits<shape_type>::chunk;
+    const auto local = local_coord<shape_type>(origin);
+    const auto from =
+        FaceOrigin<Page>{page, resolved.local_tile_id.value,
+                         detail::transition_index<shape_type>(origin)};
+    // Strides of negative steps wrap; the unsigned sums are still exact.
+    if constexpr (!ShapeTraits<shape_type>::degenerate_x) {
+      emit_face(world, from, Coord3{origin.x + 1, origin.y, origin.z},
+                local.x + 1 < chunk.x, 1, entry_cost, sink);
+      emit_face(world, from, Coord3{origin.x - 1, origin.y, origin.z},
+                local.x != 0, ~std::uint64_t{0}, entry_cost, sink);
+    }
+    if constexpr (!ShapeTraits<shape_type>::degenerate_y) {
+      constexpr auto stride = chunk.x;
+      emit_face(world, from, Coord3{origin.x, origin.y + 1, origin.z},
+                local.y + 1 < chunk.y, stride, entry_cost, sink);
+      emit_face(world, from, Coord3{origin.x, origin.y - 1, origin.z},
+                local.y != 0, std::uint64_t{0} - stride, entry_cost, sink);
+    }
+    if constexpr (!ShapeTraits<shape_type>::degenerate_z) {
+      constexpr auto stride = chunk.x * chunk.y;
+      emit_face(world, from, Coord3{origin.x, origin.y, origin.z + 1},
+                local.z + 1 < chunk.z, stride, entry_cost, sink);
+      emit_face(world, from, Coord3{origin.x, origin.y, origin.z - 1},
+                local.z != 0, std::uint64_t{0} - stride, entry_cost, sink);
+    }
+  }
+
+  template <typename Page>
+  struct FaceOrigin {
+    const Page* page;
+    std::uint64_t local_tile_id;
+    std::uint64_t index;
+  };
+
+  // Keep this forced inline. Left to its own cost model, Clang outlined it with
+  // the caller's per-node callback, and weighted field-product replay took
+  // twice the cycles. MSVC needs its spelling while Clang/GCC share the GNU
+  // attribute.
+  template <typename Page, typename EntryCost, typename Sink>
+#if defined(_MSC_VER)
+  __forceinline static constexpr void
+#elif defined(__GNUC__) || defined(__clang__)
+  __attribute__((always_inline)) static constexpr void
+#else
+  static constexpr void
+#endif
+  emit_face(const World& world, const FaceOrigin<Page>& from, Coord3 to,
+            bool same_chunk, std::uint64_t stride, EntryCost entry_cost,
+            Sink&& sink) {
+    const auto* page = from.page;
+    auto tile = LocalTileId{from.local_tile_id + stride};
+    auto to_index = from.index + stride;
+    if (!same_chunk) {
+      if (!contains<shape_type>(to)) {
+        return;
+      }
+      const auto target = world.resolve(to);
+      page = world.try_chunk(target.chunk_key);
+      tile = target.local_tile_id;
+      to_index = detail::transition_index<shape_type>(to);
+    }
+    if (page == nullptr) {
+      sink(TransitionProbe<>{
+          .to = to,
+          .to_index = to_index,
+          .availability = TransitionAvailability::MissingTopology,
+      });
+      return;
+    }
+    if (!class_type::passable(*page, tile)) {
+      return;
+    }
+    // A movement class may return a wider cost, so saturate before narrowing.
+    const auto cost = entry_cost(*page, tile);
+    if (cost == 0) {
+      return;
+    }
+    const auto precise_cost = UInt128{cost};
+    constexpr auto infinite = std::numeric_limits<std::uint32_t>::max();
+    sink(TransitionProbe<>{
+        .to = to,
+        .to_index = to_index,
+        .cost = detail::saturating_u32(precise_cost),
+        .availability = TransitionAvailability::Legal,
+        .cost_overflow = precise_cost.hi != 0 || precise_cost.lo >= infinite,
+    });
   }
 
   template <typename Sink>

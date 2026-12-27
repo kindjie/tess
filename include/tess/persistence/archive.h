@@ -330,16 +330,49 @@ bool read_scalar(ArchiveCursor& cursor, T& value) {
   return true;
 }
 
-inline void update_crc32(std::uint32_t& crc, const std::byte* bytes,
-                         std::size_t size) noexcept {
-  for (std::size_t i = 0; i < size; ++i) {
-    crc ^= std::to_integer<std::uint8_t>(bytes[i]);
+// Slicing-by-8 tables for the reflected CRC-32 polynomial. Row 0 advances the
+// checksum by one byte; row n also accounts for n zero bytes after it, so
+// eight input bytes fold with eight lookups.
+inline constexpr auto crc32_tables = [] {
+  auto tables = std::array<std::array<std::uint32_t, 256>, 8>{};
+  for (std::uint32_t value = 0; value < 256; ++value) {
+    auto crc = value;
     for (int bit = 0; bit < 8; ++bit) {
-      const auto mask =
-          static_cast<std::uint32_t>(-static_cast<std::int32_t>(crc & 1U));
-      crc = (crc >> 1U) ^ (0xedb88320U & mask);
+      crc = (crc >> 1U) ^ ((crc & 1U) != 0 ? 0xedb88320U : 0U);
+    }
+    tables[0][value] = crc;
+  }
+  for (std::size_t row = 1; row < tables.size(); ++row) {
+    for (std::size_t value = 0; value < 256; ++value) {
+      const auto previous = tables[row - 1][value];
+      tables[row][value] = (previous >> 8U) ^ tables[0][previous & 0xffU];
     }
   }
+  return tables;
+}();
+
+inline void update_crc32(std::uint32_t& crc, const std::byte* bytes,
+                         std::size_t size) noexcept {
+  const auto byte_at = [&](std::size_t i) {
+    return std::to_integer<std::uint32_t>(bytes[i]);
+  };
+  auto value = crc;
+  std::size_t i = 0;
+  for (; size - i >= 8; i += 8) {
+    // Assembled by shifts, so the result does not depend on host byte order.
+    const auto low =
+        value ^ (byte_at(i) | (byte_at(i + 1) << 8U) | (byte_at(i + 2) << 16U) |
+                 (byte_at(i + 3) << 24U));
+    value =
+        crc32_tables[7][low & 0xffU] ^ crc32_tables[6][(low >> 8U) & 0xffU] ^
+        crc32_tables[5][(low >> 16U) & 0xffU] ^ crc32_tables[4][low >> 24U] ^
+        crc32_tables[3][byte_at(i + 4)] ^ crc32_tables[2][byte_at(i + 5)] ^
+        crc32_tables[1][byte_at(i + 6)] ^ crc32_tables[0][byte_at(i + 7)];
+  }
+  for (; i < size; ++i) {
+    value = (value >> 8U) ^ crc32_tables[0][(value ^ byte_at(i)) & 0xffU];
+  }
+  crc = value;
 }
 
 inline auto archive_crc32(std::span<const std::byte> bytes) noexcept

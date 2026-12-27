@@ -6,4 +6,6 @@
   failure atomicity. Corruption or insufficient sparse capacity must be
   rejected before target mutation; floating-point payloads preserve NaN and
   negative-zero bit patterns exactly. Format v1 and unknown future formats
-  return `UnsupportedFormat` before version-specific interpretation.
+  return `UnsupportedFormat` before version-specific interpretation. The
+  checksum case covers every tail length because the library folds eight bytes
+  per step.

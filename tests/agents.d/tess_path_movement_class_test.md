@@ -27,3 +27,7 @@
 - `InterruptingShortcutProvider` gives the start a finite tentative label
   before it throws; the older throwing-provider fixture leaves the start
   unreached and therefore cannot show a tentative route being served.
+- The `FaceProbes` cases compare each regular probe with a direct reading of
+  the world. Same-chunk steps take a shortcut that boundary steps do not, so
+  the shapes include one-tile chunk axes, a vertical slice and a partly
+  resident sparse world.
