@@ -86,8 +86,10 @@ it corrected.
 
 `v1.2.0` adds occupancy restoration from the ECS index and exact-key-only
 unit route caching. It improves joint-admission scaling and corrects
-four audit findings. The [1.2 upgrade guide](upgrade-1.2.md) lists the
-application-visible changes.
+four audit findings. `v1.2.1` speeds up archive checksums, grid expansion
+and local graph updates, and makes seeded tie breaking apply on open floors.
+The [1.2 upgrade guide](upgrade-1.2.md) lists the application-visible
+changes of both.
 
 ## Open after 1.0
 
