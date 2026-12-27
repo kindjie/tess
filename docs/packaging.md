@@ -118,14 +118,17 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="$HOME/.local"
 Then consume the exported target:
 
 ```cmake
-find_package(tess 1.2 CONFIG REQUIRED)
+find_package(tess CONFIG REQUIRED)
 target_link_libraries(my_target PRIVATE tess::tess)
 ```
 
-Versioned discovery accepts compatible 1.x releases at or above the
-requested version. Prerelease packages reject versioned requests. Use
-unversioned discovery when evaluating a development checkout or release
-candidate.
+This development checkout identifies itself as `1.3.0-dev`. Prerelease
+packages deliberately reject versioned requests, so an install of this
+checkout is discovered unversioned, as above. Versioned discovery accepts
+compatible 1.x releases at or above the requested version. Once `v1.3.0` is
+released, request its minor line with
+`find_package(tess 1.3 CONFIG REQUIRED)`. The packaging guide for the latest
+release, reachable through the version selector, shows its versioned request.
 
 ## Choose an include surface
 
@@ -169,7 +172,7 @@ before anything is proposed to a central registry:
   `TESS_EXPECTED_VERSION`. With an existing Conan 2 compiler profile, run
 
   ```sh
-  TESS_EXPECTED_VERSION=1.2.1 conan create . \
+  TESS_EXPECTED_VERSION=1.3.0-dev conan create . \
     --build=missing -s compiler.cppstd=20
   ```
 - `ports/tess/` — a checkout-based vcpkg overlay port. Use it with
