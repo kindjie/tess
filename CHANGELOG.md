@@ -9,7 +9,7 @@ and their rationale are recorded separately in
 
 ## [Unreleased]
 
-## [1.2.1] - 2026-12-27
+## [1.2.1] - 2026-12-28
 
 ### Added
 
