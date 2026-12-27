@@ -213,6 +213,27 @@ TEST(TessPersistence, WideLatticeVersionStillWritesAFixedWidthHeader) {
   EXPECT_EQ(restored.field<TinyTag>({0, 0, 0}), 0x5a);
 }
 
+TEST(TessPersistence, ChecksumMatchesBitwiseReferenceAtEveryLength) {
+  // The library folds eight bytes per step, so cover every tail length and
+  // both sides of the checksum slot, and start at an unaligned address too.
+  auto bytes = std::vector<std::byte>(kChecksumOffset + 4 + 41);
+  auto value = std::uint32_t{0x9e3779b9U};
+  for (auto& byte : bytes) {
+    value = value * 1664525U + 1013904223U;
+    byte = static_cast<std::byte>(value >> 24U);
+  }
+  for (std::size_t start = 0; start < 2; ++start) {
+    for (auto size = kChecksumOffset + 4; size <= bytes.size() - start;
+         ++size) {
+      const auto archive =
+          std::span<const std::byte>{bytes}.subspan(start, size);
+      ASSERT_EQ(tess::detail::archive_crc32(archive),
+                test_archive_crc32(archive))
+          << "start " << start << ", size " << size;
+    }
+  }
+}
+
 TEST(TessPersistence, CanonicalFormatMatchesGoldenBytes) {
   TinyWorld source;
   source.field<TinyTag>({0, 0, 0}) = 0xab;
