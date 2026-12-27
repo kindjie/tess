@@ -119,17 +119,19 @@ documentation comment specifies the equivalent caller-owned scan.
 
 ## The signal menu
 
-The default repricing period is four ticks. The native runner normally
-counts consecutive fixed ticks without movement. Window-based policies
-test `stall_duration >= reprice_period`. Use
-`path_agent_goal_outstanding` for stall signals so an unreachable agent
-cannot keep a tile expensive indefinitely. All-agent signals such as
-cooling check only `has_goal` and can include unreachable agents.
+The default repricing period is four ticks. Define "stalled" with one
+counter per agent: consecutive fixed ticks since its position last changed,
+reset on any move. A policy that asks "stalled since the last repricing?"
+tests `stall_duration >= reprice_period`. Do not compare positions only at
+repricing: an agent that steps away and back looks stalled although it is
+moving. The native runner uses the counter by default. The browser lab
+still compares positions for some policies, and its counters advance once
+per browser call rather than once per fixed tick, so its results can differ
+from the tables.
 
-The browser compares positions across repricings for snapshot policies.
-An agent that moves away and returns can look stalled. Duration-based
-policies count browser calls, each of which can advance zero or more
-fixed ticks.
+Use `path_agent_goal_outstanding` for stall signals so an unreachable agent
+cannot keep a tile expensive indefinitely. All-agent signals such as cooling
+check only `has_goal` and can include unreachable agents.
 
 The tables show geometric means relative to canonical routing. Lower
 settle-tick ratios mean fewer simulation ticks. Compare policies within
@@ -228,6 +230,11 @@ geometric means over the screened scenarios; lower is better. Every row
 covers eight scenarios except *drain the backlog*, which covers seven:
 it changes trajectories before the scripted walls land in one scenario,
 so that scenario is not comparable for that rule and is excluded.
+
+No rule wins on every column, so choose by your constraint: a small fixed
+budget for late-tick latency, draining the backlog for offline throughput,
+and a search-work target for general use. On the open-geometry cases, node
+expansions stayed flat across all rules.
 
 - **Lower late-tick latency.** Four requests per tick gave the lowest
   ratio of late maxima. It took 23% more ticks to settle. Individual

@@ -340,8 +340,10 @@ and do not compile against a `SparseResidentWorld`:
   `AutoExecTask` (`sim/auto_exec.h`), which plans and executes through it
 - the unit and weighted distance-field product family
   (`path/field_product_cache.h`)
-- the weighted route-product builders `build_weighted_route_product`
-  and `build_weighted_portal_route_product`
+- the weighted route-product builders `build_weighted_route_product`,
+  `build_weighted_portal_route_product`,
+  `build_weighted_chunk_portal_route_product` and
+  `build_weighted_chunk_portal_route_product_cached`
 - the PIBT tier (`sim/pibt_movement.h`)
 
 The standalone `WeightedPortalSegmentCache` also works on sparse worlds.

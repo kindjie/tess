@@ -55,7 +55,9 @@ measured workload justifies it.
 2. **Do weighted goals repeat in a batch?** `weighted_path_batch` can
    share a reverse field per goal. Eligible adjacent orthogonal searches
    use bounded buckets. Other models or excessive costs can use a heap.
-   Individual requests can fall back to weighted A*.
+   A goal that appears only once runs ordinary weighted A*, so a batch of
+   all-distinct goals gains nothing from sharing. Other requests can also
+   fall back.
 3. **Do identical unit-cost routes repeat?** Keep one `UnitRouteCache`
    per world. Call `invalidate_if_world_changed` before the first
    `cached_astar_path` to capture the initial versions. After edits,

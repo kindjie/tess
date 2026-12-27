@@ -61,6 +61,16 @@ with `tess-`** in the project, regardless of age or campaign label. It
 runs even if you decline instance deletion. Use `--yes` only if every
 selected instance and disk is disposable.
 
+After the review, delete interactively. The script asks separately about
+instances and disks:
+
+```sh
+tools/cloud/reap_orphans.sh --project=ID --older-than=120
+```
+
+`--yes` skips both prompts. It is refused unless `--older-than` is nonzero,
+because age 0 would also select a running campaign.
+
 A zero exit status means no listing or deletion failure was reported.
 Dry runs and declined prompts can also return zero. Check the inventory
 again after cleanup.
@@ -180,6 +190,10 @@ Investigate stale heartbeats. Uploads can fail while work continues.
 Match the run ID, instance and result prefix, then check instance state
 and logs before stopping a run. The watcher can select the newest prefix
 but show the serial console of the first listed instance.
+
+To stop a run, use `reap_orphans.sh` without `--yes` and with an
+`--older-than` value below the run's age. Confirm only if the instances
+listed are the ones you mean to delete.
 
 Stages include `installing packages`, `fetching source`, `building`,
 `benchmarking`, `thread-scaling sweep`, `counter attribution` and

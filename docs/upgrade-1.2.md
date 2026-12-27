@@ -19,7 +19,9 @@ weighted routes on open unit-cost floors. A blocker can send the search
 to seeded A* instead of the parallel detour shortcut. Paths and counters
 can change, including for queued weighted replans with a nonzero
 `PathAgentReplanOptions::equal_cost_tie_seed`. Optimal cost, passability
-and zero-seed behaviour are unchanged.
+and zero-seed behaviour are unchanged. A blocked line can now need a full
+search, about 13 times the previous instructions on a 256-tile line with
+one blocker.
 
 Pin the tess version across peers when replaying routes or comparing
 counters. Regenerate affected replay expectations on upgrade.

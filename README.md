@@ -37,7 +37,7 @@ action →](https://tess.owx.dev/pathfinding-strategy-comparison/)
 - **[Reusable path work][strategy-comparison]** — share exact route caches,
   batches, and distance fields across repeated queries and groups of agents.
 - **[Small or very large worlds][residency-guide]** — keep every chunk in
-  memory or materialize chunks on demand within a resident page budget.
+  memory or materialize chunks on demand within a fixed memory budget.
 - **[Deterministic simulation][simulation-concepts]** — queue changes,
   schedule systems, move agents, and resolve conflicts in a repeatable order.
   Queued-operation results match for identical inputs, serially or on any
@@ -76,8 +76,8 @@ Use tess when:
   presentation;
 - many agents replan around edits, and you want reusable path work (route
   caches, batches, distance fields) and versioned change sets for a renderer;
-- the world is too large to keep resident but its hot chunks fit a page budget,
-  within the [limits of sparse residency][residency-guide]; or
+- the world is too large to keep resident but its hot chunks fit a fixed memory
+  budget, within the [limits of sparse residency][residency-guide]; or
 - you need queued edits whose results do not depend on worker count, given
   deterministic, operation-local kernels (see the
   [determinism policy][determinism-policy]).

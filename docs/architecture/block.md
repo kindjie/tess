@@ -168,7 +168,9 @@ chunks. On a sparse world each `ChunkView` resolves its key once with the
 world's checked lookup, and a key that is not resident when it is visited
 stops the process with a diagnostic in every build. The domain records no
 generations. Eviction followed by rematerialization before a visit selects the
-replacement page. Keep residency stable when page identity matters.
+replacement page. Build the domain after residency changes
+and finish iterating before the next one: an `ensure_resident` call can evict
+a chunk the domain names.
 Always-resident views use unchecked lookup.
 
 ## Remaining TDD Differences

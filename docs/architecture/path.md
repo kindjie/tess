@@ -503,7 +503,8 @@ flowchart TB
   increments `PathRuntimeStats::class_cache_invalidations`. The portal segment
   cache binds its class independently. One runtime per world and class avoids
   these invalidations. Cache identities are process-local. Keep the runtime
-  within one dynamic-library boundary.
+  within one dynamic-library boundary. The provider-aware overload
+  goes straight to the route cache after prechecks.
 - `PathRequestRuntime::process_weighted_batch<World, Class, MaxCost>(world,
   policy)` processes the current request set through `weighted_path_batch`.
   When `use_weighted_field_product_cache` is enabled on a dense world,
@@ -512,9 +513,7 @@ flowchart TB
   A\* batch fallback. The product cache survives processing calls and uses the
   same world-change cadence for invalidation. An enabled dense repeated-goal
   pass applies its byte budget to the shared cache and can evict either kind
-  of product. Skipping the pass leaves the budget unchanged. The
-  provider-aware unit overload goes straight to the route cache after
-  prechecks.
+  of product. Skipping the pass leaves the budget unchanged.
   One movement class drives both the search and the precheck.
 - Both `process_unit_cached` and `process_weighted_batch` take an optional
   trailing `const RegionGraphT<World::residency_type>*` (default `nullptr`).
@@ -559,7 +558,9 @@ flowchart TB
   one, nor against a sparse world of another capacity.
   Sparse readers also return `NotComputed` if the order-independent
   fingerprint of resident keys, slots, generations and content versions
-  differs. Dense scratch does not check content versions. Neither check
+  differs. Dense scratch does not check content versions: after an
+  edit, a dense `Found` route is still legal with its true cost but may not be
+  shortest, and `NoPath` can be false. Neither check
   establishes world identity. Keep scratch with one world and rebuild after
   edits. Use a persistent field product for dependency-validated replay on
   dense worlds.
@@ -581,7 +582,8 @@ flowchart TB
   never reached even when its chunk is resident.
 - `build_bounded_weighted_distance_field<World, Class, MaxCost>(world, goal,
   scratch, policy = ReportIndeterminate)` builds the same reverse field with
-  buckets for eligible movement models. Finite costs above `MaxCost` trigger a
+  buckets for orthogonal shapes with default steps. Diagonal and hex movement
+  always use the heap. Finite costs above `MaxCost` trigger a
   heap fallback only if the accumulated cost has not already saturated.
 - `weighted_distance_field_path<World, Class>(world, request,
   scratch)` reconstructs a weighted start-to-goal path from the most
@@ -846,8 +848,9 @@ sum saturates first. Saturation discards the partial field and returns
 missing topology can take precedence.
 
 `weighted_path_batch` makes the current weighted reuse policy explicit for
-callers. Repeated goals share one field per goal. Singletons and requests
-whose shared field overflows use weighted A\*. Returned paths are copied into
+callers. Repeated goals share one field per goal. Singletons, requests
+whose shared field overflows, and requests that an `Indeterminate` shared
+field does not reach use weighted A\*. Returned paths are copied into
 batch scratch so all result spans remain valid until the next batch call or
 scratch clear.
 

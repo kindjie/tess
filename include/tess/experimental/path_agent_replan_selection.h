@@ -15,7 +15,8 @@ namespace tess::experimental {
  *
  * Use this selection when repricing preserves passability and positive
  * entry costs. Invalidate affected routes separately if traversal eligibility
- * changes. Ignoring price decreases can leave routes suboptimal.
+ * changes. Nominate price increases only: replanning on decreases can make
+ * routes oscillate, and agents find cheaper ground at their next replan.
  *
  * `cost_increased` is invoked as `bool(Coord3)`; it must be
  * deterministic and side-effect free, and must not mutate `agents`,

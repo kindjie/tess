@@ -145,15 +145,19 @@ as `Blocked`, and a second failure against one admitted goal would break
 the flow-accounting retention identity.
 
 An arrived agent can block a one-tile corridor. To move it again, assign a new
-goal and keep its source tile passable. To remove the obstacle, release its
-occupancy through a lifecycle operation. Omitting the agent from the span
-while keeping its occupancy leaves an external obstacle.
+goal and keep its source tile passable. To remove the obstacle, drop the agent
+from the span and clear its occupancy. Clearing only the occupancy field is
+not enough, because every agent in the span blocks its tile. Omitting the
+agent while keeping its occupancy leaves an external obstacle. To make other
+agents route around it, use the settled-obstacle recipe below.
 
 - `PibtPriorities` pairs each agent with an `elapsed` counter by span index.
   Each movement pass increments active counters up to `UINT32_MAX` and resets
   counters for agents without goals or in `Unreachable`. Arrival resets
   priority immediately. Higher counts decide first, with span order breaking
-  ties. Adaptive priorities alone cannot guarantee eventual arrival with
+  ties. Keep this state across ticks. PIBT's reachability guarantee, on graphs
+  whose adjacent vertices share a cycle of length three or more, depends on
+  adaptive priorities; without them agents can starve. It does not extend to
   arbitrary rankings, immovable agents or changing terrain.
 - `advance_path_agents_with_pibt<World, ClassOrTag, OccupancyTag,
   ReservationTag>(world, agents, routes, priorities, scratch, rank,
@@ -586,16 +590,16 @@ flowchart TB
   offered `max_items` units per run and reports `items_done` plus
   `more_work` to continue next tick. A wall-clock valve would make tick
   outcomes nondeterministic; it returns with its first real consumer.
-- `Schedule::add_task(desc, task)` registers a caller-owned task object
-  (or a raw fn-pointer + context); `seal()` freezes registration;
-  `request_run(id)` makes any task due at its next enabled dispatch, even with
-  no matching dirty or event bits. `notify_dirty(mask)` merges external
-  dirty bits (frame-owner thread only; never from an op callback --
-  worker-side dirty flows exclusively through the task-result mask);
-  `notify_events(mask)` coalesces event wakeups; and `publish_event` stores an
-  exact payload before notifying its mask;
-  `run_tick(clock)` advances the clock and dispatches, returning
-  `ScheduleTickStats`; `task_stats(id)` reports per-task counters.
+- `Schedule::add_task(desc, task)` registers a caller-owned task object (or a
+  raw fn-pointer + context); `seal()` freezes registration; `request_run(id)`
+  makes any task due at its next enabled dispatch, even with no matching dirty
+  or event bits. It is the only trigger for a Manual task and the first trigger
+  for a Background task. `notify_dirty(mask)` merges external dirty bits
+  (frame-owner thread only; never from an op callback -- worker-side dirty
+  flows exclusively through the task-result mask); `notify_events(mask)`
+  coalesces event wakeups; and `publish_event` stores an exact payload before
+  notifying its mask; `run_tick(clock)` advances the clock and dispatches,
+  returning `ScheduleTickStats`; `task_stats(id)` reports per-task counters.
 - Lifecycle misuse that otherwise looks like an idle task fails fast in every
   build: registration or capacity reservation after `seal()`, null callbacks,
   invalid phase or cadence values, unknown task ids, running before `seal()`,
@@ -663,8 +667,9 @@ transient result slots. Check for partial writes before retrying.
 started callbacks on the exception path. The next completed run reports any
 outstanding dirty mask.
 
-- A policy mismatch executes nothing. It triggers an assertion when enabled
-  and otherwise returns `AutoExecStatus::PolicyMismatch`.
+- A policy mismatch executes nothing and drops the whole queue. It triggers an
+  assertion when enabled. Otherwise `last_run().status` is
+  `AutoExecStatus::PolicyMismatch`.
 - `Policy` must be ReadOnly or UniquePerChunk (the parallel phase planner's
   set) and the world dense (`merge_planned_dirty` is AlwaysResident-only).
 - Planning reuses a task-owned `ExecutionReport`. `reserve_operations`
@@ -709,7 +714,8 @@ outstanding dirty mask.
   OccupancyTag, ReservationTag, Policy>(...)` combines the weighted batch
   tick with movement commits and the movement dirty mask.
 
-All four scheduler variants skip queued callbacks if planning fails. They
+All four scheduler variants skip queued callbacks if planning fails. The tick
+then reports `planned_ops` true and `executed_ops` false. They
 still tick path agents and collect render deltas, so movement or dirty-bit
 clearing can change the world. Execution failure after successful planning can
 leave earlier writes applied. The scheduler checks the executed chunk count

@@ -165,13 +165,13 @@ completed them all.
 passability and positive entry costs are preserved. The experimental
 `request_replans_for_route_crossings` helper queues eligible agents whose
 remaining route crosses a nominated price increase, skipping agents already
-queued. Ignoring decreases can leave routes suboptimal. Invalidate affected
-routes separately if traversal eligibility changes. In one recorded
-1,024-agent case, scoped replanning reduced
-per-tick compute from about 84 ms to 1.6 ms — about 53x. The
-[congestion pricing guide](../guide/congestion.md) carries the full
-protocol, the screened signal alternatives, and the evidence tier of
-each claim.
+queued. Nominate increases only. Replanning on decreases can make routes
+oscillate; agents find cheaper ground at their next replan. Invalidate affected
+routes separately if traversal eligibility changes. In one recorded 1,024-agent
+case, scoped replanning reduced per-tick compute from about 84 ms to 1.6 ms —
+about 53x. The [congestion pricing guide](../guide/congestion.md) carries the
+full protocol, the screened signal alternatives, and the evidence tier of each
+claim.
 
 **What this does not claim.** The experiments measured settle ticks
 and terminal classifications, not contention mechanics. The goal-wall

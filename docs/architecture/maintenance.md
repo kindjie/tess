@@ -27,7 +27,9 @@ layout, or a virtual ABI.
 
 - `MaintenanceTask` is a long-lived operation over derived state.
 - `MaintenanceBudget` is a shared unit budget for a drain.
-- `ImmediateScheduler` serializes external calls. A recursive request for a
+- `ImmediateScheduler` executes each request synchronously: an external
+  `schedule()` call returns after its own request has run. A lock serializes
+  external calls. A recursive request for a
   running task normally returns `true` and queues a repeat in its active
   trampoline frame. If the task consumes no budget and leaves repeats pending,
   the outer call drops them and returns `false`. The registered adapter

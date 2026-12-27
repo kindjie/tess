@@ -119,17 +119,18 @@ using WeightedMovement =
 ```
 <!-- /tess-snippet -->
 
-`AlwaysResidentWorld` keeps every chunk allocated - the simplest choice
-and the right default for small or dense worlds. `SparseResidentWorld`
-(see `tess/storage/sparse_world.h`) materializes chunks on demand under
-a resident page budget for large or mostly empty worlds.
-Queued operations (rung 4), PIBT movement, and distance-field and route
-products compile only against `AlwaysResidentWorld`; the
-[residency guide](guide/residency.md#dense-only-subsystems) lists every
-dense-only subsystem. Construct the world inside the application lifecycle so
-allocation failures can be reported at its error boundary. The
-`WeightedMovement` alias above uses `PositiveCostFieldMovement`. Set both
-a truthy passability flag and a positive cost on each traversable tile.
+`AlwaysResidentWorld` keeps every chunk allocated - the simplest choice and the
+right default for small or dense worlds. `SparseResidentWorld` (see
+`tess/storage/sparse_world.h`) materializes chunks on demand within a fixed
+memory budget for large or mostly empty worlds. Queued operations (rung 4),
+PIBT movement, and distance-field and route products compile only against
+`AlwaysResidentWorld`; the [residency
+guide](guide/residency.md#dense-only-subsystems) lists every dense-only
+subsystem. Construct the world inside the application lifecycle so allocation
+failures can be reported at its error boundary. The `WeightedMovement` alias
+above uses `PositiveCostFieldMovement`. Fields start zeroed, so a fresh world
+is fully impassable. Before pathing, set a truthy passability flag and a
+positive cost on each traversable tile.
 
 - Architecture: [`architecture/storage.md`](architecture/storage.md)
 - Example: `examples/sparse_stream.cc` (budget-bounded residency and the
@@ -200,12 +201,12 @@ using Walker = tess::movement::MovementClass<
 ```
 <!-- /tess-snippet -->
 
-`tess::weighted_astar_path` reads cost fields. On dense worlds, agents
-sharing goals can reuse a distance-field product. For a single goal on a
-sparse world, use a scratch-backed field. `tess::weighted_path_batch` can
-share work across repeated goals. For repeated unit-cost queries on an
-unchanged map, use `tess::cached_astar_path`. The
-[pathfinding note](architecture/path.md) maps each workload shape to its
+`tess::weighted_astar_path` reads cost fields. On dense worlds, agents sharing
+goals can reuse a distance-field product. For a single goal on a sparse world,
+use a scratch-backed field. `tess::weighted_path_batch` can share work across
+repeated goals; a goal that appears once runs ordinary weighted A*. For
+repeated unit-cost queries on an unchanged map, use `tess::cached_astar_path`.
+The [pathfinding note](architecture/path.md) maps each workload shape to its
 API.
 
 - Architecture: [`architecture/path.md`](architecture/path.md)
