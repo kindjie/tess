@@ -333,7 +333,7 @@ bool read_scalar(ArchiveCursor& cursor, T& value) {
 // Slicing-by-8 tables for the reflected CRC-32 polynomial. Row 0 advances the
 // checksum by one byte; row n also accounts for n zero bytes after it, so
 // eight input bytes fold with eight lookups.
-inline constexpr auto crc32_tables = [] {
+constexpr auto make_crc32_tables() noexcept {
   auto tables = std::array<std::array<std::uint32_t, 256>, 8>{};
   for (std::uint32_t value = 0; value < 256; ++value) {
     auto crc = value;
@@ -349,7 +349,9 @@ inline constexpr auto crc32_tables = [] {
     }
   }
   return tables;
-}();
+}
+
+inline constexpr auto crc32_tables = make_crc32_tables();
 
 inline void update_crc32(std::uint32_t& crc, const std::byte* bytes,
                          std::size_t size) noexcept {
