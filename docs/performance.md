@@ -44,7 +44,7 @@ Representative single-threaded medians from the benchmark suite:
 | | |
 | --- | --- |
 | CPU | Apple M3 Max |
-| Toolchain | Apple Clang 21.0.0, `bench-only` preset (Release) |
+| Toolchain | Apple Clang 21.0.0 (`clang-2100.4.1.1`), macOS 27.3, `bench-only` preset (Release) |
 | Commit | `993143311b17` ([#367](https://github.com/kindjie/tess/pull/367)) |
 | Method | 15 repetitions, 0.5 s minimum per repetition |
 | Quality | CV 0.81-1.07%; work counters identical across repetitions |
