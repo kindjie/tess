@@ -186,7 +186,7 @@ template&lt;typename CanEnterFn&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>Resolves caller-filtered local destinations by priority and stable agent ID.</p>
-<p>This resolver is intended for bounded local cohorts. Duplicate options are removed within each request, and ordered claims are inserted into a compact scratch vector; the worst case is quadratic in the largest per-request option count and in the request count. </p>
+<p>This resolver is intended for bounded local cohorts. Duplicate options are removed within each request, which is quadratic in the largest per-request option count. Sorting and the claim lookups are O(n log n) in the request and option counts. </p>
 
 </div>
 </div>
