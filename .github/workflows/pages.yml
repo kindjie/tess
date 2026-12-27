@@ -476,6 +476,9 @@ jobs:
           if [[ -d examples/web_sparse_stream ]]; then
             test -d docs/demo/sparse-stream
           fi
+          if [[ -d examples/web_corridor ]]; then
+            test -d docs/demo/corridor
+          fi
           if [[ -d examples/web_flow_steering ]]; then
             test -d docs/demo/flow-steering
           fi

@@ -177,6 +177,8 @@ const auto nearest = tess::nearest_target<World, PassableTag>(
     tiles; `Permit` and `PermitOnDeadlock` relax that deliberately. The
     opt-in PIBT tier additionally lets a blocked agent yield *off* its
     route, which resolves a head-on that `Forbid` alone leaves blocked.
+    Try [Corridor right of way](../../demo/corridor/) with and without
+    the passing pocket to see which moves each tier commits.
     Neither movement tier spreads a crowd across alternative routes.
     At planning time, callers can price congested tiles or pass a nonzero
     `PathTieBreak` seed to `weighted_astar_path`. Different seeds can pick

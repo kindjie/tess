@@ -113,6 +113,10 @@ std::size_t scope_replans(std::span<const tess::PathAgentState> agents,
 ```
 <!-- /tess-snippet -->
 
+The helper only queues requests. Before movement, drain that queue with
+`process_weighted_path_agent_replans` into the tick state's retained routes.
+The example budgets one request per agent so the whole wave fits.
+
 The scan starts at the agent's next step, not the tile it occupies: a
 tile's cost is charged on entering it, so the occupied tile is already
 paid for and a price rise there cannot change what the remaining route

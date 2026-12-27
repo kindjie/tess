@@ -1,3 +1,27 @@
+add_executable(tess_parallel_edits parallel_edits.cc)
+target_link_libraries(tess_parallel_edits PRIVATE tess::tess)
+tess_apply_project_options(tess_parallel_edits)
+
+add_executable(tess_sparse_save_restore sparse_save_restore.cc)
+target_link_libraries(tess_sparse_save_restore PRIVATE tess::tess)
+tess_apply_project_options(tess_sparse_save_restore)
+
+add_executable(
+  tess_web_corridor_model
+  web_corridor/corridor_model.cc
+  web_corridor/corridor_native.cc
+)
+target_link_libraries(tess_web_corridor_model PRIVATE tess::tess)
+tess_apply_project_options(tess_web_corridor_model)
+
+add_library(
+  tess_web_corridor_wasm_adapter OBJECT
+  web_corridor/corridor_model.cc
+  web_corridor/corridor_wasm.cc
+)
+target_link_libraries(tess_web_corridor_wasm_adapter PRIVATE tess::tess)
+tess_apply_project_options(tess_web_corridor_wasm_adapter)
+
 add_executable(tess_sparse_stream sparse_stream.cc)
 target_link_libraries(tess_sparse_stream PRIVATE tess::tess)
 tess_apply_project_options(tess_sparse_stream)

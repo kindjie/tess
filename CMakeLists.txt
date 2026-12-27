@@ -383,6 +383,20 @@ endif()
 
 if(TESS_BUILD_EXAMPLES)
   add_subdirectory(examples)
+  # Register here so the test catalogue sees these self-checks.
+  if(BUILD_TESTING)
+    add_test(NAME tess_parallel_edits_example COMMAND tess_parallel_edits)
+    set_tests_properties(tess_parallel_edits_example PROPERTIES
+      LABELS "target:tess_parallel_edits;subsystem:ops;subsystem:storage")
+    add_test(NAME tess_sparse_save_restore_example
+             COMMAND tess_sparse_save_restore)
+    set_tests_properties(tess_sparse_save_restore_example PROPERTIES
+      LABELS
+        "target:tess_sparse_save_restore;subsystem:persistence;subsystem:path")
+    add_test(NAME tess_web_corridor_self_check COMMAND tess_web_corridor_model)
+    set_tests_properties(tess_web_corridor_self_check PROPERTIES
+      LABELS "target:tess_web_corridor_model;subsystem:path;subsystem:sim")
+  endif()
 endif()
 
 if(TESS_BUILD_BENCHMARKS)
