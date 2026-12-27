@@ -26,5 +26,6 @@ var searchData=
   ['resultchannel_3c_20ack_20_3e_23',['ResultChannel&lt; Ack &gt;',['../classtess_1_1ResultChannel.html',1,'tess']]],
   ['resumableworkqueue_24',['ResumableWorkQueue',['../classtess_1_1ResumableWorkQueue.html',1,'tess']]],
   ['resumableworktask_25',['ResumableWorkTask',['../classtess_1_1ResumableWorkTask.html',1,'tess']]],
-  ['routeattachmentranking_26',['RouteAttachmentRanking',['../structtess_1_1RouteAttachmentRanking.html',1,'tess']]]
+  ['routeattachmentranking_26',['RouteAttachmentRanking',['../structtess_1_1RouteAttachmentRanking.html',1,'tess']]],
+  ['row_27',['Row',['../structtess_1_1NavigationSnapshot_1_1Adjacency_1_1Row.html',1,'tess::NavigationSnapshot::Adjacency']]]
 ];

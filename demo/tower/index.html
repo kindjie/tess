@@ -32,14 +32,14 @@
 
       <div id="readout" role="status" aria-live="polite">
         <span><b id="arrived">0</b>/<span id="total">0</span> arrived</span>
-        <span><b id="climbing">0</b> on stairs</span>
+        <span><b id="climbing">0</b> in stairwell footprints</span>
         <span><b id="blocked">0</b> waiting</span>
         <span>leg <b id="leg">1</b></span>
       </div>
 
       <div id="controls">
         <fieldset id="stairwells">
-          <legend>Stairwells &mdash; tap one to close it</legend>
+          <legend>Use the buttons to close or reopen stairwells</legend>
           <div class="stairbuttons">
             <button type="button" class="stair" data-stair="0"
                     aria-pressed="false">North</button>
@@ -51,9 +51,9 @@
                     aria-pressed="false">South</button>
           </div>
           <p class="hint">
-            A closed stairwell stays walkable but becomes expensive, so
-            routes divert to another and anyone already on the stairs can
-            still walk down.
+            Closing a stairwell raises its entry cost from 1 to 32.
+            Agents replan and may still use it, especially when both
+            stairwells between two floors are closed.
           </p>
         </fieldset>
 
@@ -76,7 +76,8 @@
             <output id="agentsOut">48</output>
           </label>
           <p class="hint">
-            Drag to orbit, pinch to zoom, two fingers to pan.
+            Drag to pan. Pinch or use the wheel to zoom. Select Rotate
+            to turn the view by 90°.
           </p>
         </fieldset>
       </div>
@@ -92,12 +93,9 @@
           levels.
         </p>
         <p>
-          Every floor carries rooms and wide corridors, and two of the
-          four stairwells serve each floor, alternating as you climb. An
-          agent arriving on a floor therefore lands at one stairwell and
-          must cross the rooms to reach the next one up, rather than
-          riding a single shaft from bottom to top. Close a stairwell and
-          watch the routes redistribute to its partner.
+          Two of the four stairwells connect each pair of floors. The pair
+          alternates, so agents must cross each intermediate floor to keep
+          climbing. The counter includes agents on the landings.
         </p>
         <p>
           This is an early version: the geometry is deliberately simple

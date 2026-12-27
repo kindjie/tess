@@ -2449,20 +2449,18 @@ selection, goal rebuilds, and explicit at-goal and unreachable states.</p>
 <p>Use this path after basic pathfinding when many independent agents share a
 destination and retaining complete paths would duplicate guidance.</p>
 <h2 id="colony-simulation">Colony simulation</h2>
-<p>The <a href="../tutorial/colony-composition/">colony composition tutorial</a> follows one
-fixed tick from queued wall edits through topology, bounded planning,
-movement, and <code>DeltaFrame</code> presentation. Its article-sized live view uses the
-same model as the full standalone demo.</p>
-<p>The wider colony family shows how focused agent movement grows into that
-complete fixed-step composition:</p>
+<p>The <a href="../tutorial/colony-composition/">colony composition tutorial</a> follows
+queued wall edits through topology, planning and movement in each fixed
+tick. The model publishes a <code>DeltaFrame</code> once per host frame.</p>
 <ol>
-<li><a href="https://github.com/kindjie/tess/blob/main/examples/path_agents.cc"><code>path_agents.cc</code></a> isolates goal assignment, bounded planning,
-   movement, and blocked-path handling.</li>
-<li><a href="https://github.com/kindjie/tess/blob/main/examples/colony_2d.cc"><code>colony_2d.cc</code></a> adds queued construction, dirty-driven topology,
-   scheduling, and <code>DeltaFrame</code> presentation.</li>
-<li>The <a href="https://github.com/kindjie/tess/tree/main/examples/web_colony"><code>web_colony</code> host</a> compiles the same model for the
-   <a href="../demo/colony/">live colony</a> while keeping interpolation in the browser.</li>
-<li>The native model check exercises the composition without a renderer.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/path_agents.cc"><code>path_agents.cc</code></a> shows goal assignment, retained unit-cost
+   routes, a movement-step limit and full replanning after a terrain edit.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/colony_2d.cc"><code>colony_2d.cc</code></a> schedules topology updates after movement and
+   requests full replanning for the next agent tick.</li>
+<li>The <a href="../demo/colony/">live colony</a> and its native check share a separate
+   <a href="https://github.com/kindjie/tess/tree/main/examples/web_colony"><code>web_colony</code> model</a>. It refreshes topology in Pathing before
+   Movement, budgets planning requests and handles blocked agents. The
+   browser interpolates positions for display.</li>
 </ol>
 <p>Use this family when you want to understand the boundary between simulation
 state, retained paths, and presentation state.</p>
@@ -2500,7 +2498,8 @@ lab visibly separate:</p>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/congestion_pricing.cc"><code>congestion_pricing.cc</code></a> is the focused public-API
    recipe for a separate surcharge field and affected-route replanning.</li>
 <li>The <a href="https://github.com/kindjie/tess/tree/main/examples/web_congestion"><code>web_congestion</code> model</a> layers screened policies over
-   the colony model and retains a native self-check.</li>
+   the colony model. Its native runner checks wall admission and reports
+   simulation outcomes separately.</li>
 <li>The <a href="../guide/congestion/">congestion pricing guide</a> states which results
    are supported, rejected, or experimental.</li>
 <li><a href="../demo/congestion/">Congestion Lab</a> makes those variants explorable.</li>

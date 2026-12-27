@@ -2808,29 +2808,19 @@ a useful contract on their own. State the property instead: for example,
 owns compatibility. Historical decisions and experiments explain outcomes but
 do not describe current implementation state.</p>
 <h2 id="movement-outcomes">Movement outcomes</h2>
-<p>The movement measurement vocabulary, coined by the v1.0 experiment
-stream and now used by maintained architecture pages and permanent test
-suites:</p>
 <ul>
-<li>A <strong><abbr title="A movement-tier run to a no-progress fixpoint, classified after termination.">settle</abbr></strong> runs the movement tier until a <strong>no-progress fixpoint</strong>:
-  every agent has reached its goal (immediately), or no agent position
-  has changed for a configured window of consecutive ticks
-  (<code>wedge_ticks</code>, 16 by default in the pinned harness); a tick cap can
-  end the run before either (<strong>censored</strong>). Classification happens
-  after termination, not during it. <strong>Settle ticks</strong> count that run's
-  simulation ticks.</li>
-<li><strong>Terminal classification</strong> assigns every agent one of five
-  categories at the fixpoint: <strong>arrived</strong> (on its goal),
-  <strong>goal-occupied</strong> (its goal is permanently held by another settled
-  agent), <strong>sealed</strong> (its goal is unreachable under the terrain and
-  the terminal-agent set together -- the harness separately counts
-  <strong>structural seals</strong>, goals bare terrain already disconnects, so
-  experiments subtract those rather than credit a movement arm for
-  them; distinct from the <em>sealed schedule</em> of the simulation-tick
-  vocabulary above), <strong>wedged</strong> (live but permanently unable to make
-  progress), or <strong>censored</strong> (the tick cap ended the <abbr title="A movement-tier run to a no-progress fixpoint, classified after termination.">settle</abbr> before a fixpoint;
-  applies to agents still holding a goal -- already-arrived agents
-  classify arrived even in a censored run).</li>
+<li>A <strong><abbr title="A movement-tier run until arrival, the configured no-progress window, or the tick cap, classified after termination.">settle</abbr></strong> ends when all agents have arrived, positions remain unchanged
+  for the configured window (<code>wedge_ticks</code>, 16 by default), or the tick cap is
+  reached. The first two conditions define the harness's <strong>no-progress
+  fixpoint</strong>. <strong>Settle ticks</strong> count the simulation ticks in the run.</li>
+<li><strong>Terminal classification</strong> happens after the run. Agents without a goal are
+  <strong>arrived</strong>. Those still holding goals when the cap ends the run are
+  <strong>censored</strong>. Otherwise a terminal occupant at the goal gives
+  <strong>goal-occupied</strong>. Of the remaining agents, those whose goals are
+  unreachable with terminal agents in place are <strong>sealed</strong>. Those with
+  reachable goals are <strong>wedged</strong>. Wedging records a stall during the
+  observation window and does not prove permanent deadlock. The harness counts
+  <strong>structural seals</strong> separately for goals disconnected by terrain alone.</li>
 <li>The web-colony demo's own recovery classifier uses a distinct
   three-way vocabulary -- <strong>arrived</strong>, <strong>crowd-blocked</strong>, <strong>durably
   unreachable</strong> -- which stays distinct; do not translate between the

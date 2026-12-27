@@ -2450,9 +2450,9 @@ semantics.</p>
 </iframe>
 </p>
 <p><a class="md-button" href="../../demo/colony/">Open the full colony demo</a></p>
-<p>The article view deliberately offers fewer controls. The standalone view keeps
-the complete 1–1,024-agent controls, strategy switches, wall clearing, and
-pointer painting. Both compile and run the same C++ model.</p>
+<p>The standalone view offers 16–1,024 agents in steps of 16, strategy
+switches, wall clearing and pointer painting. The article view uses the
+same C++ model with fewer controls.</p>
 <div class="admonition info">
 <p class="admonition-title">API used</p>
 <p><a href="https://tess.owx.dev/api/classtess_1_1AutoExecTask.html"><code>tess::AutoExecTask</code></a> ·
@@ -2461,14 +2461,15 @@ pointer painting. Both compile and run the same C++ model.</p>
 <a href="https://tess.owx.dev/api/classtess_1_1DeltaFrame.html"><code>tess::DeltaFrame</code></a></p>
 </div>
 <h2 id="the-five-stage-composition">The five-stage composition</h2>
-<p>One fixed tick has a single authority order:</p>
+<p>Each fixed tick runs the first four stages in order.</p>
 <ol>
-<li>admit queued world edits;</li>
-<li>run a dirty-driven topology rebuild;</li>
-<li>spend the bounded path planning budget;</li>
-<li>perform the movement commit;</li>
-<li>publish <code>DeltaFrame</code> presentation and recovery data.</li>
+<li>Admit queued world edits.</li>
+<li>Run a dirty-driven topology rebuild when notified.</li>
+<li>Spend the bounded path planning budget.</li>
+<li>Perform the movement commit.</li>
 </ol>
+<p>The fifth stage runs once per host frame. After zero or more fixed ticks,
+the model publishes <code>DeltaFrame</code> presentation and recovery data.</p>
 <p>That order is more important than any one task. Planning never observes a
 half-applied wall, movement never precedes the resulting topology update, and
 the renderer remains a consumer rather than another writer.</p>
@@ -2518,9 +2519,10 @@ order even though browser events arrive between animation frames.</p>
 presentation convenience across reset, not permission for JavaScript to own
 occupancy or terrain truth.</p>
 <h2 id="2-rebuild-topology-only-when-dirty">2. Rebuild topology only when dirty</h2>
-<p>The build task marks the terrain dirty. A <code>Pathing</code> task with an <code>OnDirty</code>
-cadence then collects exactly the affected chunks and incrementally refreshes
-the region graph. No terrain change means no topology work.</p>
+<p>The build task reports the terrain dirty bit to the schedule. An <code>OnDirty</code>
+task in <code>Pathing</code> collects marked chunks and updates the region graph.
+Coalesced edits can leave the bit set even when the final terrain value is
+unchanged.</p>
 <!-- tess-snippet: colony-schedule-order source=examples/web_colony/colony_model.cc -->
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">schedule</span><span class="p">.</span><span class="n">reserve_tasks</span><span class="p">(</span><span class="mi">3</span><span class="p">);</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">schedule</span><span class="p">.</span><span class="n">add_task</span><span class="p">(</span>
@@ -2551,9 +2553,9 @@ searches from landing in one tick.</p>
 routes and synchronously queries every active agent. In that mode, the
 eight-query limit applies only to recovery classification, not the all-agent
 comparison pass.</p>
-<p>Agents whose query has not reached the front of the FIFO wait with textual
-<code>pending plans</code> state. The model never fabricates a path to keep the picture
-moving.</p>
+<p>Agents without a usable route wait for planning. An agent awaiting a
+replacement can keep following a usable route. The <code>pending plans</code> count
+includes replacement requests.</p>
 <h2 id="4-commit-movement-after-planning">4. Commit movement after planning</h2>
 <p>The movement task consumes retained routes only after the planning stage. Its
 joint movement pass resolves chains and rotations together and deliberately

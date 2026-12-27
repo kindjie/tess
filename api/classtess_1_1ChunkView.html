@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.1</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -258,7 +258,7 @@ template&lt;typename <a class="el" href="classtess_1_1World.html">World</a>&gt; 
 </table>
 </div><div class="memdoc">
 <p>Binds the page and metadata for <span class="tt">key</span>.</p>
-<p>On an always-resident world this is the unchecked lookup. On any other residency model the key is resolved with the world's checked lookup and a key that is not resident fails fast with a diagnostic in every build: a domain is a snapshot of keys, and evicting one of its chunks expires the snapshot. </p>
+<p>Always-resident worlds use unchecked lookup. Sparse lookup fails fast if the key is absent when visited. A domain snapshots keys, so a key that was evicted and rematerialized resolves to its replacement page. </p>
 
 </div>
 </div>

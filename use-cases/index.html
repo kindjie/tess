@@ -2347,14 +2347,12 @@ ladder in game terms. This page walks the same shipped machinery through
 three other adopter frames, each backed by an existing self-checking
 example.</p>
 <h2 id="robotics-prototyping-occupancy-grids-and-replanning">Robotics prototyping: occupancy grids and replanning</h2>
-<p>A tess world with a passability field is an occupancy grid, and the
-dirty-driven loop is a replanner. <code>examples/stairs_3d.cc</code> demonstrates the
-full cycle in under two hundred lines: build a two-level world joined by a
-stair transition, verify reachability with the
-<a href="../architecture/topology/">topology precheck</a>, then demolish the stair —
-a direct field write, followed by handing that tile's chunk key to
-<code>tess::update_region_graph</code>, which refreshes only the affected chunks, so
-the next query correctly reports the goal unreachable.</p>
+<p>A tess world with a passability field is an occupancy grid.
+<code>examples/stairs_3d.cc</code> checks reachability between two levels with
+and without a stair provider. It runs a <a href="../architecture/topology/">precheck</a>
+before demolishing the stair. It then passes the edited chunk key to
+<code>tess::update_region_graph</code> and verifies that the graph no longer connects
+the levels.</p>
 <p>Supplying that chunk key is the caller's job, and the example is showing
 the discipline rather than boilerplate: a field write does not make a
 region graph stale by itself, so a graph that is not told about the edit
@@ -2366,8 +2364,8 @@ keeps answering from the pre-edit snapshot. See
 <ul>
 <li><strong>Occupancy update</strong> — a field edit paired with the chunks it dirtied,
   not a full-map rewrite.</li>
-<li><strong>Replan trigger</strong> — <code>Cadence::on_dirty(mask)</code> runs the planner exactly
-  when the map changed.</li>
+<li><strong>Replan trigger</strong> — <code>Cadence::on_dirty(mask)</code> runs the planner on
+  matching pending notifications or an explicit request.</li>
 <li><strong>Feasibility gate</strong> — the precheck rejects definitively unreachable
   goals without expanding the grid; only <code>Unreachable</code> is trusted, so it
   never wrongly fails a solvable query.</li>
@@ -2382,13 +2380,13 @@ replaces, continuous-space planners and ROS-style middleware.</p>
 <h2 id="agent-based-modeling-many-agents-shared-fields">Agent-based modeling: many agents, shared fields</h2>
 <p><code>examples/ant_farm_vertical.cc</code> is an agent-based model wearing game
 clothes: a vertical cross-section world where a colony of ants shares one
-multi-goal <abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr> through the byte-budgeted <code>FieldProductCache</code>
+multi-goal <abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr> through a <code>FieldProductCache</code>
 instead of searching independently. The same shape serves evacuation,
 foraging, and diffusion-style studies:</p>
 <ul>
-<li><strong>Arbitrary per-tile state</strong> — a <a href="../getting-started/">field schema</a>
-  holds whatever the model needs (pheromone, hazard, capacity), not just
-  passability.</li>
+<li><strong>Per-tile state</strong> — a <a href="../getting-started/">field schema</a> can hold
+  values such as pheromone levels, hazards and capacities. Use an ID or
+  handle for state that does not satisfy <code>TileFieldValue</code>.</li>
 <li><strong>Population-scale routing</strong> — agents sharing a goal set amortize one
   field build; the <a href="../architecture/path/">pathfinding note</a> maps each
   workload shape to its API.</li>
@@ -2407,10 +2405,9 @@ runs the <a href="../architecture/simulation/">schedule</a> under its own fixed-
 clock and simply omits the render bridge, which is optional. When
 observers do exist (a network mirror, a monitoring UI), <code>DeltaFrame</code>
 versioning gives them gap detection and explicit resynchronization:
-frames record what changed (individual tiles or box-granular dirty
-bounds), and the consumer re-reads those tiles from the authoritative
-world — or ships the values over its own channel — instead of rescanning
-the map.
+incremental frames identify tiles or dirty bounds to refresh from the
+authoritative world or an application channel. Start with a baseline
+and request another after a version gap or truncation.
 <code>examples/render_delta_consumer.cc</code> shows a consumer maintaining shadow
 state this way.</p>
 

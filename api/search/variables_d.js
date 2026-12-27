@@ -1,7 +1,8 @@
 var searchData=
 [
-  ['rejected_0',['rejected',['../structtess_1_1diagnostics_1_1FlowCounters.html#ad0e01c6ed73e0199fc603d6a77ccb8f6',1,'tess::diagnostics::FlowCounters']]],
-  ['residence_5fticks_5faccumulated_1',['residence_ticks_accumulated',['../structtess_1_1diagnostics_1_1FlowCounters.html#a8bbe91641eb73e59b60e6f0505bf7cbd',1,'tess::diagnostics::FlowCounters']]],
-  ['retention_5fidentity_5fok_2',['retention_identity_ok',['../structtess_1_1diagnostics_1_1FlowHealthSnapshot.html#a1358109ba475f386ca4ee6646dece93f',1,'tess::diagnostics::FlowHealthSnapshot']]],
-  ['rotations_3',['rotations',['../structtess_1_1JointMoveStats.html#af17f94bf3f5cf79e29ebdd08d3591886',1,'tess::JointMoveStats']]]
+  ['offered_0',['offered',['../structtess_1_1diagnostics_1_1FlowCounters.html#af3d3fd7454cbda27111593062901e970',1,'tess::diagnostics::FlowCounters']]],
+  ['offered_5fwork_5funits_1',['offered_work_units',['../structtess_1_1diagnostics_1_1FlowCounters.html#a085b7d44b99b827ad7d2a15041999a6d',1,'tess::diagnostics::FlowCounters']]],
+  ['oldest_5foutstanding_5fage_5fticks_2',['oldest_outstanding_age_ticks',['../structtess_1_1diagnostics_1_1FlowCounters.html#a264d81cf1d01b34a35b0bca6d0ffaa2f',1,'tess::diagnostics::FlowCounters']]],
+  ['outstanding_5fcurrent_3',['outstanding_current',['../structtess_1_1diagnostics_1_1FlowCounters.html#a4b82ae74a780d999a3588f23dea67266',1,'tess::diagnostics::FlowCounters']]],
+  ['outstanding_5fhigh_5fwater_4',['outstanding_high_water',['../structtess_1_1diagnostics_1_1FlowCounters.html#abb1c24612f818f57952cc1f7b7839ac5',1,'tess::diagnostics::FlowCounters']]]
 ];

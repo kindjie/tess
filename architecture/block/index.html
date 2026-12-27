@@ -2377,9 +2377,8 @@ and is exported by <code>tess/tess.h</code>.</p>
   the current bump offset. It does not allocate when existing capacity is
   sufficient. Zero-count requests, byte-count overflow, and capacity
   exhaustion all return an empty span and leave <code>used_bytes()</code> unchanged.
-  <code>T</code> must be trivially default-constructible and trivially destructible
-  (implicit-lifetime), so the spans over the implicitly created objects in
-  the <code>std::byte</code> array storage are well-defined.</li>
+  <code>T</code> must be trivially default-constructible and trivially destructible, with
+  <code>alignof(T) &lt;= alignof(std::max_align_t)</code>.</li>
 <li><code>BlockDiagnostics</code> owns caller-reusable counters for serial block execution.
   It currently records <code>scratch_allocation_failures</code>, with explicit
   <code>record_scratch_allocation_failure()</code> and <code>reset()</code> calls.</li>
@@ -2498,11 +2497,12 @@ remains inside the chunk or needs an explicit transition.</p>
 <p>A domain is a snapshot of chunk keys; the block layer neither loads nor pins
 chunks. On a sparse world each <code>ChunkView</code> resolves its key once with the
 world's checked lookup, and a key that is not resident when it is visited
-stops the process with a diagnostic in every build. Evicting a chunk,
-including through an <code>ensure_resident</code> call that triggers LRU eviction,
-therefore expires every domain that names it: build the domain after the
-residency changes and iterate it before the next. On an always-resident
-world the view binds with the unchecked lookup and pays no residency check.</p>
+stops the process with a diagnostic in every build. The domain records no
+generations. Eviction followed by rematerialization before a visit selects the
+replacement page. Build the domain after residency changes
+and finish iterating before the next one: an <code>ensure_resident</code> call can evict
+a chunk the domain names.
+Always-resident views use unchecked lookup.</p>
 <h2 id="remaining-tdd-differences">Remaining TDD Differences</h2>
 <p>The historical block-kernel pipeline TDD describes a richer staged executor.
 The raw block layer intentionally remains smaller than the queued execution
@@ -2513,16 +2513,16 @@ layer built above it:</p>
   the raw view.</li>
 <li>Scratch and diagnostic pointers are caller-owned and optional. The raw layer
   does not provide planner-owned arenas or cross-thread diagnostic reduction.</li>
-<li>Only <code>ReadOnly</code> is enforced, and only through policy-typed block
-  contexts and <code>for_each_chunk&lt;Policy&gt;</code>. <code>UniquePerTile</code>, <code>UniquePerChunk</code>,
-  and <code>Unsafe</code> still record intended write discipline without ownership checks
+<li>Both compile-time and runtime dispatch expose const chunk views for
+  <code>ReadOnly</code>. Runtime dispatch fails fast for an invalid policy or
+  incompatible callback. <code>UniquePerTile</code>, <code>UniquePerChunk</code> and <code>Unsafe</code> record
+  intended write discipline without ownership checks
   in raw block iteration. Queued-operation phase planning adds the first
   conservative parallel ownership check for planned <code>UniquePerChunk</code> work.</li>
 <li>Direct block iteration remains serial. Planned <code>UniquePerChunk</code> operations
   can run through the production worker-pool phase executor.</li>
-<li>Domains are chunk-key snapshots. On a sparse world the layer does not
-  manage residency: a key evicted after the snapshot fails fast rather than
-  being loaded or skipped. Tile subranges are not covered.</li>
+<li>Domains snapshot chunk keys only. They neither pin pages nor cover tile
+  subranges.</li>
 <li>Field access stays on <code>ChunkPage</code> spans instead of introducing kernel
   parameter binding or generated accessors.</li>
 </ul>

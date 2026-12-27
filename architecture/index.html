@@ -2345,27 +2345,31 @@ Optional adapters remain outside the dependency-free core surface.</p>
   Storage --&gt; Path
   Ops --&gt; Sim
   Path --&gt; Sim</code></pre>
-<p>Optional integration headers sit on explicit boundaries and are never pulled
-into the dependency-free umbrella by accident.</p>
+<p>The dependency-free umbrella includes the generic ECS adapter, GPU descriptors
+and backend interface, and diagnostics. EnTT, Flecs, Dear ImGui and WebGPU
+integrations require explicit headers and the corresponding dependencies.</p>
 <pre class="mermaid"><code>flowchart TB
   accTitle: Optional integration boundaries
-  accDescr: Consumers opt into ECS adapters, the GPU interface, diagnostics, and ImGui panels without changing the dependency-free core.
+  accDescr: The umbrella exposes generic interfaces. Consumers include integration headers and supply external dependencies separately.
 
-  Sim["Simulation"] --&gt; ECS["Custom ECS, EnTT, or Flecs adapter"]
-  Storage["Storage"] --&gt; GPU["Consumer-provided GPU backend"]
-  Diagnostics["Compile-gated diagnostics"] --&gt; Panels["Consumer-provided ImGui panels"]</code></pre>
+  ECS["Generic ECS adapter"] --&gt; Adapters["EnTT or Flecs"]
+  GPU["GPU interface"] --&gt; Backend["WebGPU"]
+  Diagnostics["Diagnostics"] --&gt; Panels["Dear ImGui panels"]</code></pre>
 <h2 id="change-propagation">Change Propagation</h2>
 <p>Mutations are useful downstream only when their metadata is declared
 accurately. Different metadata guards different derived products.</p>
 <h3 id="dirty-driven-work">Dirty-Driven Work</h3>
+<p>World dirty metadata drives domain queries and presentation collection. Wake
+<code>OnDirty</code> subscribers through <code>Schedule::notify_dirty</code> or a task result. The
+simulation scheduler separately matches operation masks against its configured
+pathing mask.</p>
 <pre class="mermaid"><code>flowchart TB
   accTitle: Dirty-driven downstream work
-  accDescr: Accurate dirty masks and bounds trigger scheduled maintenance, path-agent replanning, and versioned render delta publication.
+  accDescr: Notifications wake schedule subscribers. Operation masks can request replanning. World metadata drives presentation collection.
 
-  Mutation["Committed mutation"] --&gt; Dirty["Dirty masks and bounds"]
-  Dirty --&gt; Triggers["OnDirty tasks and configured pathing match"]
-  Triggers --&gt; Work["Rebuild derived state and replan agents"]
-  Dirty --&gt; Collector["DeltaCollector invalidations"]
+  Signal["notify_dirty or task result"] --&gt; Work["OnDirty tasks"]
+  Operation["Matching operation mask"] --&gt; Replan["Request path replanning"]
+  Mutation["World dirty masks and bounds"] --&gt; Collector["DeltaCollector invalidations"]
   Collector --&gt; Frame["Publish DeltaFrame"]</code></pre>
 <h3 id="region-graph-freshness">Region-Graph Freshness</h3>
 <pre class="mermaid"><code>flowchart TB
@@ -2377,11 +2381,14 @@ accurately. Different metadata guards different derived products.</p>
   Version --&gt; Freshness["Region-graph freshness"]
   Freshness --&gt; Precheck["Trust precheck or fall back to A*"]</code></pre>
 <h3 id="path-cache-validity">Path-Cache Validity</h3>
+<p>Refresh or validate each retained cache according to its <a href="path/">pathfinding
+contract</a>. Direct unit <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr> users must refresh before the
+first lookup and after edits.</p>
 <pre class="mermaid"><code>flowchart TB
   accTitle: Path cache validity inputs
-  accDescr: Content versions and sparse residency generations invalidate cached routes and products before stale results can be returned.
+  accDescr: Refresh and validation compare versions and sparse residency information with saved dependencies.
 
-  ContentChange["mark_dirty or&lt;br/&gt;mark_content_changed"]
+  ContentChange["Nonempty dirty mark or&lt;br/&gt;mark_content_changed"]
   ContentChange --&gt; Version["Chunk content version"]
   Residency["Sparse residency generation"] --&gt; Fingerprint
   Version --&gt; Fingerprint["Cache fingerprint or product dependencies"]

@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.1</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -139,9 +139,8 @@ Public Attributes</h2></td></tr>
 std::size_t&#160;</td><td class="memItemRight"><b>bytes_written</b> = 0</td></tr>
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>Result of writing a world archive.</p>
-<p>Deliberately carries no status. Saving has no runtime failure it can report: every precondition is a <span class="tt">static_assert</span>, and the one way the write can fail &ndash; the output vector running out of memory &ndash; is not representable as a returned value. In a build with exceptions that surfaces as <span class="tt">std::bad_alloc</span> from <span class="tt">out</span>; in an <span class="tt">-fno-exceptions</span> build it terminates, as the allocation contract in <span class="tt">docs/architecture/no-exceptions.md</span> describes.</p>
-<p>This type exists because the shared <span class="tt"><a class="el" href="structtess_1_1WorldArchiveResult.html" title="Result shared by archive inspection and loading, both of which can fail.">WorldArchiveResult</a></span> advertised the full 14-value <span class="tt">WorldArchiveStatus</span> enum on a call that only ever returned <span class="tt">Ok</span>. Symmetric error handling written against it was dead code, and &ndash; worse &ndash; it implied save had a failure channel, so callers did not guard the failure mode it actually has. </p>
+<div class="textblock"><p>Reports archive metadata and bytes written. The compiler checks schema restrictions. Saving can allocate storage for canonical chunk keys, the encoded body and the output vector. Allocation failures follow the exception-mode contract in <span class="tt">docs/architecture/no-exceptions.md</span>.</p>
+<p>Saving clears <span class="tt">out</span> before reserving final capacity. Save into a separate vector to preserve an earlier archive on failure. </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
 <li>include/tess/persistence/<a class="el" href="archive_8h_source.html">archive.h</a></li>
 </ul>

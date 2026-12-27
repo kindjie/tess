@@ -2414,9 +2414,10 @@ stability; architecture documents describe the current checkout, the
 <a href="https://github.com/kindjie/tess/blob/main/docs/planning/roadmap-completion.md">completion record</a> preserves the historical v0.5-v0.12
 sequence, and the <a href="https://github.com/kindjie/tess/blob/main/docs/releasing.md">release process</a> owns publication checks.</p>
 <h2 id="released-in-the-1x-line">Released in the 1.x line</h2>
-<p>The 1.x line, currently <code>v1.1.0</code>, provides the following tested machinery.
-The <a href="../architecture/">Concepts</a> pages document this released
-checkout.</p>
+<p>The released 1.x line provides the features below. The
+<a href="../architecture/">architecture pages</a> describe the checkout used
+to build this documentation. See the <a href="#the-10-11-and-12-releases">release summaries and upgrade
+guides</a> for changes between versions.</p>
 <ul>
 <li><strong>Worlds and storage:</strong> compile-time shapes and field schemas, and dense and
   sparse <a href="../guide/residency/">residency</a>.</li>
@@ -2481,8 +2482,10 @@ equals 1.0.0's. The <a href="../upgrade-1.1/">1.1 upgrade guide</a> lists the be
 it corrected.</p>
 <p><code>v1.2.0</code> adds occupancy restoration from the ECS index and exact-key-only
 unit route caching. It improves joint-admission scaling and corrects
-four audit findings. The <a href="../upgrade-1.2/">1.2 upgrade guide</a> lists the
-application-visible changes.</p>
+four audit findings. <code>v1.2.1</code> speeds up archive checksums, grid expansion
+and local graph updates, and makes seeded tie breaking apply on open floors.
+The <a href="../upgrade-1.2/">1.2 upgrade guide</a> lists the application-visible
+changes of both.</p>
 <h2 id="open-after-10">Open after 1.0</h2>
 <p>This list and the <a href="#future-and-deferred-extensions">future and deferred extensions</a>
 below together cover the work that tracked records leave open after <code>v1.0.0</code>:
@@ -2577,6 +2580,10 @@ substrate; the application owns meaning, entities, and presentation.</p>
 guidance are under qualification. Stable promotion requires independent
 correctness, compatibility, package and downstream evidence. See the
 <a href="../architecture/navigation/">experimental contract</a>.</p>
+<p>The dense label index grows as the search discovers nodes. Reverse guidance
+iterates in discovery order. Use <code>guidance_at</code> for lookup and sort explicitly
+if you need key order. Forward grid traversal reuses the selected candidate.
+Reverse traversal preserves the forward edge's identity and cost.</p>
 
 
 
