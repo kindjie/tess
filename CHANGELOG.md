@@ -9,6 +9,56 @@ and their rationale are recorded separately in
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-27
+
+### Added
+
+- Added [Corridor right of way](https://tess.owx.dev/demo/corridor/), an
+  interactive comparison of joint movement and PIBT under three swap
+  policies, with an optional passing pocket.
+- Added self-checking C++ examples for parallel chunk edits and sparse
+  archive restore. The congestion pricing recipe now drains scoped replans
+  before movement and runs the tick that removes pricing from active routes.
+
+### Changed
+
+- Experimental `NavigationResult::guidance` changes type and iterates in
+  discovery order. Use `guidance_at` for lookup and sort explicitly for key
+  order. Index lookups now take expected constant time with a linear worst
+  case. Insertion takes expected amortized constant work. A single seed or
+  edge item can rehash all labels, and the final reverse pop initializes
+  the whole guidance index.
+
+### Fixed
+
+- Weighted path searches now use nonzero tie seeds on open unit-cost
+  floors and around single blockers. Seeded routes and node counts can
+  change. A blocked line can now require full search (about 13× the
+  previous instructions on a 256-tile line with one blocker). Zero
+  retains the canonical paths and counts.
+
+### Performance
+
+- Checksumming world archives folds eight bytes at a time. Saving or loading
+  a dense archive takes 87–91% fewer CPU cycles in the benchmarks. Archive
+  bytes and checksums are unchanged.
+- Orthogonal grid searches and field builds reuse the current chunk for
+  neighbors inside it. In the 512×512 benchmarks, unit-cost A\* through rooms
+  takes about 26% fewer cycles, weighted field builds 17% fewer and weighted
+  A\* 6% fewer. Routes, costs and node counts are unchanged.
+- Updating a region graph after an edit merges the rebuilt portals into the
+  retained ones instead of sorting them all. Updating one chunk of a
+  512×512 world takes 62% fewer cycles.
+- `resolve_local_moves` no longer keeps a second sorted list of claims, so
+  its cost is no longer quadratic in the number of requests.
+- Experimental navigation stores labels contiguously and grows the search
+  index as it discovers nodes. Short routes on large snapshots start with
+  room for at most 32 labels. Reverse guidance reserves space for the
+  reached labels at export.
+- Experimental navigation reuses forward grid candidates and skips redundant
+  clearance scans for steps without corner cells. Reverse queries retain the
+  original forward edge IDs and costs.
+
 ## [1.2.0] - 2026-12-11
 
 ### Added

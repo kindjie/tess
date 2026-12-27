@@ -10,6 +10,55 @@ entries from 2026-07-09 through 2026-07-10 are in
 older entries are in [`CHANGELOG-archive.md`](CHANGELOG-archive.md) and
 [`CHANGELOG-archive-2026-06.md`](CHANGELOG-archive-2026-06.md).
 
+## 2026-12-22 - Spread equal-cost weighted routes before heap search
+
+Dense orthogonal searches returned the first unit-cost axis order or
+parallel detour before consulting the seed. Sending every seeded query to
+the heap fixed open-floor variation but concentrated traffic in one lane
+on each arm of a bend and substantially increased replan work.
+
+Keep a bounded direct attempt for nonzero seeds. Rank absolute lane
+coordinates after mixing the seed with the axis. Using the current tile
+index could cancel consecutive agent seeds and redraw lanes on every
+replan. When both probes run clear, prefer one long run in a single lane
+to avoid drifting into the goal column early. Verify every orthogonal
+step for passability and unit cost to attain the Manhattan lower bound.
+
+On failure, let seeded A* resolve the route, including competing parallel
+detours. A single blocker on a 256-tile line raised the instruction count
+from about 25 thousand to 326 thousand per query. Accept that cost for
+seeded searches so both detour sides remain available. Leave zero-seed
+shortcuts and heap ordering unchanged.
+
+Consumers replaying seeded routes across versions may see different paths
+and node counts. Optimal costs and the public API are unchanged.
+
+## 2026-12-20 - Grow navigation indexes with the search
+
+Ordered trees allocated on every discovery and again during reverse export.
+Grid keys can be sparse and domain-qualified, so a direct array over the key
+range would require a new domain contract. The experimental query now stores
+entries in discovery order and indexes them by linear probing. Snapshot
+attachments use contiguous rows in input order. No new dependency is needed.
+
+For non-adversarial keys, the expected lookup cost falls from logarithmic
+to constant. The worst case becomes linear in occupied entries. Keeping
+indexes at most half full limits typical collisions. Reserving for the full
+node limit penalized small graphs. Using the snapshot size instead still
+penalized short searches on large graphs and grids. Start every query
+with at most 32 labels and double the reservation up to the limit. This
+avoids adding a size callback to the domain interface. Insertion takes
+expected amortized constant work, but one item can rebuild the label index.
+
+Reserve reverse guidance only at the transition to export. The final
+empty pop takes linear work and keeps the retained index proportional to
+the reached labels even when most of the snapshot is unreachable.
+
+The frontier keeps its cost and location tie break. Candidate order, work
+item counts and exactness are unchanged. Consumers relying on sorted
+iteration of the experimental guidance field must now sort explicitly.
+Use `guidance_at` for point queries.
+
 ## 2026-12-06 - Unit route cache gains a key-only mode as a staleness value
 
 - A same-goal suffix hit can return a different tile sequence of the same

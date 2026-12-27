@@ -36,6 +36,312 @@ entries from 2026-07-13 through 2026-07-31 are in
 entries from 2026-07-12 and earlier are in
 [`optimization-log-archive-2026-06-07.md`](optimization-log-archive-2026-06-07.md).
 
+## 2026-12-27 - Merge rebuilt portals into a region graph
+
+Accepted. After an edit, `update_region_graph` removed the portals of the
+rebuilt chunks, appended the new ones and stable-sorted the whole list. About
+two thirds of a single-chunk update went to that sort. The retained portals
+keep their order and the new ones are appended by ascending chunk, so both
+parts are already sorted and `std::inplace_merge` gives the same order. This
+relies on every new portal starting in the chunk being rebuilt; provider
+edges that do not are already dropped.
+
+`topology/region_graph_update_single_chunk_512x512` went from 6.89 to 3.53
+million instructions and from 2.68 to 1.03 million cycles per update,
+measured as in the archive CRC entry of the same date. `std::inplace_merge`
+may allocate a temporary buffer, as `std::stable_sort` did.
+
+Existing tests compare updated graphs with freshly built ones, including
+providers that emit edges for chunks they do not own.
+
+## 2026-12-27 - Local coordination claims use the congestion table
+
+Accepted. `resolve_local_moves` kept granted destinations in a sorted vector
+and inserted each new one in place, so its cost grew with the square of the
+request count. The sorted congestion table already holds one entry for every
+feasible destination, and a destination can be granted only once. Its
+`reserved` count therefore also answers whether the tile is claimed.
+
+| Benchmark | Instructions before | After | Cycles before | After |
+| --- | ---: | ---: | ---: | ---: |
+| `spatial/local_coordination_1000x4` | 4.26 M | 2.51 M | 1.30 M | 0.94 M |
+| `spatial/local_coordination_4000x4` | 35.47 M | 11.02 M | 10.52 M | 5.07 M |
+
+Measured as in the archive CRC entry of the same date. Filtering duplicate
+options is still quadratic in the options of one request. A randomized test
+compares decisions, demand and reservations with an exhaustive scan.
+
+## 2026-12-27 - Face steps reuse the origin's chunk
+
+Accepted. In the colony, congestion and tower demos nearly all the time was
+in weighted A\*, and 55–70% of that was the transition model. Each of the six
+face neighbors was resolved from its coordinate, although most lie in the
+same chunk as the origin.
+
+For orthogonal lattices with default steps, the model now resolves the origin
+once. A neighbor inside the chunk takes the origin's page and adds one axis
+stride to its local ID and tile key. Only a step across a chunk boundary
+resolves a coordinate and looks up a page. Neighbor order, probes,
+node counts and the calls into a movement class are the same as before.
+
+Ratios are after divided by before, measured as in the archive CRC entry of
+the same date.
+
+| Benchmark | Instructions | Cycles |
+| --- | ---: | ---: |
+| `path/astar_room_portals_512x512` | 0.800 | 0.744 |
+| `path/weighted_field_product_build_8_goal_open_512x512` | 0.805 | 0.835 |
+| `path/resolved_stair_provider_open_128x128x2` | 0.864 | 0.889 |
+| `path/weighted_astar_batch_100_mixed_512x512` | 0.899 | 0.938 |
+| `path/weighted_astar_room_portals_512x512` | 0.903 | 0.940 |
+| `path/weighted_astar_sparse_blockers_512x512` | 0.894 | 0.942 |
+| `path/weighted_field_product_replay_open_512x512` | 0.933 | 1.002 |
+
+One headless run of each demo, whole process, with all four changes of this
+date applied, went from 4,719 to 3,575 million cycles for the colony, 679 to
+604 for the tower and 105 to 103 for the traffic demo, which spends its time
+elsewhere.
+
+Two variants were rejected:
+
+- Leaving the inlining decision to the compiler. Clang outlined the emit
+  helper together with the caller's callback, and weighted field-product
+  replay retired 61–64% more instructions and took twice as long. Splitting
+  the helper into separate same-chunk and cross-chunk calls did the same.
+  The helper is therefore forced inline.
+- Testing for an already closed tile before reading its fields in weighted
+  A\*. It retired fewer instructions but took 14% more cycles on the
+  congestion maze, where that branch is poorly predicted.
+
+The tests compare every probe of every tile, forward and reverse, with a
+direct reading of the world for five chunk layouts and a partly resident
+sparse world.
+
+## 2026-12-27 - Sliced CRC-32 for world archives
+
+Accepted. A sampling profile of the dense save and load benchmarks put more
+than 95% of the time in the bit-at-a-time CRC-32 loop. The replacement folds
+eight bytes per step through eight 256-entry tables built at compile time
+(8 KiB of constants). Bytes are assembled with shifts, so the result does not
+depend on host byte order, and the tail uses the first table.
+
+Counts are per iteration from the process counters, differenced between two
+iteration counts to remove startup. All experiments dated 2026-12-27 used
+Apple Clang 21 with `-O3 -DNDEBUG` on an Apple M3 Max that was also running
+other work.
+
+| Benchmark | Instructions before | After | Cycles before | After |
+| --- | ---: | ---: | ---: | ---: |
+| `persistence/save_dense_512x512_2_fields` | 43.98 M | 15.26 M | 35.11 M | 3.30 M |
+| `persistence/load_dense_512x512_2_fields` | 37.46 M | 9.30 M | 35.56 M | 4.51 M |
+
+The old loop depended on each previous bit, so cycles fell further than
+instructions. Hardware CRC instructions were not tried: the x86 one uses a
+different polynomial, and a carry-less multiply path would need runtime
+dispatch.
+
+A test compares the result with the bitwise definition for every length up
+to 41 bytes past the checksum slot and from an odd address. Reading the
+wrong table for one byte position fails it and the golden-archive test.
+
+## 2026-12-22 - Seeded weighted routes on unit-cost floors
+
+Compared the original shortcuts, skipping both for seeded heap A*, an
+initial direct attempt keyed by endpoint index and the final version
+ranking absolute lane coordinates. Counts are median retired instructions
+per search over five warm batches of 1,024 queries (seeds 1 through 1,024),
+using a process counter on arm64 with Clang 21, `-O3 -DNDEBUG`, reserved
+scratch, 4×4 chunks and unit entry costs. The 256-tile blocked line used
+16 seeds per batch. Mean expansions were the same across versions. Direct
+hits report path nodes, so equal counts can hide heap work.
+
+| Map | Original | Heap only | Initial direct | Final | Expanded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open 16×16 | 1,622 | 28,797 | 3,065 | 3,310 | 31 |
+| Open 64×64 | 6,166 | 139,129 | 11,819 | 12,709 | 127 |
+| Open 256×256 | 24,214 | 623,205 | 46,608 | 50,059 | 511 |
+| Four-wide turn | 6,166 | 117,464 | 6,818 | 7,191 | 127 |
+| Reverse turn | 6,390 | 117,187 | 6,470 | 6,719 | 127 |
+| Two-gap barrier | 14,406 | 13,185 | 13,774 | 13,806 | 17 |
+| Single blocker | 1,017 | 8,428 | 8,903 | 8,916 | 10 |
+| Blocked line, 256 tiles | 24,813 | 314,704 | 325,295 | 326,466 | 258 |
+
+Squares run corner to corner. The turn keeps rows 0–3 and columns 60–63
+of the 64×64 square. The 8×8 barrier and blocker tests run from (0, 3)
+to (7, 3), with gaps at rows 1 and 5 in column 3 or just (3, 3) blocked.
+The long line runs from (0, 128) to (255, 128) with (128, 128) blocked.
+Seeded detours use the heap to vary the chosen side. The long line
+reaches 767 nodes versus 258 originally and costs about 13× as much.
+
+Rejected heap-only search. Eight queued weighted replans across the
+256×256 square took 5.01 million instructions including enqueue and route
+copy, against 214 thousand originally and 393 thousand with the initial
+direct attempt. On the turn the same comparison was 946, 55 and 61
+thousand. These batch figures predate the final lane selection.
+
+Both the original and heap-only versions put all seeds in a single lane
+at each arm's midpoint. Axis-only width probes could follow a side branch,
+putting up to 885 of 1,000 crossings in one lane on a separate four-wide
+branched corridor. Inward probes reduced the largest share to 265 in the
+initial direct attempt. On the simple turn, 1,024 seeds with one shared
+start and goal then split 248/263/244/269 at x=32 and 244/275/254/251
+at y=32 in either direction.
+
+### Ordered starts and repeated replans
+
+That shared start hid a failure. With 16×16 chunks, agent i starting at
+(i, 0) for i from 0 to 15 and a shared goal (63, 63), XOR of tile index
+and seed could cancel out. With base 4095, first crossings at x=30 went
+from 16/0/0/0 to 3/4/5/4 after mixing the seed with the axis and ranking
+absolute coordinates. A small group can still skew. Base 63 gave 0/9/3/4.
+
+For 1,024 walks from (0, 0) to (63, 63) with base `0x434f4c4f4e59`,
+replanned every K steps, the initial attempt put 999 in one row at K=8.
+Ranking coordinates alone preserved the first lane but still put 860 in
+one column. Trying the longer axis first on every replan caused 46 mean
+bends on open floor at K=1. Instead, when both probes reach the opposite
+endpoint, prefer one long run along the selected lane. The table records
+first crossings on the walked turn and mean bends on both maps.
+
+| K | Rows at x=50 | Columns at y=50 | Turn bends | Open bends |
+| --- | --- | --- | ---: | ---: |
+| Once | 255/259/258/252 | 241/255/242/286 | 2.47 | 1.96 |
+| 32 | 255/259/258/252 | 241/255/242/286 | 2.47 | 2.87 |
+| 16 | 255/259/258/252 | 241/255/242/286 | 2.47 | 3.36 |
+| 8 | 255/259/258/252 | 226/255/248/295 | 2.99 | 3.85 |
+| 4 | 255/259/258/252 | 207/259/254/304 | 3.18 | 4.33 |
+| 1 | 255/259/258/252 | 241/255/242/286 | 3.55 | 5.08 |
+
+The final selection adds about 7% to the initial 256×256 open search.
+Probing, ranking and verifying at most two direct attempts remain linear
+in Manhattan distance. Other geometries and heap fallback can still
+concentrate traffic. At entry cost two, all 256 test walks used one row.
+
+Doorways cost more than the initial attempt because more queries fall back
+to the heap. On a 64×64 map split by a wall at x=31 with one opening,
+instructions per seeded search were:
+
+| Opening and request | Initial direct | Final | Heap only |
+| --- | ---: | ---: | ---: |
+| 3 wide, (2, 2) to (61, 29) | 214,878 | 239,578 | 255,758 |
+| 3 wide, (2, 16) to (61, 20) | 81,088 | 102,016 | 153,580 |
+| 8 wide, (2, 2) to (61, 29) | 114,649 | 161,632 | 208,831 |
+| 8 wide, (2, 16) to (61, 20) | 18,503 | 27,634 | 95,711 |
+
+Final zero-seed searches retired 1,597, 6,045 and 23,709 instructions
+on the three squares, against 1,622, 6,166 and 24,214 originally.
+Zero-seed result and diagnostic counter digests matched the original on
+all three planes, 3D, sparse, hex, diagonal and special-transition cases.
+
+## 2026-12-21 - Reuse native grid candidates in navigation
+
+Accepted for experimental navigation. The forward cursor already gives the
+edge ID and selects a candidate with its cost multiplier. Only reverse
+lookups need to recover the forward ordinal from the other endpoint. A
+candidate with no corner cells needs no further geometric probe. Diagonals
+still use the transition model for sparse and blocked corner decisions.
+
+On 2c44e0b7, edge retrieval accounted for 1,523 of 4,091 forward street
+samples. Of these, 901 fell on candidate selection, forward identity lookup
+and clearance lookup. Removing just the default-step clearance scan gave
+65.82 million instructions per route. Reusing the forward ordinal and
+multiplier alone gave 66.94 million. Combining them gave 58.50 million.
+Unpacking tile keys directly gave 58.43 million, too close to justify
+changing world access. Skipping repeated domain degree calls for snapshots
+without connections gave 55.43 million but could suppress a custom domain
+exception. Both changes were left out.
+
+The table compares the baseline with the final candidate using the same
+layouts as the dense label experiment. Each value is the median of three
+process instruction estimates in millions per query, two passes of 32
+requests per sample. Each query used default limits on a prepared snapshot.
+Reverse queries export full guidance. The shared M3 Max ran Apple Clang 21
+with C++20 and `-O3 -DNDEBUG`. Counter calibration previously overcounted by
+up to 9.33%, so small changes including the reverse deltas are inconclusive.
+
+| Grid | Forward before | After | Reverse before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Street | 72.06 | 58.97 | 82.55 | 79.14 |
+| Gallery | 1.98 | 1.65 | 2.88 | 2.71 |
+| Open | 2.82 | 2.36 | 3.90 | 3.74 |
+
+Across seven batches of 20,000 default-limit queries, median instructions
+for the four-tile grid route fell from 136,222 to 111,475. The 17-node
+bidirectional chain and the same chain on a 65,536-node graph stayed within
+1% in both directions. All 256 forward and reverse grid requests including
+the disconnected control matched on results, work and settlement counts.
+
+The first street request in the optimized Apple silicon guard measured
+9.35–9.46× stable A* before and 7.49–7.62× after across eight process
+medians. A 10× ceiling leaves 31% above the highest new median. That margin
+precludes reliably detecting a return to the previous baseline.
+
+## 2026-12-20 - Dense navigation labels and connection rows
+
+Accepted for experimental navigation. Replace ordered label, guidance and
+snapshot trees with reserved linear-probing indexes and contiguous values.
+Keep connections in input order within forward and reverse rows. Check the
+identity directly for single-domain snapshots. Hashing even that single
+domain gave a 10.61× instruction ratio against stable grid A* on the first
+street request. The direct identity check brought it to 9.11× with
+snapshot-sized labels; the final growing labels measured about 9.3×. The
+ordered baseline measured 13.51×.
+
+The table gives approximate millions of instructions per request on an M3
+Max with Apple Clang 21, C++20, `-O3 -DNDEBUG`. Compare 713f6c67 with
+this change. Each cell is the median of three process-counter deltas over two
+passes of 32 requests. Each pass used the same prepared unit grid snapshot,
+a fresh query with default limits and a warmed stable A* scratch buffer.
+The host was busy. The macOS process instruction counter overcounted a
+calibration loop by up to 9.33%. Small differences are inconclusive.
+
+| Grid | Forward before | After | Reverse before | After | A* after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open | 3.52 | 2.81 | 5.37 | 3.86 | 0.0024 |
+| Gallery | 2.39 | 1.99 | 3.93 | 2.86 | 0.0052 |
+| Street | 104.20 | 72.07 | 130.70 | 83.31 | 7.97 |
+
+The 256×96 street forces a detour through five alternating gaps. Stable
+A* used about 7.98 million instructions before the change. The two small
+80×32 layouts allow direct and plane-gap shortcuts respectively, bypassing
+the stable frontier. Navigation still runs Dijkstra there. The open case
+remains over a thousand times as expensive by this measure. No shortcut
+was added. Forward routes never export reverse guidance.
+
+Reserving for the default 65,536 labels initialized a 1 MiB index even
+on a 17-node chain. Sizing the index to the snapshot fixed that case but
+still cost about 92,000 instructions for a 17-label forward search on a
+65,536-node graph. Starting with 32 labels and doubling up to the limit
+avoids both costs. On the street, doubling added about 2.2% to 3.5% to
+the snapshot-sized trial's 70.54 million instructions per route, and about
+11% to its CPU time in an interleaved same-session comparison. A 4× growth
+factor recovered most of that CPU in a scratch prototype but was not
+adopted or tested here.
+
+Both graph sizes below use the same reachable 17-node bidirectional chain.
+The open grid route spans four tiles. All use default limits. Each cell
+gives the median of nine runs per revision, each reporting the median of
+seven batches of 20,000 queries. CPU time combines process user and system
+time in microseconds per query (24 Mach ticks per µs on this host).
+Run-to-run variation limits the precision of small CPU differences.
+
+| Query | Instructions before | After | CPU µs before | After |
+| --- | ---: | ---: | ---: | ---: |
+| 17 nodes, forward | 29,760 | 24,323 | 2.47 | 2.16 |
+| 17 nodes, reverse | 32,864 | 25,096 | 2.81 | 2.05 |
+| 65,536 nodes, forward | 29,773 | 24,246 | 2.65 | 2.41 |
+| 65,536 nodes, reverse | 32,546 | 24,636 | 3.30 | 1.99 |
+| 256×96 grid, forward | 151,032 | 135,254 | 13.85 | 12.07 |
+
+The 17-label result retains a 512-byte index alongside 1,632 bytes of
+logical payload. In a directed chain, searches reaching 1, 9 and 32 labels
+allocated nothing after initialization. Reaching 513 labels took five
+growth items, each allocating two arrays. Reverse guidance allocated two
+more arrays at the final empty pop. The previous implementation made
+513 forward and 1,026 reverse allocations on that chain.
+The advisory `lab/navigation/grid_route_*` cases isolate one prepared
+256×96 route on open and staggered layouts. No benchmark ceilings changed.
+
 ## 2026-12-09 - Whole-suite check of the library changes since 1.1.0
 
 **Decision:** no change merged since 1.1.0 raises instructions per
