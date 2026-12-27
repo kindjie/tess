@@ -1,13 +1,14 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <memory>
 
 namespace tess::examples::web_corridor {
 
 inline constexpr int limit = 20;
 inline constexpr int pocket_tile = 8;
-enum class Policy { Forbid, PermitOnDeadlock, Permit };
+enum class Policy : std::uint8_t { Forbid, PermitOnDeadlock, Permit };
 
 struct Agent {
   int tile = 0;

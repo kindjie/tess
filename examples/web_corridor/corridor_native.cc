@@ -11,11 +11,11 @@ using demo::Policy;
 // One pair of tiles per tick from the first conflict (tick 4).
 // 8 is the pocket. A blocked pair repeats the last pair through tick 20.
 struct Case {
+  std::string_view trace;
+  int exchange_tick;
   bool pibt;
   bool pocket;
   Policy policy;
-  std::string_view trace;
-  int exchange_tick;
   bool blocked = false;
 };
 
@@ -23,19 +23,19 @@ constexpr auto kImmediate = "43 52 61 70";
 constexpr auto kDelayed = "34 34 34 34 43 52 61 70";
 constexpr auto kYield = "48 54 63 72 71 70";
 constexpr Case kCases[] = {
-    {false, false, Policy::Forbid, "34", 0, true},
-    {false, false, Policy::PermitOnDeadlock, kDelayed, 8},
-    {false, false, Policy::Permit, kImmediate, 4},
-    {false, true, Policy::Forbid, "34", 0, true},
-    {false, true, Policy::PermitOnDeadlock, kDelayed, 8},
-    {false, true, Policy::Permit, kImmediate, 4},
-    {true, false, Policy::Forbid, "45 56 67", 0, true},
-    {true, false, Policy::PermitOnDeadlock,
-     "45 56 67 67 67 67 67 76 75 74 73 72 71 70", 11},
-    {true, false, Policy::Permit, kImmediate, 4},
-    {true, true, Policy::Forbid, kYield, 0},
-    {true, true, Policy::PermitOnDeadlock, kYield, 0},
-    {true, true, Policy::Permit, kImmediate, 4},
+    {"34", 0, false, false, Policy::Forbid, true},
+    {kDelayed, 8, false, false, Policy::PermitOnDeadlock},
+    {kImmediate, 4, false, false, Policy::Permit},
+    {"34", 0, false, true, Policy::Forbid, true},
+    {kDelayed, 8, false, true, Policy::PermitOnDeadlock},
+    {kImmediate, 4, false, true, Policy::Permit},
+    {"45 56 67", 0, true, false, Policy::Forbid, true},
+    {"45 56 67 67 67 67 67 76 75 74 73 72 71 70", 11, true, false,
+     Policy::PermitOnDeadlock},
+    {kImmediate, 4, true, false, Policy::Permit},
+    {kYield, 0, true, true, Policy::Forbid},
+    {kYield, 0, true, true, Policy::PermitOnDeadlock},
+    {kImmediate, 4, true, true, Policy::Permit},
 };
 
 auto check(Case test) -> bool {
