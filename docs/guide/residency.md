@@ -127,6 +127,8 @@ const auto found = tess::astar_path<StreamWorld, PassableTag>(
 
 ## Learn and specify
 
+- Run [`sparse_save_restore.cc`](../examples.md#focused-c-recipes) to see
+  which chunks survive a save and which need the application backing store.
 - Teach: [getting-started §3](../getting-started.md), rung 3.
 - Specify: [storage note](../architecture/storage.md) (residency and
   eviction), [pathfinding note](../architecture/path.md) (sparse

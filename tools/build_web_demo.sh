@@ -6,12 +6,6 @@ output="${1:-$root/build/web-demo}"
 config="${TESS_WEB_DEMO_CONFIG:-$root/build/web-demo-config}"
 
 mkdir -p "$output"
-cp "$root/examples/web_pathfinder/site/index.html" "$output/"
-cp "$root/examples/web_pathfinder/site/style.css" "$output/"
-cp "$root/examples/web_pathfinder/site/app.js" "$output/"
-cp "$root/examples/web_pathfinder/site/favicon.svg" "$output/"
-cp "$root/docs/assets/tess-logo-dark.svg" "$output/logo.svg"
-
 cmake \
   -S "$root" \
   -B "$config" \
@@ -21,6 +15,43 @@ cmake \
   -DTESS_BUILD_DOCS=OFF \
   -DTESS_ENABLE_ENTT=OFF \
   -DTESS_ENABLE_FLECS=OFF
+
+# Build just this demo with: tools/build_web_demo.sh build/web-demo corridor
+corridor="$output/corridor"
+mkdir -p "$corridor"
+cp "$root/examples/web_corridor/site/index.html" "$corridor/"
+cp "$root/examples/web_corridor/site/style.css" "$corridor/"
+cp "$root/examples/web_corridor/site/app.js" "$corridor/"
+cp "$root/examples/web_pathfinder/site/favicon.svg" "$corridor/"
+cp "$root/docs/assets/tess-logo-dark.svg" "$corridor/logo.svg"
+
+# The adapter marks each exported entry point EMSCRIPTEN_KEEPALIVE.
+em++ \
+  -std=c++20 \
+  -O3 \
+  -DNDEBUG \
+  -I"$root/include" \
+  -I"$config/generated/include" \
+  "$root/examples/web_corridor/corridor_model.cc" \
+  "$root/examples/web_corridor/corridor_wasm.cc" \
+  --no-entry \
+  -sALLOW_MEMORY_GROWTH=1 \
+  -sENVIRONMENT=web \
+  -sFILESYSTEM=0 \
+  -sMODULARIZE=1 \
+  -sEXPORT_NAME=createTessCorridor \
+  -sEXPORTED_RUNTIME_METHODS='["cwrap"]' \
+  -o "$corridor/tess-corridor.js"
+
+if [[ "${2:-}" == corridor ]]; then
+  exit 0
+fi
+
+cp "$root/examples/web_pathfinder/site/index.html" "$output/"
+cp "$root/examples/web_pathfinder/site/style.css" "$output/"
+cp "$root/examples/web_pathfinder/site/app.js" "$output/"
+cp "$root/examples/web_pathfinder/site/favicon.svg" "$output/"
+cp "$root/docs/assets/tess-logo-dark.svg" "$output/logo.svg"
 
 exported_functions='["_main","_tess_demo_width","_tess_demo_height"'
 exported_functions+=',"_tess_demo_reset","_tess_demo_set_impassable"'

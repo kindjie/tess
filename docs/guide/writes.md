@@ -101,6 +101,8 @@ that the precheck sees the new wall.
 
 ## Learn and specify
 
+- Run [`parallel_edits.cc`](../examples.md#focused-c-recipes) to compare
+  the same chunk edits with serial and worker pool execution.
 - Teach: [getting-started §4](../getting-started.md), rung 4;
   `examples/queued_path.cc` is the smallest queued edit,
   `examples/colony_2d.cc` the schedule-integrated form.

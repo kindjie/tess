@@ -10,8 +10,10 @@
 #include <tess/experimental/path_agent_replan_selection.h>
 #include <tess/tess.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <span>
 #include <vector>
 
 namespace {
@@ -96,7 +98,7 @@ void reprice(World& world, std::span<const tess::PathAgentState> agents,
              static_cast<std::size_t>(x)];
   };
   for (const auto& agent : agents) {
-    if (!agent.has_goal) {
+    if (!tess::path_agent_goal_outstanding(agent)) {
       continue;
     }
     const auto ax = static_cast<int>(agent.position.x);
@@ -244,16 +246,53 @@ auto run_example() -> int {
   tess::PathRequestRuntime runtime;
   // Seed initial routes, then run the pricing loop for a stretch.
   tess::mark_pathing_dirty(tick_state);
+  tess::PathScratch scratch;
   std::size_t scoped_total = 0;
-  for (int tick = 0; tick < 128; ++tick) {
+  std::size_t detours = 0;
+  // Compare both routes under the *new* prices, excluding the current
+  // tile. Count a detour only if the surcharge reverses the terrain
+  // preference. This rules out a different tie break or a shorter route.
+  struct Cost {
+    int terrain = 0;
+    int priced = 0;
+  };
+  const auto remaining_cost = [&](std::size_t i) {
+    Cost cost;
+    const auto& route = tick_state.routes.routes[i];
+    for (auto j = agents[i].path_index + 1; j < route.size(); ++j) {
+      const auto terrain = world.field<TerrainTag>(route[j]);
+      cost.terrain += terrain;
+      cost.priced += terrain + world.field<SurchargeTag>(route[j]);
+    }
+    return cost;
+  };
+  std::vector<Cost> before(agents.size());
+  // Disarm while some journeys are still in progress.
+  for (int tick = 0; tick < 80; ++tick) {
     if (tick % 4 == 0) {
       reprice(world, agents, pricing);
-      scoped_total +=
+      const auto requested =
           scope_replans(agents, tick_state.routes, pricing, replan_queue);
+      for (std::size_t i = 0; i < agents.size(); ++i) {
+        before[i] = remaining_cost(i);
+      }
+      const auto replans =
+          tess::process_weighted_path_agent_replans<World, Traveler>(
+              world, agents, tick_state.routes, replan_queue, scratch,
+              {.max_requests = agents.size()});
+      CHECK(replan_queue.empty() && replans.found == requested,
+            "every scoped request produced a route before movement");
+      scoped_total += replans.completed;
+      for (std::size_t i = 0; i < agents.size(); ++i) {
+        const auto after = remaining_cost(i);
+        if (agents[i].has_goal && after.terrain > before[i].terrain &&
+            after.priced < before[i].priced) {
+          ++detours;
+        }
+      }
     }
-    // Terrain maximum (4 here) plus the surcharge cap (3). A single-cost
-    // recipe only had to cover the cap; separating the fields means the
-    // planner's ceiling must cover their sum.
+    // Keep the bounded buckets by covering maximum terrain (4 here)
+    // plus surcharge (3). Even unit terrain needs a ceiling of 4.
     const auto stats = tess::tick_weighted_path_agents<World, Traveler, 7>(
         tick_state, world, agents, runtime,
         tess::PathAgentTickOptions{.max_steps = 1});
@@ -267,6 +306,7 @@ auto run_example() -> int {
   }
   CHECK(arrived > 0, "some agents complete under pricing");
   CHECK(scoped_total > 0, "scoped replans actually fired");
+  CHECK(detours > 0, "a scoped replan took a cheaper priced detour");
   // Terrain survived pricing: the surcharge never touched it.
   CHECK(world.field<TerrainTag>(rough) == 4,
         "pricing leaves the caller's terrain alone");
@@ -290,7 +330,18 @@ auto run_example() -> int {
     world.field<TerrainTag>(sealed) = 1;
     world.field<SurchargeTag>(sealed) = 0;
   }
+  CHECK(std::ranges::any_of(world.chunks(),
+                            [](const auto& page) {
+                              return std::ranges::any_of(
+                                  page.template field_span<SurchargeTag>(),
+                                  [](auto price) { return price != 0; });
+                            }),
+        "disable while prices are still active");
   disarm(world, tick_state, pricing);
+  const auto disabled = tess::tick_weighted_path_agents<World, Traveler, 7>(
+      tick_state, world, agents, runtime, {.max_steps = 1});
+  CHECK(disabled.processed_paths && disabled.pathing.found > 0,
+        "disabling replans active agents against terrain alone");
   bool cleared = true;
   for (int y = 0; y < kHeight && cleared; ++y) {
     for (int x = 0; x < kWidth; ++x) {
@@ -303,9 +354,11 @@ auto run_example() -> int {
   CHECK(cleared, "disarm clears the surcharge everywhere");
   CHECK(world.field<TerrainTag>(rough) == 4,
         "disarm leaves the caller's terrain alone");
-  std::printf("congestion pricing example: %s (%d) scoped=%zu arrived=%d\n",
-              failures == 0 ? "OK" : "FAILURES", failures, scoped_total,
-              arrived);
+  std::printf(
+      "congestion pricing example: %s (%d) scoped=%zu detours=%zu "
+      "arrived=%d\n",
+      failures == 0 ? "OK" : "FAILURES", failures, scoped_total, detours,
+      arrived);
   return failures == 0 ? 0 : 1;
 }
 

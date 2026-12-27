@@ -492,6 +492,60 @@ def test_colony_article(
       raise RuntimeError(f"colony tutorial iframe diverged: {embedded}")
 
 
+def test_corridor(browser: str, base_url: str, timeout: float) -> None:
+  """Exercise the head-on conflict, the pocket and both exchange rules."""
+  url = f"{base_url.rstrip('/')}/corridor/?browser-test=1"
+  ready = "document.documentElement.dataset.tessCorridor === 'ready'"
+  with open_page(browser, url, 1366, 768, timeout) as page:
+    page.wait_for(ready)
+    page.evaluate("document.querySelector('#step').focus()")
+    for _ in range(4):
+      press_enter(page)
+    page.wait_for(
+      "document.documentElement.dataset.step === '4' && "
+      "document.querySelector('#summary').textContent.includes('Neither') && "
+      "document.querySelector('#a').textContent.includes('Wants tile 4') && "
+      "document.querySelector('#b').textContent.includes('Wants tile 3')"
+    )
+    page.evaluate(
+      "document.querySelector('#pocket').click();"
+      "document.querySelector('#movement').value = '1';"
+      "document.querySelector('#movement').dispatchEvent("
+      "new Event('change', {bubbles:true}));"
+      "for (let i=0; i<4; i++) document.querySelector('#step').click()"
+    )
+    page.wait_for("document.querySelector('#bay .token.b') !== null")
+    page.evaluate("document.querySelector('#run').click()")
+    page.wait_for(
+      "document.documentElement.dataset.step === '9' && "
+      "document.querySelector('#summary').textContent.includes('arrived')"
+    )
+    for policy, tick in (("1", 17), ("2", 7)):
+      page.evaluate(
+        "document.querySelector('#pocket').checked = false;"
+        f"document.querySelector('#policy').value = '{policy}';"
+        "document.querySelector('#reset').click();"
+        "for (let i=0; i<20; i++) document.querySelector('#step').click()"
+      )
+      page.wait_for(
+        f"document.documentElement.dataset.step === '{tick}' && "
+        "document.querySelector('#summary').textContent.includes('arrived')"
+      )
+
+  with open_page(browser, url, 390, 844, timeout) as page:
+    page.command(
+      "Emulation.setEmulatedMedia",
+      {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]},
+    )
+    page.wait_for(ready)
+    page.wait_for("document.querySelector('#run').hidden")
+    page.evaluate("document.querySelector('#step').click()")
+    page.wait_for(
+      "document.documentElement.dataset.step === '1' && "
+      "document.documentElement.scrollWidth <= innerWidth"
+    )
+
+
 def test_flow_steering(
   browser: str,
   base_url: str,
@@ -1234,6 +1288,7 @@ def main() -> int:
   test_colony_article(
     args.browser, args.base_url, args.docs_url, args.timeout
   )
+  test_corridor(args.browser, args.base_url, args.timeout)
   test_flow_steering(
     args.browser, args.base_url, args.docs_url, args.timeout
   )

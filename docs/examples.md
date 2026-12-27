@@ -68,6 +68,9 @@ The fractional coordinates never return to simulation state.
 - [Live strategy comparison](../demo/strategies/) — four call shapes over one
   obstacle course with C++-reported paths and reuse counters, without browser
   timing claims.
+- [Corridor right of way](../demo/corridor/) — step through a head-on
+  meeting with joint movement or PIBT. Change the swap policy or add a
+  passing pocket to see why finding a path can still leave an agent waiting.
 - [Flow field steering](../demo/flow-steering/) — independent agents descend
   one shared dense distance product using a documented direction order.
 - [Live colony](../demo/colony/) — up to 1,024 agents replanning around walls,
@@ -136,6 +139,11 @@ previews retain only the inexpensive live exponential averages.
 
 - [`quickstart.cc`][quickstart] — one world, one schema, and one A* query;
   this is the complete program shown on the [home page](index.md).
+- [`parallel_edits.cc`][parallel_edits] — compare planned phases, merged
+  dirty state and drained completions across serial and worker pool runs.
+- [`sparse_save_restore.cc`][sparse_save_restore] — inspect a resident-set
+  archive, reject an incompatible schema and load a missing bridge from a
+  separate backing store after restore.
 - [`queued_path.cc`][queued_path] — a small queued-edit plus A* pathfinding
   prototype.
 - [`pathfinding_strategies_model.cc`][pathfinding_strategies] — plain A*,
@@ -184,6 +192,8 @@ previews retain only the inexpensive live exponential averages.
   pawns (built when `TESS_ENABLE_FLECS` is on).
 - [`web_pathfinder`][web_pathfinder] — the source of the live demo above:
   a single-threaded WebAssembly build with a small JavaScript shell.
+- [`web_corridor`][web_corridor_src] — the shared movement model, native
+  replay checks and Wasm presentation for Corridor right of way.
 - [`web_flow_steering`][web_flow_steering_src] — a shared native model, narrow
   Wasm adapter, and DOM-controlled presentation for distance-label steering.
 - [`web_colony`][web_colony_src] — the colony model, native check, Wasm
@@ -199,6 +209,9 @@ previews retain only the inexpensive live exponential averages.
   bounded sparse residency, native invariants, a narrow Wasm adapter, and an
   accessible camera-following presentation.
 
+[parallel_edits]: https://github.com/kindjie/tess/blob/main/examples/parallel_edits.cc
+[sparse_save_restore]: https://github.com/kindjie/tess/blob/main/examples/sparse_save_restore.cc
+[web_corridor_src]: https://github.com/kindjie/tess/tree/main/examples/web_corridor
 [quickstart]: https://github.com/kindjie/tess/blob/main/examples/quickstart.cc
 [colony_2d]: https://github.com/kindjie/tess/blob/main/examples/colony_2d.cc
 [queued_path]: https://github.com/kindjie/tess/blob/main/examples/queued_path.cc

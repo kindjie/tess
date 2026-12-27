@@ -170,18 +170,24 @@ const auto nearest = tess::nearest_target<World, PassableTag>(
     [congestion pricing guide](congestion.md) records its evidence and
     the screened alternatives.
 
-    Exact searches optimize individual routes under the supplied movement
-    and cost rules. `ScopedFeasible` reuse and `PortalFirst` can return
-    legal routes above the current optimum. Joint movement prevents agents
-    from stacking. On sparse worlds, restore occupancy after eviction
+    Each route is planned without looking at other agents, so a legal path
+    does not mean the next step is free. Two movement tiers settle that when
+    agents move. Joint movement admits a tick's moves together and prevents
+    agents from stacking. On sparse worlds, restore occupancy after eviction
     under an agent (see [ECS](../architecture/ecs.md#sparse-residency)).
-    `SwapPolicy::Forbid` prevents a blocked pair from exchanging tiles.
-    `Permit` and `PermitOnDeadlock` relax this rule.
+    By default (`SwapPolicy::Forbid`) a mutually blocked pair stays blocked
+    rather than exchanging tiles. `Permit` and `PermitOnDeadlock` relax this.
 
-    The dense-only PIBT tier lets agents yield off their routes. This can
-    resolve a head-on when a legal yield exists. Match the ranking
-    oracle to movement passability. Progress depends on adaptive priorities
-    and suitable topology. Neither tier spreads agents across routes.
+    The dense-only PIBT tier also lets a blocked agent yield off its route,
+    which can resolve a head-on when a legal yield exists. Match its ranking
+    to movement passability. Progress depends on adaptive priorities and
+    suitable topology. Try [Corridor right of way](../../demo/corridor/) with
+    and without the passing pocket to see which moves each tier commits.
+    Neither tier spreads agents across routes.
+
+    Exact searches optimize individual routes under the supplied movement and
+    cost rules. `ScopedFeasible` reuse and `PortalFirst` can return legal
+    routes above the current optimum.
     At planning time, callers can price congested tiles or pass a nonzero
     `PathTieBreak` seed to `weighted_astar_path`. Different seeds can pick
     different optimal routes even on open unit-cost floor. Repeating a seed
