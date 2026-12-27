@@ -2670,20 +2670,20 @@ deltas.</p>
   version guards.</li>
 <li><code>MovementResult</code> returns the status plus the echoed <code>from</code>/<code>to</code>
   coordinates.</li>
-<li><code>is_transient_movement_failure(status)</code> classifies failures: blocked,
-  occupied, reserved, and stale statuses are transient (the world can
-  legitimately change under a routed agent; re-search and retry), while
-  invalid endpoints and non-adjacent steps indicate a caller bug and are
-  terminal.</li>
+<li><code>is_transient_movement_failure(status)</code> returns true for <code>ImpassableFrom</code>,
+  <code>ImpassableTo</code>, <code>Blocked</code>, <code>Occupied</code>, <code>Reserved</code>, <code>StaleContent</code> and
+  <code>StaleTopology</code>. Invalid endpoints and ordinary non-adjacent steps are
+  structural failures.</li>
 <li><code>MovementFailureCounts</code> aggregates failures into <code>invalid</code>, <code>impassable</code>,
   <code>blocked</code>, <code>occupied</code>, <code>reserved</code>, <code>stale_content</code>, and <code>stale_topology</code>
   buckets;
   <code>record_movement_failure(counts, status)</code> maps each non-<code>Moved</code> status
   into its bucket.</li>
-<li><code>movement_versions_match(world, intent)</code> checks only the optional version
-  guards (chunk content versions first, then topology versions) and returns <code>Moved</code>
-  when every set guard matches. It resolves both endpoints unchecked, so
-  callers must validate coordinates first.</li>
+<li><code>movement_versions_match(world, intent)</code> requires in-bounds endpoints.
+  Sparse worlds first return <code>StaleContent</code> for a non-resident endpoint. With
+  no guards, a dense world returns <code>Moved</code> without resolving the endpoints.
+  The function checks requested content versions before topology versions.
+  <code>Moved</code> here says nothing about legality or occupancy.</li>
 <li><code>validate_movement_intent&lt;World, ClassOrTag, OccupancyTag,
   ReservationTag&gt;(world, intent)</code> checks shape bounds and sparse residency,
   passability of both endpoints, resolved transition legality, destination
@@ -2717,11 +2717,10 @@ deltas.</p>
   provider contract does not require enumeration to be <code>noexcept</code>.</li>
 </ul>
 <h3 id="joint-movement">Joint Movement</h3>
-<p>The per-agent commit validates each destination against current occupancy, so
-a move into a tile being vacated in the same tick is unreachable by
-construction: chains ("everyone steps forward together"), rotations (a cycle
-of agents shifts one place), and swaps (the two-agent cycle) all fail
-<code>Occupied</code> under it. Joint movement decides one tick's moves as a set.</p>
+<p>Per-agent commits check occupancy when each step is attempted. A chain can
+advance if the leading agents move first. A closed cycle or swap cannot start
+while every destination is occupied. Joint movement decides the moves as a
+set.</p>
 <ul>
 <li><code>SwapPolicy</code> selects whether a mutually blocked pair may exchange tiles:
   <code>Forbid</code> (default; the standard multi-agent path finding constraint),
@@ -2749,8 +2748,9 @@ of agents shifts one place), and swaps (the two-agent cycle) all fail
   <code>docs/style.md</code> excludes from source-compatibility — the change is what the
   1.0 promise covers, not what a determined consumer can name.</li>
 <li><code>advance_path_agents_with_joint_movement&lt;World, ClassOrTag, OccupancyTag,
-  ReservationTag&gt;(world, agents, routes, scratch, options, max_steps,
-  dirty_mask)</code> validates every eligible agent's next route step exactly as
+  ReservationTag&gt;(world, agents, routes, scratch, options,
+  PathAgentAdvanceOptions{max_steps, movement_dirty_mask})</code> validates each
+  eligible agent's next route step exactly as
   <code>commit_movement_intent</code> does, claims free destinations in span order,
   wakes moves whose destinations are vacated in ascending span-sweep order,
   then admits the remaining wants-cycles by policy and applies the admitted
@@ -2769,18 +2769,13 @@ of agents shifts one place), and swaps (the two-agent cycle) all fail
   of the per-agent one and optionally reports the joint stats.</li>
 </ul>
 <h3 id="pibt-movement">PIBT Movement</h3>
-<p>The joint commit only admits moves along retained routes: an agent whose
-route is blocked never considers stepping aside, so a head-on in a dead-end
-corridor under <code>SwapPolicy::Forbid</code> wedges forever even when a side pocket
-would let one agent yield. The PIBT tier (priority inheritance with
-backtracking, after Okumura et al.) closes that gap: each agent ranks
-staying put plus every legal transition of its <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr>, the
-highest-priority agent decides first, an agent whose chosen tile is held by
-an undecided peer lends that peer its priority so the peer decides — and
-possibly yields off its route — immediately, and a peer that cannot place
-anywhere backtracks the chooser to its next candidate. It is an opt-in
-sibling of the joint advance, selected per population where contention
-justifies its cost, not a replacement.</p>
+<p>Joint movement follows retained routes. Under <code>SwapPolicy::Forbid</code>, two agents
+meeting head-on can stall even if a side pocket would let one yield. PIBT
+(priority inheritance with backtracking) allows detours. Each agent ranks
+staying put and its legal moves. The highest-priority agent decides first. If
+it chooses a tile held by an undecided peer, the peer inherits that priority
+and decides immediately. If the peer cannot yield, the first agent tries its
+next candidate.</p>
 <p>Agents outside an active goal lifecycle are immovable. One that has arrived
 (no goal) or ended at <code>Unreachable</code> is never asked to yield — not by the
 priority loop, the apply pass, or inheritance. Its tile is claimed so later
@@ -2789,31 +2784,28 @@ its next candidate, exactly as it would for a peer standing on impassable
 terrain. Without this, passing traffic would restart a terminal lifecycle
 as <code>Blocked</code>, and a second failure against one admitted goal would break
 the flow-accounting retention identity.</p>
-<p><strong>This is a throughput trade, and on some maps a visible one.</strong> A terminal
-agent is now a wall: a one-wide corridor that used to clear because a
-passing agent shoved an arrived agent aside stays blocked until the caller
-does something about it. That is deliberate — the shove corrupted a
-lifecycle the library documents as terminal — and it matches how an
-occupant outside the agent span is already treated. A caller that wants
-arrived agents to move again must give them a new goal, drop them from the
-span, or make their tile impassable to the <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr>, which is the
-<code>SettledTag</code> recipe the tier's own tests use.</p>
+<p>An arrived agent can block a one-tile corridor. To move it again, assign a new
+goal and keep its source tile passable. To remove the obstacle, drop the agent
+from the span and clear its occupancy. Clearing only the occupancy field is
+not enough, because every agent in the span blocks its tile. Omitting the
+agent while keeping its occupancy leaves an external obstacle. To make other
+agents route around it, use the settled-obstacle recipe below.</p>
 <ul>
-<li><code>PibtPriorities</code> is caller-owned adaptive priority state, index-paired
-  with the agent span exactly like <code>PathAgentRoutes</code>: <code>elapsed</code> increments
-  each tick an agent is unarrived and resets on arrival, and higher elapsed
-  decides earlier (span index breaks ties). <code>elapsed</code> and <code>reserve</code> are the
-  whole surface; the decision order and inheritance stack are rebuilt every
-  pass and are private. Adaptive priorities are load-
-  bearing: PIBT's reachability guarantee (every agent reaches its goal in
-  finite time on graphs whose adjacent vertices share a cycle of length
-  three or more) depends on them.</li>
+<li><code>PibtPriorities</code> pairs each agent with an <code>elapsed</code> counter by span index.
+  Each movement pass increments active counters up to <code>UINT32_MAX</code> and resets
+  counters for agents without goals or in <code>Unreachable</code>. Arrival resets
+  priority immediately. Higher counts decide first, with span order breaking
+  ties. Keep this state across ticks. PIBT's reachability guarantee, on graphs
+  whose adjacent vertices share a cycle of length three or more, depends on
+  adaptive priorities; without them agents can starve. It does not extend to
+  arbitrary rankings, immovable agents or changing terrain.</li>
 <li><code>advance_path_agents_with_pibt&lt;World, ClassOrTag, OccupancyTag,
   ReservationTag&gt;(world, agents, routes, priorities, scratch, rank,
-  options, dirty_mask)</code> decides one step per agent and applies the decided
-  configuration with the joint commit's semantics: sources clear before
-  destinations set, reservations clear on entry, and observer
-  callbacks (overload) fire only after the whole configuration is applied.
+  options, PathAgentAdvanceOptions{max_steps, movement_dirty_mask})</code> runs up
+  to <code>max_steps</code> passes, stopping when a pass moves nobody. Zero pauses
+  movement. Each pass decides at most one move per agent. As in joint
+  movement, sources clear before destinations are set, reservations clear on
+  entry and observers run after the whole configuration is applied.
   A move off the retained route clears <code>last_result</code> so a scoped pass can
   replan. Reaching the next retained waypoint restores <code>Found</code> and resumes
   following the route, including for overlays and other movement tiers.
@@ -2827,9 +2819,8 @@ span, or make their tile impassable to the <abbr title="A compile-time definitio
   is why it is public rather than a <code>detail</code> name they could not spell.</li>
 <li><strong>The ranking oracle is the caller's, and it MUST share the agent's
   movement-class passability.</strong> <code>rank(agent_index, coord)</code> returns lower
-  values for better tiles; a terrain-only oracle under a settled-aware
-  class rates standing beside an obstruction above any detour and parks the
-  agent there forever (proven in the tier's tests).
+  values for better tiles. With a settled-aware <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr>, a terrain-only
+  ranking can favor waiting beside an obstruction over taking a detour.
   <code>DistanceFieldProduct::distance_at</code> provides an exact per-tile oracle
   from <code>build_distance_field_product</code> over the same <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr>; rebuild
   the product when the class's inputs (for example a settled set) change.</li>
@@ -2858,21 +2849,19 @@ populations moving so fewer seals form. Below that contention regime the
 joint commit is sufficient and cheaper to drive (no ranking oracle to
 maintain).</p>
 <h4 id="the-settled-obstacle-recipe-is-a-consumer-contract">The Settled-Obstacle Recipe Is a Consumer Contract</h4>
-<p>Any consumer that turns idle agents into obstacles (the colony's settled
-marking) must follow all three steps, for every movement tier:</p>
+<p>When idle agents become obstacles, use the same procedure for every movement
+tier.</p>
 <ol>
-<li>Mark the obstacle field only when an agent's settled state <em>changes</em>
-   (arrived or terminally unreachable), not every tick.</li>
-<li>Announce the content change with <code>mark_content_changed</code>, so route caches
-   observe the version bump. Plain field writes bump nothing and stale routes
-   reproduce the pre-settled deadlocks wholesale. This is content-only: use
-   <code>mark_dirty</code> for dirty metadata, <code>mark_topology_dirty</code> for topology
-   freshness, and the schedule's notification protocol for OnDirty tasks.</li>
-<li>Plan and rank with a <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> that excludes the obstacle field
-   (settled-aware), never the terrain-only class.</li>
+<li>Update the obstacle field when an agent becomes settled (arrived or
+   terminally unreachable) or stops being settled.</li>
+<li>Announce each changed chunk with <code>mark_content_changed</code>. If topology
+   depends on the field, use <code>mark_topology_dirty</code> with a nonempty mask
+   instead and update the graph. Notify <code>OnDirty</code> subscribers separately.</li>
+<li>Plan and rank with a <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> that excludes settled obstacles.</li>
+<li>When passability changes, call <code>mark_pathing_dirty(state)</code> before the next
+   retained-route tick or invalidate and replan the affected routes. A content
+   version bump alone does not resubmit agents following retained routes.</li>
 </ol>
-<p>Omitting any step reproduces the original colony deadlock; omitting step 3
-in a PIBT ranking oracle parks agents permanently beside obstructions.</p>
 <p>The browser colony scopes settled obstacles to one synchronized leg. A cheap
 terrain-graph precheck rejects obvious wall seals. Otherwise an exact search
 with the settled-aware class tests current reachability; if that fails, an
@@ -2884,13 +2873,12 @@ opposite side. Wall edits on occupied tiles are rejected at admission,
 preserving <code>occupied =&gt; standable</code>.</p>
 <h3 id="render-deltas">Render Deltas</h3>
 <ul>
-<li><code>RenderTileDelta</code> records a changed tile coordinate, chunk key, local tile
-  id, matching dirty masks, and chunk <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>.</li>
+<li><code>RenderTileDelta</code> records an invalidated tile coordinate, chunk key, local
+  tile ID, matching dirty masks and chunk <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>.</li>
 <li><code>collect_render_tile_deltas(out, world, dirty_mask)</code> appends one delta per
-  dirty tile in each matching chunk dirty bound. On a dense world it scans every
-  chunk; on a sparse world it scans only the resident set (a non-resident chunk
-  holds no data and cannot be dirty, so this misses no delta and never reads a
-  non-resident slot or runs a full <code>chunk_count</code> scan).</li>
+  tile in each matching chunk's clipped dirty bounding box. This can include
+  unchanged tiles. Dense worlds scan every chunk and sparse worlds scan only
+  resident chunks.</li>
 <li><code>render_tile_deltas(world, dirty_mask)</code> returns an owning vector of render
   deltas for simple consumers.</li>
 <li><code>clear_render_delta_dirty(world, dirty_mask)</code> clears the render-relevant
@@ -2921,15 +2909,14 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
 <li><code>RenderVersion</code> is the monotonic frame-chain version. Collectors start
   at 1; value 0 is reserved for a consumer that has never applied a
   frame, so a fresh consumer can only start from a baseline.</li>
-<li><code>TileChunkDelta</code> is one chunk's record: its <code>dirty_mask</code>, the
-  chunk-clipped bounds, and either <code>tile_count</code> per-tile entries starting
-  at <code>first_tile</code> in <code>frame.tiles</code>, or <code>tile_count == 0</code> meaning
-  box-granular (repaint every tile in <code>bounds</code>). <code>content_version</code> is
-  debugging only -- clears do not bump it and sparse rematerialization resets
-  it.
-  Chunk records are the only entry point; consumers never iterate
-  <code>frame.tiles</code> directly.</li>
-<li><code>TileDelta</code> is one changed tile (coordinate, local tile id, dirty mask).</li>
+<li><code>TileChunkDelta</code> records a chunk's <code>dirty_mask</code> and clipped <code>bounds</code>. For
+  nonzero <code>tile_count</code>, read <code>frame.tiles().subspan(first_tile, tile_count)</code>.
+  Otherwise repaint the whole box. Iterate through chunk records because a
+  fallback to box granularity can leave unreferenced tile entries.
+  <code>content_version</code> is for debugging only. Clears leave it unchanged and
+  sparse rematerialization resets it.</li>
+<li><code>TileDelta</code> identifies one invalidated tile by coordinate, local tile ID and
+  dirty mask.</li>
 <li><code>EntityDeltaKind</code> / <code>EntityDelta</code> record entity motion and lifecycle:
   <code>Moved</code> (coalescible), and the barriers <code>Teleported</code>, <code>Spawned</code>,
   <code>Despawned</code>, <code>Parked</code>, <code>Placed</code>. <code>from == to</code> for spawns/places; parks
@@ -3018,10 +3005,10 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   and overlays collect after it; an intent squeezed between tick and
   collection leaves that agent's overlay one frame stale while entity deltas
   stay correct.</li>
-<li><code>collect_tile_deltas(collector, world, dirty_mask)</code> observes, records,
-  and clears (observed-generation-safe: a racing mark leaves the bits
-  set for a harmless duplicate next frame) every dirty chunk under the
-  mask; dense worlds scan chunk metadata, sparse worlds scan the
+<li><code>collect_tile_deltas(collector, world, dirty_mask)</code> observes, records and
+  clears matching dirt. Synchronize metadata access externally. An intervening
+  mark that advances the <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr> prevents the clear and leaves work
+  pending. Dense worlds scan chunk metadata and sparse worlds scan the
   resident set. Per chunk it emits per-tile records up to the threshold
   and a clipped box record otherwise, degrading to a box record when
   tile storage cannot hold a chunk. Sparse residency change records are
@@ -3095,11 +3082,12 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
 <li><code>process_unit_path_agents&lt;World, ClassOrTag&gt;(...)</code> and
   <code>process_weighted_path_agents&lt;World, Class, MaxCost&gt;(...)</code>
   run submit, runtime processing (cached unit or weighted batch), and result
-  application as one synchronous pass. Both take an optional trailing
-  <code>const RegionGraphT&lt;World::residency_type&gt;*</code> (default <code>nullptr</code>) that they
-  forward to the runtime's precheck gate; when supplied, goals the region graph
-  proves unreachable are resolved without A* and surfaced in
-  <code>PathAgentFrameStats::precheck_ruled_out</code>.</li>
+  application as one synchronous pass. Both take a cache policy, optional
+  region graph, submission scope (default <code>PathSubmitScope::All</code>), optional
+  retained-route storage and optional flow accountant. Provider overloads take
+  the provider after the route pointer. Graph prechecks can rule out
+  unreachable goals without A*. <code>PathAgentFrameStats::precheck_ruled_out</code>
+  counts them.</li>
 <li><code>PathAgentReplanQueue</code> is an opt-in, caller-owned FIFO for replans. Pending
   agent indices deduplicate, and <code>contains(index)</code> reports that pending set —
   membership begins at an accepted <code>request</code> and ends at the matching
@@ -3177,17 +3165,14 @@ frame through the lost-update-safe observe/clear-observed protocol.</p>
   goal before A*.</li>
 </ul>
 <h3 id="schedule">Schedule</h3>
-<p><code>include/tess/sim/schedule.h</code> is the schedule: ordered phases of
-type-erased tasks driven by cadences that are pure functions of the fixed
-<code>SimClock</code> tick counter and per-task pending dirty/event masks. The schedule
-never touches a world -- trigger bits are fed to it explicitly -- so the
-no-hidden-full-world-scans rule holds by
-construction. Type erasure is a function pointer plus a context pointer;
-world-typed work lives in task objects the caller owns and registers by
-reference. <code>ScheduleTaskFn</code> is the raw erased function-pointer form for callers
-that do not use the object-reference overload. <code>ScheduleNoThrowTaskFn</code>
-preserves an explicit <code>noexcept</code> contract through erasure; the object overload
-selects it automatically for a statically no-throw task.</p>
+<p><code>Schedule</code> in <code>include/tess/sim/schedule.h</code> dispatches tasks in phase order.
+Dispatch depends on the clock, cadence, pending dirty or event bits, explicit
+requests and background work. The schedule receives triggers explicitly and
+never scans a world. Type erasure uses a function pointer and a context
+pointer. The caller registers task objects by reference or supplies a
+<code>ScheduleTaskFn</code> directly. <code>ScheduleNoThrowTaskFn</code> preserves an explicit
+<code>noexcept</code> contract through erasure. The object overload selects it
+automatically for a statically no-throw task.</p>
 <pre class="mermaid"><code>flowchart TB
   accTitle: Fixed schedule phase order
   accDescr: Every simulation tick traverses the complete phase list in declaration order and tasks retain registration order within a phase.
@@ -3197,14 +3182,17 @@ selects it automatically for a statically no-throw task.</p>
   Derived["Topology → Fields → Background"]
   Output["RenderDelta → Diagnostics"]
   Early --&gt; Agent --&gt; Derived --&gt; Output</code></pre>
-<p>Dirty and event results are merged immediately into every matching subscriber.</p>
+<p>Dirty and event results immediately update subscribers. An enabled matching
+task can run this tick if its dispatch position is still ahead, even within
+the same phase. Otherwise the trigger remains pending until an enabled
+dispatch.</p>
 <pre class="mermaid"><code>flowchart TB
   accTitle: Same-tick and next-tick dirty propagation
-  accDescr: A later matching task consumes dirty bits in the current tick, while an already-run task consumes them on the next tick.
+  accDescr: An enabled subscriber can run later in the same tick, including in the same phase. Otherwise the trigger remains pending.
 
-  Produced["Task returns dirty_mask"] --&gt; Remaining{"Target phase&lt;br/&gt;still ahead?"}
-  Remaining --&gt;|Yes| SameTick["Run later OnDirty task&lt;br/&gt;this tick"]
-  Remaining --&gt;|No| NextTick["Run matching task&lt;br/&gt;next tick"]</code></pre>
+  Produced["Task returns dirty_mask"] --&gt; Remaining{"Target task still ahead&lt;br/&gt;in dispatch order?"}
+  Remaining --&gt;|Yes| SameTick["Run matching task this tick&lt;br/&gt;if enabled"]
+  Remaining --&gt;|No| NextTick["Wait for next enabled dispatch"]</code></pre>
 <ul>
 <li><code>SimPhase</code> is the fixed phase list, executed in declaration order each
   tick; tasks run in registration order within a phase. <code>SimClock</code> (hoisted
@@ -3213,33 +3201,29 @@ selects it automatically for a statically no-throw task.</p>
 <li><code>Cadence</code> selects <code>every_tick()</code>, <code>every_ticks(n)</code> (exact: the countdown
   advances once per <code>run_tick</code>, even while the task is disabled, so
   re-enabling never shifts the lockstep phase; a due-while-disabled tick is
-  counted as skipped), <code>on_dirty(mask)</code> (fires iff bits of the task's OWN
-  mask are pending; firing consumes only those bits, so producers'
-  same-tick marks re-arm it for the next tick), <code>on_event(mask)</code> with the same
-  phase-aware coalescing rules, <code>background(budget)</code>, and <code>manual()</code>.</li>
+  counted as skipped), <code>on_dirty(mask)</code> and <code>on_event(mask)</code> (consume matching
+  pending bits), <code>background(budget)</code> and <code>manual()</code>.</li>
 <li><code>CadenceKind</code> is the stored discriminator for those six cadence forms.
   <code>ScheduleTaskDesc</code> combines a name, a phase, and a cadence -- the name is
-  required and must have static storage, the same rule diagnostics trace
-  labels follow, because the schedule stores the view rather than the
-  characters; <code>ScheduleTaskContext</code>
-  supplies the current clock, consumed dirty/event masks, and background
-  budget to <code>ScheduleTaskFn</code>; <code>ScheduleTaskResult</code> returns produced dirty/event
-  masks, completed items, and backlog state;
-  and <code>ScheduleTaskStats</code> exposes cumulative run, skip, and item counts.</li>
+  required and must have static storage because the schedule stores a view.
+  <code>ScheduleTaskContext</code> supplies the current clock, consumed masks and
+  background budget to <code>ScheduleTaskFn</code>. <code>ScheduleTaskResult</code> returns produced
+  masks, completed items and backlog state. <code>ScheduleTaskStats</code> exposes
+  cumulative run, skip and item counts.</li>
 <li><code>BackgroundBudget</code> is deliberately items-only: a due background task is
   offered <code>max_items</code> units per run and reports <code>items_done</code> plus
   <code>more_work</code> to continue next tick. A wall-clock valve would make tick
   outcomes nondeterministic; it returns with its first real consumer.</li>
-<li><code>Schedule::add_task(desc, task)</code> registers a caller-owned task object
-  (or a raw fn-pointer + context); <code>seal()</code> freezes registration;
-  <code>request_run(id)</code> arms any task for the next tick (the Manual trigger and
-  the Background initial trigger); <code>notify_dirty(mask)</code> merges external
-  dirty bits (frame-owner thread only; never from an op callback --
-  worker-side dirty flows exclusively through the task-result mask);
-  <code>notify_events(mask)</code> coalesces event wakeups; and <code>publish_event</code> stores an
-  exact payload before notifying its mask;
-  <code>run_tick(clock)</code> advances the clock and dispatches, returning
-  <code>ScheduleTickStats</code>; <code>task_stats(id)</code> reports per-task counters.</li>
+<li><code>Schedule::add_task(desc, task)</code> registers a caller-owned task object (or a
+  raw fn-pointer + context); <code>seal()</code> freezes registration; <code>request_run(id)</code>
+  makes any task due at its next enabled dispatch, even with no matching dirty
+  or event bits. It is the only trigger for a Manual task and the first trigger
+  for a Background task. <code>notify_dirty(mask)</code> merges external dirty bits
+  (frame-owner thread only; never from an op callback -- worker-side dirty
+  flows exclusively through the task-result mask); <code>notify_events(mask)</code>
+  coalesces event wakeups; and <code>publish_event</code> stores an exact payload before
+  notifying its mask; <code>run_tick(clock)</code> advances the clock and dispatches,
+  returning <code>ScheduleTickStats</code>; <code>task_stats(id)</code> reports per-task counters.</li>
 <li>Lifecycle misuse that otherwise looks like an idle task fails fast in every
   build: registration or capacity reservation after <code>seal()</code>, null callbacks,
   invalid phase or cadence values, unknown task ids, running before <code>seal()</code>,
@@ -3251,9 +3235,6 @@ selects it automatically for a statically no-throw task.</p>
   executed task. When allocation counters are active, those duration records
   also attribute inclusive allocation/free byte deltas. All instrumentation
   compiles out when diagnostics are disabled.</li>
-<li>A task result's <code>dirty_mask</code> merges into every task's pending mask
-  immediately: later-phase OnDirty tasks fire in the SAME tick,
-  earlier-phase tasks the next tick.</li>
 <li>If a task callback throws, <code>run_tick</code> propagates the exception after restoring
   the dirty bits, event bits, and explicit run request consumed for that
   invocation. Triggers raised during the failed callback are merged with the
@@ -3295,38 +3276,28 @@ selects it automatically for a statically no-throw task.</p>
   for subsequent frames and propagates the exception.</li>
 </ul>
 <h3 id="auto-exec">Auto-Exec</h3>
-<p><code>include/tess/sim/auto_exec.h</code> closes the auto-exec gap: <code>AutoExecTask
-&lt;World, Policy, Ack, ChunkFn&gt;</code> is one schedule task running the whole
-queued-ops pipeline -- plan, parallel phase planning, execution (serial or
-worker pool, chosen per phase by an operation-count threshold), per-phase
-dirty apply, and ack drain -- over a caller-owned <code>OperationBatch</code> queue. Both the
-queue and the task's result channel are cleared together at the end of every
-successful run (the paired-clear discipline), and the run's <code>dirty_mask</code> union
-feeds the schedule so OnDirty tasks in later phases fire the same tick. The
-worker pool is the production parallel backend (see the
-<a href="../queued-operations/">queued-operations note</a>); the scoped-thread executor
-is the address-stable per-dispatch alternative. A
-planning or kernel exception preserves the caller-owned queue for inspection
-or replacement while the exception path clears transient result slots, so old
-completions cannot leak into a later run. Earlier writes may already have
-executed, so blindly retrying that queue is unsafe; chunk callbacks should not
-throw.</p>
+<p><code>AutoExecTask&lt;World, Policy, Ack, ChunkFn&gt;</code> runs a caller-owned
+<code>OperationBatch</code> as a schedule task. It checks policy uniformity before
+planning, records rejections and executes the accepted plan. Each phase runs
+serially or on the worker pool according to its operation count. On completion
+the task clears the queue, drains result hooks in handle order and clears the
+result channel. The combined dirty mask wakes schedule subscribers. See
+<a href="../queued-operations/">queued operations</a> for executor contracts.</p>
+<p>A planning or kernel exception preserves the queue for inspection and clears
+transient result slots. Check for partial writes before retrying.
+<code>AutoExecTask</code> merges deferred dirty records after each phase, including
+started callbacks on the exception path. The next completed run reports any
+outstanding dirty mask.</p>
 <ul>
-<li>Policy uniformity is PRE-VALIDATED (<code>AutoExecStatus::PolicyMismatch</code>
-  executes nothing; asserted in debug), which makes runtime aborts
-  unreachable -- serial and pool execution therefore can never diverge on
-  partially-applied plans, and the serial == pool golden compares whole
-  worlds, chunk metadata, and drained ack sequences byte-for-byte.</li>
-<li>Dirty records are merged after EACH phase: the partitioned scratch is
-  re-prepared per phase, so a single post-loop merge would silently drop
-  every phase's dirty but the last (pinned by a write-then-read
-  phase-split test).</li>
+<li>A policy mismatch executes nothing and drops the whole queue. It triggers an
+  assertion when enabled. Otherwise <code>last_run().status</code> is
+  <code>AutoExecStatus::PolicyMismatch</code>.</li>
 <li><code>Policy</code> must be ReadOnly or UniquePerChunk (the parallel phase planner's
   set) and the world dense (<code>merge_planned_dirty</code> is AlwaysResident-only).</li>
-<li>Planning reuses a task-owned <code>ExecutionReport</code>, and the result channel and
-  phase scratch retain capacity. After callers reserve or warm those buffers,
-  the synchronous planning/execution path is allocation-free for payload types
-  whose default construction and assignment are allocation-free.</li>
+<li>Planning reuses a task-owned <code>ExecutionReport</code>. <code>reserve_operations</code>
+  provisions the result channel and execution scratch. Each nonempty plan
+  still allocates a phase vector and larger plans may allocate a temporary
+  chunk index.</li>
 <li>Result hooks have a <code>noexcept</code> function-pointer contract. The queue is
   cleared before draining, so follow-up operations enqueued by a hook survive
   for the next run.</li>
@@ -3365,11 +3336,12 @@ throw.</p>
   OccupancyTag, ReservationTag, Policy&gt;(...)</code> combines the weighted batch
   tick with movement commits and the movement dirty mask.</li>
 </ul>
-<p>All four scheduler variants share one internal tick sequence
-(<code>detail::tick_scheduler_core</code>); they differ only in the path-agent tick
-they run. When queued operations fail planning, the tick reports
-<code>planned_ops</code> without <code>executed_ops</code>, leaves the world untouched, and still
-ticks path agents.</p>
+<p>All four scheduler variants skip queued callbacks if planning fails. The tick
+then reports <code>planned_ops</code> true and <code>executed_ops</code> false. They
+still tick path agents and collect render deltas, so movement or dirty-bit
+clearing can change the world. Execution failure after successful planning can
+leave earlier writes applied. The scheduler checks the executed chunk count
+when deciding whether to invalidate paths.</p>
 <h3 id="fixed-step-time">Fixed-Step Time</h3>
 <ul>
 <li><code>SimSpeed</code> is <code>Paused</code>, <code>Speed1x</code>, <code>Speed2x</code>, or <code>Speed4x</code>;
@@ -3478,11 +3450,11 @@ auto-exec phase uses the worker pool. It does not own arbitrary queued
 kernels, nondeterministic completion threads, local avoidance, multi-agent
 collision resolution, permission layers, general doors, or region-selective
 cache invalidation.</p>
-<p>Movement validation currently uses a boolean-like passability field plus
-boolean-like occupancy and reservation fields. Weighted terrain remains part of
-path selection, not movement commit validation. Games with doors, factions,
-construction phases, vehicles, or multi-tile entities should layer those rules
-around this narrow helper until the movement vocabulary is expanded.</p>
+<p>Movement validation checks both endpoint predicates, destination entry-cost
+eligibility, transition legality, occupancy and reservation. Weighted commits
+reject zero-cost destinations. Combined unit ticks substitute
+<code>movement::UnitCost</code> while retaining the predicate and step policy. Commit
+neither charges movement costs nor checks route optimality.</p>
 
 
 

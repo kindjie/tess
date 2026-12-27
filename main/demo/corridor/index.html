@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111827">
+    <title>Corridor right of way · tess</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="style.css">
+  <link rel="canonical" href="https://tess.owx.dev/main/demo/corridor/">
+<meta name="description" content="Corridor right of way in tess. Step through a head-on encounter with joint movement or PIBT, swap policies and a passing pocket.">
+<meta property="og:title" content="Corridor right of way · tess">
+<meta property="og:url" content="https://tess.owx.dev/main/demo/corridor/">
+<meta property="og:image" content="https://tess.owx.dev/assets/tess-social-preview.png">
+</head>
+  <body>
+    <main>
+      <header>
+        <img src="logo.svg" alt="tess" width="112" height="39">
+        <div>
+          <h1>Corridor right of way</h1>
+          <p>Two paths, one narrow passage. Who can move next?</p>
+        </div>
+      </header>
+
+      <fieldset id="controls" disabled>
+        <legend>Encounter settings</legend>
+        <label>Movement
+          <select id="movement">
+            <option value="0">Joint movement</option>
+            <option value="1">PIBT</option>
+          </select>
+        </label>
+        <label>Swap policy
+          <select id="policy">
+            <option value="0">Forbid</option>
+            <option value="1">PermitOnDeadlock</option>
+            <option value="2">Permit</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="pocket"> Passing pocket</label>
+      </fieldset>
+      <p>Changing a setting restarts the encounter.</p>
+
+      <section class="panel" aria-label="Corridor simulation">
+        <div class="transport">
+          <button id="step" disabled>Step</button>
+          <button id="run" disabled>Run</button>
+          <button id="reset" disabled>Reset</button>
+          <strong id="tick">Tick 0</strong>
+        </div>
+        <div id="world" aria-hidden="true">
+          <span class="goal b">B goal</span>
+          <span class="goal a">A goal</span>
+        </div>
+        <div class="legend">
+          <span class="a">● A</span>
+          <span class="b">◆ B</span>
+          <span>Dashed outline = wanted tile</span>
+        </div>
+        <p id="summary">Loading the WebAssembly model…</p>
+        <div class="agents">
+          <p id="a" class="a"></p>
+          <p id="b" class="b"></p>
+        </div>
+        <p id="announcement" class="visually-hidden"
+          aria-live="polite" aria-atomic="true"></p>
+      </section>
+
+      <h2>Try the meeting on tick 4</h2>
+      <p>Each outline marks the next tile on a terrain-only path. With
+        <b>Forbid</b>, joint movement leaves both agents waiting through
+        tick 20, even with the pocket. Keep the pocket and try
+        <b>PIBT</b> (priority inheritance with backtracking). B steps
+        aside and both arrive on tick 9.</p>
+      <p><b>Permit</b> allows an immediate exchange here.
+        <b>PermitOnDeadlock</b> requires four blocked retries from each
+        agent. Watch what happens when B can retreat instead.</p>
+    </main>
+    <script src="tess-corridor.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -2422,11 +2422,10 @@ headers) and is exported by
 <li><code>Shape&lt;Size, Chunk, Lattice&gt;</code> is the compile-time world description;
   <code>Lattice</code> defaults to <code>lattice::Orthogonal</code>, preserving existing
   two-argument declarations. <code>lattice::HexAxial</code> selects an axial hex shape
-  and requires both world and chunk z extents to equal one. Lattice types
-  carry explicit persistent <code>Identity</code> and version constants for persistent
-  metadata and derived-product stamps. The <code>LatticeType</code> concept checks that
-  public lattice contract; built-ins are <code>lattice::Orthogonal</code> and
-  <code>lattice::HexAxial</code>.</li>
+  and requires both world and chunk z extents to equal one. <code>LatticeType</code>
+  checks that <code>identity</code> and <code>version</code> convert to <code>Identity</code> and
+  <code>std::uint32_t</code>. Shape instantiation also requires
+  <code>Lattice::valid_shape&lt;Size, Chunk&gt;</code> to be well-formed and true.</li>
 <li>A shape rejects invalid geometry with <code>static_assert</code>: all extents must be
   nonzero, chunk
   dimensions must be powers of two, and world size must be a multiple of
@@ -2448,9 +2447,9 @@ headers) and is exported by
   through default member initializers (zero, except <code>Extent3::z = 1</code>), so
   a brace-initialized <code>Coord3{}</code> or <code>TileKey&lt;Shape&gt;{}</code> never carries
   indeterminate field values.</li>
-<li><code>TESS_ENABLE_ASSERTS</code> reports whether contract assertions are active;
-  <code>TESS_ASSERT(expr)</code> and <code>TESS_ASSERT_MSG(expr, message)</code> terminate on a
-  failed contract in those builds and compile out under <code>NDEBUG</code>.</li>
+<li><code>TESS_ENABLE_ASSERTS</code> controls <code>TESS_ASSERT</code> and <code>TESS_ASSERT_MSG</code>. Unless
+  explicitly set, it defaults to zero with <code>NDEBUG</code> and one otherwise. Enabled
+  assertions abort on failure. Disabled assertions compile out.</li>
 </ul>
 <h2 id="human-readable-output">Human-Readable Output</h2>
 <p>The optional <code>tess/io.h</code> header provides stream insertion for <code>Coord2</code>,
@@ -2464,12 +2463,10 @@ persistence format.</p>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>chunk_key     = cx + cy * chunk_count_x + cz * chunk_count_x * chunk_count_y
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>tile_key      = (chunk_key &lt;&lt; local_bits) | local_tile_id
 </code></pre></div>
-<p><code>ShapeTraits</code> computes tile and chunk counts in <code>UInt128</code>
-(<code>precise_chunk_count</code>, <code>precise_local_tile_count</code>) so the intermediate
-products cannot overflow before validation, then enforces the 64-bit
-boundaries with <code>static_assert</code>: the chunk count and local tile count must
-each fit <code>std::uint64_t</code>, <code>chunk_bits</code> must be at most 64 (<code>ChunkKey</code> is a
-<code>std::uint64_t</code>), and <code>tile_key_bits</code> must be at most 128.</p>
+<p><code>ShapeTraits</code> computes intermediate products in wrapping <code>UInt128</code> arithmetic.
+Separate division checks ensure the chunk count and local tile count each fit
+in <code>std::uint64_t</code> even if a product would wrap. Every world axis must fit in
+<code>std::int64_t</code>. Chunk keys use at most 64 bits and tile keys at most 128.</p>
 <p><code>UInt128</code> is a portable 128-bit unsigned integer used
 unconditionally on every compiler, so Clang and GCC CI exercise exactly the
 code MSVC compiles (MSVC has no unsigned <code>__int128</code>). It provides only the
@@ -2481,8 +2478,8 @@ storage width (which would be UB):</p>
 <ul>
 <li>Single-chunk shapes have <code>chunk_bits == 0</code>; the tile key is the local id
   alone, and <code>chunk_key(TileKey)</code> returns <code>ChunkKey{0}</code> without shifting.</li>
-<li>Shapes with <code>local_bits == 64</code> select a full-width mask directly in
-  <code>local_tile_id(TileKey)</code> instead of computing <code>(1 &lt;&lt; 64) - 1</code>.</li>
+<li>The full-width mask in <code>local_tile_id(TileKey)</code> is defensive. Power-of-two
+  chunk dimensions and the local count limit allow at most 63 local bits.</li>
 </ul>
 <h2 id="behavior">Behavior</h2>
 <p><code>contains(Box3, Coord3)</code> and the shape-level <code>contains&lt;Shape&gt;(coord)</code>
@@ -2503,9 +2500,6 @@ policy for unchecked fast-path APIs:</p>
   check that the chunk is resident in every build and stop the process when
   it is not, because the alternative is indexing storage with no slot (see
   the <a href="../storage/#sparse-resident-world">storage note</a>).</li>
-<li>Asserts are enabled when <code>TESS_ENABLE_ASSERTS</code> is defined nonzero, and
-  default to on exactly when <code>NDEBUG</code> is absent, so release and bench
-  builds pay zero cost.</li>
 <li>A failed assert aborts; it never throws, so <code>noexcept</code> functions stay
   <code>noexcept</code>.</li>
 </ul>

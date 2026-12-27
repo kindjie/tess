@@ -2449,9 +2449,11 @@ destinations and breaks equal preferences lexicographically by coordinate.
 report <code>LocalMoveDecisionStatus::Reserved</code> or
 <code>LocalMoveDecisionStatus::Wait</code>. <code>resolve_local_moves</code> returns a
 <code>LocalCoordinationResult</code> whose <code>LocalCoordinationStatus</code> distinguishes
-complete, partial, and invalid inputs. A reserved decision is permission for
-the caller to form and validate its normal <code>MovementIntent</code>; it does not
-mutate a world or bypass commit-time validation.</p>
+complete, partial and invalid inputs. Duplicate agent IDs, overlapping option
+slices or slices outside the option array return
+<code>LocalCoordinationStatus::InvalidInput</code>. A reservation lets the caller form
+and validate a <code>MovementIntent</code>. It does not mutate the world or bypass commit
+validation.</p>
 <p>The same pass emits coordinate-sorted <code>LocalCongestion</code> summaries. <code>demand</code>
 counts distinct requests with a feasible option for that coordinate and
 <code>reserved</code> counts accepted claims. Callers may publish those counts into a
@@ -2472,10 +2474,10 @@ terrain and price in two fields and composes them in the movement
 class — <code>OverlayCost&lt;FieldCost&lt;TerrainTag&gt;, FieldCost&lt;SurchargeTag&gt;&gt;</code> —
 writing only the surcharge field, then publishing the changed chunks
 with <code>mark_content_changed</code>; weighted planners using that class read
-the updated prices. Where zero terrain means impassable, say so in the
-passability term as well (<code>AllOf&lt;Field&lt;PassableTag&gt;,
-NotZero&lt;TerrainTag&gt;&gt;</code>): <code>OverlayCost</code> absorbs a zero base, but region
-labelling and the minimum-step APIs consult the predicate alone.</p>
+the updated prices. Include terrain eligibility in the passability term
+because region labels and minimum-step APIs use only the predicate. For
+nonnegative terrain use <code>AllOf&lt;Field&lt;PassableTag&gt;, NotZero&lt;TerrainTag&gt;&gt;</code>. If
+terrain can be negative, require a positive base cost instead.</p>
 <p>Pricing into the terrain field itself is a shortcut valid only on
 uniformly unit terrain; on any other map it destroys terrain when
 pricing turns on and cannot restore it when pricing turns off. The
@@ -2489,24 +2491,26 @@ terrain — not the field layout, which no experiment varied.</p>
 ticks. Across seven scenarios, all 64 supported populations, and two
 platforms, <abbr title="The five-way per-agent outcome a settle assigns: arrived, goal-occupied, sealed, wedged, or censored.">terminal classification</abbr> was retained or improved in every
 cell. Six of the seven geometries improved, with per-scenario
-<abbr title="A movement-tier run to a no-progress fixpoint, classified after termination.">settle</abbr>-tick ratios from 0.20 to 0.90, and the unpriced baseline failed
+<abbr title="A movement-tier run until arrival, the configured no-progress window, or the tick cap, classified after termination.">settle</abbr>-tick ratios from 0.20 to 0.90, and the unpriced baseline failed
 to complete 41 tip cells within the 5,000-tick cap while pricing
 completed them all.</p>
-<p><strong>Screened, not promoted.</strong> Price changes never make a retained route
-impassable, so replanning can be limited to agents whose remaining
-route crosses a price increase. The experimental
-<code>request_replans_for_route_crossings</code> helper performs exactly that
-selection. In one recorded 1,024-agent case, scoped replanning reduced
-per-tick compute from about 84 ms to 1.6 ms — about 53x. The
-<a href="../../guide/congestion/">congestion pricing guide</a> carries the full
-protocol, the screened signal alternatives, and the evidence tier of
-each claim.</p>
-<p><strong>What this does not claim.</strong> The experiments measured <abbr title="A movement-tier run to a no-progress fixpoint, classified after termination.">settle</abbr> ticks
+<p><strong>Screened, not promoted.</strong> Repricing preserves route feasibility when
+passability and positive entry costs are preserved. The experimental
+<code>request_replans_for_route_crossings</code> helper queues eligible agents whose
+remaining route crosses a nominated price increase, skipping agents already
+queued. Nominate increases only. Replanning on decreases can make routes
+oscillate; agents find cheaper ground at their next replan. Invalidate affected
+routes separately if traversal eligibility changes. In one recorded 1,024-agent
+case, scoped replanning reduced per-tick compute from about 84 ms to 1.6 ms —
+about 53x. The <a href="../../guide/congestion/">congestion pricing guide</a> carries the
+full protocol, the screened signal alternatives, and the evidence tier of each
+claim.</p>
+<p><strong>What this does not claim.</strong> The experiments measured <abbr title="A movement-tier run until arrival, the configured no-progress window, or the tick cap, classified after termination.">settle</abbr> ticks
 and terminal classifications, not contention mechanics. The goal-wall
 geometry regressed by a geometric mean of 1.49x, reaching +89%, with
 classification unchanged; and on the fixpoint substrate, 17 of 132
 marginal seeds changed <abbr title="The five-way per-agent outcome a settle assigns: arrived, goal-occupied, sealed, wedged, or censored.">terminal classification</abbr> in both directions.
-Consumers requiring stable per-seed classification under that <abbr title="A movement-tier run to a no-progress fixpoint, classified after termination.">settle</abbr>
+Consumers requiring stable per-seed classification under that <abbr title="A movement-tier run until arrival, the configured no-progress window, or the tick cap, classified after termination.">settle</abbr>
 rule should leave pricing disabled. Evidence and programs are retained
 under <code>docs/planning/evidence/v1.0/c5-congestion/</code>.</p>
 

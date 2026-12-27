@@ -2643,9 +2643,10 @@ separate Dear ImGui panels, remain behind explicit integration headers and
 compile definitions.</p>
 <h2 id="who-is-tess-for">Who is tess for?</h2>
 <ul>
-<li><strong>Game and colony-sim developers</strong> — construction edits invalidate
-  routes mid-tick, many agents replan around the change, and queued edits
-  resolve identically on any worker count. Start with the
+<li><strong>Game and colony-sim developers</strong> — construction can invalidate routes.
+  Schedule topology updates and request replanning before movement.
+  Queued edits give identical results across worker counts with deterministic,
+  operation-local kernels. Start with the
   <a href="getting-started/">tutorial</a> and <code>examples/colony_2d.cc</code>.</li>
 <li><strong>Engine integrators</strong> — a substrate that owns execution, not your
   loop: versioned <a href="architecture/simulation/">DeltaFrames</a> feed your
@@ -2667,8 +2668,8 @@ compile definitions.</p>
   presentation;</li>
 <li>many agents replan around edits, and you want reusable path work (route
   caches, batches, distance fields) and versioned change sets for a renderer;</li>
-<li>the world is too large to keep resident and fits a fixed memory budget,
-  within the <a href="guide/residency/">limits of sparse residency</a>; or</li>
+<li>the world is too large to keep resident but its hot chunks fit a fixed memory
+  budget, within the <a href="guide/residency/">limits of sparse residency</a>; or</li>
 <li>you need queued edits whose results do not depend on worker count, given
   deterministic, operation-local kernels (see the
   <a href="integration-policy/#determinism-across-thread-counts">determinism policy</a>).</li>

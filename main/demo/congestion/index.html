@@ -30,7 +30,10 @@
           or rejected controls. The price overlay shows the current cost
           field. Walls survive resets, and the bands near each edge stay
           passable so the colony always has somewhere to stand.
-          The timing readout covers the C++ update, not canvas rendering.
+          Timing covers the colony schedule and presentation publication per
+          fixed tick. It excludes pricing, selection of routes affected by
+          price increases and canvas rendering. Budget ratios compare native
+          runs with the default eight requests per tick.
           Single-threaded WebAssembly — native numbers are faster; see
           <a href="../../performance/">performance</a>.
         </p>
@@ -57,8 +60,12 @@
               <option value="0" selected>Off</option>
               <option value="9">Cooling memory (screened: lowest tick ratio)</option>
               <option value="12">Stalled + cooling (screened: ~2x planning load)</option>
-              <option value="10">Stall-gated queues (screened: jam-only)</option>
-              <option value="29">Escalating stall price (screened: best maze)</option>
+              <option value="10">
+                Stall-gated queues (rejected with spreading)
+              </option>
+              <option value="29">
+                Escalating stall price (best maze at 1,024)
+              </option>
               <option value="30">Radiating stall price (screened)</option>
               <option value="1">Nearby agents (validated caller recipe)</option>
               <option value="5">Stalled agents (screened)</option>
@@ -71,16 +78,20 @@
               <option value="31">On-path stall price (screened)</option>
             </select>
           </label>
+          <small>With spreading enabled, stall-gated queues stranded more
+            agents than canonical routing at six maze populations.</small>
           <label>
             Planning budget
             <select id="budget">
               <option value="0" selected>8 per tick (default)</option>
-              <option value="4">4 per tick (screened: best worst-tick)</option>
+              <option value="4">4 per tick (lowest peak from tick 16)</option>
               <option value="16">16 per tick (screened)</option>
               <option value="32">32 per tick (screened: 0.74x ticks, 1.5x time)</option>
               <option value="-1">Scale with backlog (screened)</option>
-              <option value="-2">Drain backlog (screened: fastest, 4x search)</option>
-              <option value="-3">Search-work target (screened: best time)</option>
+              <option value="-2">
+                Drain backlog (fewest ticks, 2.37× time)
+              </option>
+              <option value="-3">Search-work target (0.98× mean time)</option>
             </select>
           </label>
           <label>

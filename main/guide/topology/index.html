@@ -2400,18 +2400,21 @@ specifies the verdict semantics that make it safe to skip A* solely on
 <tbody>
 <tr>
 <td><code>Cadence::on_dirty(mask)</code></td>
-<td>edits are bursty; rebuild exactly when terrain changed (the <code>colony_2d.cc</code> pattern)</td>
+<td>edits are bursty. Run on matching pending notifications or an explicit request</td>
 </tr>
 <tr>
 <td>Every N ticks</td>
-<td>edits are continuous and you want bounded, predictable rebuild cost</td>
+<td>edits are continuous. Limit update frequency while the work per update varies</td>
 </tr>
 </tbody>
 </table>
-<p>Either way <code>update_region_graph</code> refreshes only dirty chunks. One graph
-serves one <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> — keep the pair aligned, or the mismatch
-fallback specified in the <a href="../../architecture/topology/">topology note</a>
-silently wastes the precheck.</p>
+<p><code>update_region_graph</code> can rebuild local topology for the supplied dirty
+chunks and refresh shared graph structures. Incompatible graph state or
+changed sparse residency can require a full rebuild.</p>
+<p>Match the graph to the world state, <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> and transition
+provider's identity and revision. A mismatch can return <code>GraphStale</code>.
+Run the authoritative search yourself for every verdict except
+<code>Unreachable</code>.</p>
 <h2 id="what-it-looks-like">What it looks like</h2>
 <!-- tess-snippet: getting-topology source=examples/documentation.cc -->
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">tess</span><span class="o">::</span><span class="n">LocalTopologyScratch</span><span class="w"> </span><span class="n">scratch</span><span class="p">;</span>
@@ -2426,8 +2429,9 @@ silently wastes the precheck.</p>
 <h2 id="learn-and-specify">Learn and specify</h2>
 <ul>
 <li>Teach: <a href="../../getting-started/">getting-started §6</a>, rung 6;
-  <code>examples/stairs_3d.cc</code> shows the precheck agreeing with A* before and
-  after demolition.</li>
+  <code>examples/stairs_3d.cc</code> compares reachability with and without stairs,
+  runs a precheck before demolition and verifies that the updated graph
+  loses the connection.</li>
 <li>Specify: <a href="../../architecture/topology/">topology note</a> — verdict
   semantics, incremental updates, transition providers.</li>
 </ul>

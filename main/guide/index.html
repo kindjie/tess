@@ -2235,11 +2235,11 @@ page names a default, pick it until measurement says otherwise.</p>
 within memory budget?"}
   Mem --&gt;|"Yes - small or dense"| Dense["AlwaysResidentWorld"]
   Mem --&gt;|"No - huge or mostly empty"| Sparse["SparseResidentWorld
-+ byte budget"]
++ resident page budget"]
   Dense --&gt; Edit{"Edits during simulation?"}
   Sparse --&gt;|"Any edits"| SparseDirect["ensure_resident, direct write,
-mark_dirty; report bits in the
-task result or notify_dirty
+mark_dirty or mark_topology_dirty,
+report bits in the task result or notify_dirty
 (queued ops are dense-only)"]
   Edit --&gt;|"Setup only"| Direct["Direct field writes"]
   Edit --&gt;|"Sim-time"| Queued["OperationBatch -&gt; plan -&gt; execute"]
@@ -2252,6 +2252,7 @@ weighted_astar_path"]
   Load --&gt;|"Many agents,
 shared goals (dense only)"| FieldP["distance field +
 FieldProductCache"]
+  Load --&gt;|"One shared goal (sparse)"| Scratch["Scratch distance field"]
   Load --&gt;|"Weighted batches,
 repeated goals"| Batch["weighted_path_batch"]
   Load --&gt;|"Repeated routes,
@@ -2259,6 +2260,7 @@ unchanged map"| Route["cached_astar_path"]
   AStar --&gt; Pre{"Unreachable goals common?"}
   Weighted --&gt; Pre
   FieldP --&gt; Pre
+  Scratch --&gt; Pre
   Batch --&gt; Pre
   Route --&gt; Pre
   Pre --&gt;|"Yes, dense"| Graph["RegionGraph + precheck,

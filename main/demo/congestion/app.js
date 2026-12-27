@@ -237,8 +237,8 @@ function frame(timestamp) {
     } else {
       message.textContent = 'Colony running';
     }
-    metrics.textContent = `C++ update ${emaUs.toFixed(0)} µs/tick; ` +
-        `canvas render excluded · ` +
+    metrics.textContent = `Colony schedule and publication ` +
+        `${emaUs.toFixed(0)} µs/tick · ` +
         `${arrived}/${count} arrived · ${crowdBlocked} crowd-blocked · ` +
         `${unreachable} wall-blocked · ${planningPending} pending plans · ` +
         `${advancedLastTick} moved · ` +

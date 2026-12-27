@@ -2276,11 +2276,10 @@ path agents and their tick drivers; movement intents and validation; the
 schedule; delta frames; event streams; and simulation time. It spells aggregates
 with every member named, reads every result and statistics field, switches over
 public enums with a <code>default:</code> branch, and calls defaulted, positional, and
-overloaded signatures. Its runtime checks assert only documented contracts and
-cheap relations that follow from documented field meanings; statistics,
-accounting totals, counts, route lengths, intermediate positions, and version
-numbers are read but never compared with a constant, because a correct later
-release may change them. It was compiled and run against the <code>v1.1.0</code> tag before
+overloaded signatures. It checks documented outcomes and relationships,
+including exact counts when the contract determines them. It avoids freezing
+incidental algorithm statistics and intermediate behavior. It was compiled and
+run against the <code>v1.1.0</code> tag before
 it was frozen. It lives outside <code>compatibility/1.1.0/</code> because released
 snapshots are compared byte-for-byte with their tags. It is built and run in the
 ordinary dev test tree, so every pull request checks it against the current

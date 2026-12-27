@@ -2486,17 +2486,21 @@ order and stop at the first match. When unsure, start with plain
 <code>astar_path</code> — every other branch is an optimization you adopt when a
 measured workload justifies it.</p>
 <ol>
-<li><strong>Do many querents share a goal set?</strong> Shared goals on unit-cost
-   terrain → build one distance-field product and reuse it. The product
-   family is dense-only: on a <code>SparseResidentWorld</code>, use the batch or
-   per-request branches instead.</li>
-<li><strong>Are requests weighted, with goals that repeat?</strong> →
-   <code>weighted_path_batch</code> amortizes one bounded field per repeated goal;
-   all-distinct goals fall back to per-request weighted A*.</li>
-<li><strong>Do identical routes repeat on an unchanged map?</strong> →
-   <code>cached_astar_path</code>, with caller-driven invalidation
-   (<code>UnitRouteCache::invalidate_if_world_changed</code>) — the
-   <a href="../../architecture/path/">pathfinding note</a> specifies the contract.</li>
+<li><strong>Do many agents share a goal set?</strong> On a dense world, reuse a
+   distance-field product with <code>FieldProductCache</code>. For a single shared
+   goal on a sparse world, use <code>build_distance_field</code> or
+   <code>build_weighted_distance_field</code>. Read paths from scratch while the
+   world, residency and movement rules still match the build.</li>
+<li><strong>Do weighted goals repeat in a batch?</strong> <code>weighted_path_batch</code> can
+   share a reverse field per goal. Eligible adjacent orthogonal searches
+   use bounded buckets. Other models or excessive costs can use a heap.
+   A goal that appears only once runs ordinary weighted A*, so a batch of
+   all-distinct goals gains nothing from sharing. Other requests can also
+   fall back.</li>
+<li><strong>Do identical unit-cost routes repeat?</strong> Keep one <code>UnitRouteCache</code>
+   per world. Call <code>invalidate_if_world_changed</code> before the first
+   <code>cached_astar_path</code> to capture the initial versions. After edits,
+   publish content-version changes and check again before the next lookup.</li>
 <li><strong>Otherwise</strong> — <code>astar_path</code>, or <code>weighted_astar_path</code> with a
    <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> when passability or cost differs per unit.</li>
 </ol>
@@ -2518,7 +2522,7 @@ measured workload justifies it.</p>
 <tr>
 <td>Per-unit rules or terrain costs</td>
 <td><code>MovementClass</code> + <code>weighted_astar_path</code></td>
-<td><code>examples/path_agents.cc</code></td>
+<td><code>examples/web_traffic/traffic_model.cc</code></td>
 </tr>
 <tr>
 <td>Many agents, shared goal set (dense worlds only)</td>
@@ -2533,7 +2537,7 @@ measured workload justifies it.</p>
 <tr>
 <td>Repeated identical routes, unchanged map</td>
 <td><code>cached_astar_path</code></td>
-<td>below</td>
+<td><code>examples/documentation.cc</code></td>
 </tr>
 </tbody>
 </table>
@@ -2549,8 +2553,7 @@ workload charts and semantics; this page only routes into them.</p>
   share a goal set.</li>
 <li><strong>World storage:</strong> single-shot A*, route caches, and weighted batches support
   dense and sparse-resident worlds. Persistent distance-field products are
-  dense-only; use a supported batch or per-request strategy when sparse
-  residency is required.</li>
+  dense-only. Scratch-backed fields also work on sparse worlds.</li>
 <li><strong>Scope:</strong> tess plans grid routes. It is not a navigation-mesh generator or a
   continuous-space planner, and it does not compute globally optimal
   multi-agent plans. Joint movement and PIBT resolve contention when agents
@@ -2625,17 +2628,22 @@ a congestion-specific planner. Congestion-aware routing is instead
 a validated caller recipe over the shipped cost-field surface; the
 <a href="../congestion/">congestion pricing guide</a> records its evidence and
 the screened alternatives.</p>
-<p>Routing itself is optimal per agent — a route is planned without
-reference to where other agents are. Contention is resolved at <em>move</em>
-time instead, by two shipped tiers. Joint movement admits a tick's
-moves together so agents never stack (on a sparse world, as long as
-occupancy is restored for a chunk that was evicted under an agent;
-see the <a href="../../architecture/ecs/#sparse-residency">ECS note</a>), and by default
-(<code>SwapPolicy::Forbid</code>) a mutually blocked pair stays blocked rather than exchanging
-tiles; <code>Permit</code> and <code>PermitOnDeadlock</code> relax that deliberately. The
-opt-in PIBT tier additionally lets a blocked agent yield <em>off</em> its
-route, which resolves a head-on that <code>Forbid</code> alone leaves blocked.
-Neither movement tier spreads a crowd across alternative routes.
+<p>Each route is planned without looking at other agents, so a legal path
+does not mean the next step is free. Two movement tiers <abbr title="A movement-tier run until arrival, the configured no-progress window, or the tick cap, classified after termination.">settle</abbr> that when
+agents move. Joint movement admits a tick's moves together and prevents
+agents from stacking. On sparse worlds, restore occupancy after eviction
+under an agent (see <a href="../../architecture/ecs/#sparse-residency">ECS</a>).
+By default (<code>SwapPolicy::Forbid</code>) a mutually blocked pair stays blocked
+rather than exchanging tiles. <code>Permit</code> and <code>PermitOnDeadlock</code> relax this.</p>
+<p>The dense-only PIBT tier also lets a blocked agent yield off its route,
+which can resolve a head-on when a legal yield exists. Match its ranking
+to movement passability. Progress depends on adaptive priorities and
+suitable topology. Try <a href="../../demo/corridor/">Corridor right of way</a> with
+and without the passing pocket to see which moves each tier commits.
+Neither tier spreads agents across routes.</p>
+<p>Exact searches optimize individual routes under the supplied movement and
+cost rules. <code>ScopedFeasible</code> reuse and <code>PortalFirst</code> can return legal
+routes above the current optimum.
 At planning time, callers can price congested tiles or pass a nonzero
 <code>PathTieBreak</code> seed to <code>weighted_astar_path</code>. Different seeds can pick
 different optimal routes even on open unit-cost floor. Repeating a seed

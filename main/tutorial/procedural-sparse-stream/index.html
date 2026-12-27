@@ -2416,9 +2416,10 @@ distinguishes unavailable data from a proven missing route.</p>
 </iframe>
 
 <p><a href="../../demo/sparse-stream/">Open the sparse-stream example in a separate page</a>.</p>
-<p>The blue outline is the current required window. Green pages were newly
-generated at the most recent camera boundary, dark-blue pages were retained,
-and pink outlines show pages the existing least-recently-used policy evicted.
+<p>The blue outline marks the required window. Green highlights pages generated
+in the last materialization pass. Dark blue shows other retained pages.
+Pink outlines mark the last least-recently-used evictions. The model counts
+retained pages every tick, so that count can include green pages.
 The model starts paused; <strong>Start</strong>, <strong>Pause</strong>, and <strong>Reset</strong> are ordinary DOM
 controls. Reduced-motion visitors get an explicit <strong>Step</strong> control instead of
 automatic animation.</p>
@@ -2517,16 +2518,17 @@ views, and slot indices. The model therefore uses one explicit order:</p>
 </code></pre></div>
 <!-- /tess-snippet -->
 
-<p>There is no explicit eviction call. Once the fixed resident set is full,
-<code>ensure_resident()</code> selects a least-recently-used victim. Touching required
+<p>At capacity, <code>ensure_resident()</code> evicts the least recently used page only
+when materializing a missing chunk. Touching required
 pages before adding missing pages keeps the entire required window ahead of
 non-required candidates in that policy.</p>
 <h2 id="unavailable-is-not-unreachable">Unavailable is not unreachable</h2>
-<p>An agent route can meet a non-resident page. With
-<code>ReportIndeterminate</code>, Tess reports <code>PathStatus::Indeterminate</code> instead of
-claiming <code>NoPath</code>. The agent waits textually and retries after the next
-streaming pass. The native fixture first searches across a missing bridge
-chunk, then materializes it and proves that the retry finds the route.</p>
+<p>With <code>ReportIndeterminate</code>, a missing endpoint can produce
+<code>PathStatus::Indeterminate</code>. A search that encounters missing chunks can
+still return <code>Found</code> through resident tiles. If it exhausts the known
+space without proving failure, it returns <code>Indeterminate</code>. The demo waits
+and retries unsuccessful queries. The native fixture materializes a
+missing bridge chunk and verifies that the retry succeeds.</p>
 <p>Normal goals remain inside the resident halo, so the live agents progress.
 This keeps the example focused on residency mechanics rather than pretending
 that a short local query solves long paths crossing unavailable regions.</p>

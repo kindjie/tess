@@ -144,7 +144,7 @@ Public Attributes</h2></td></tr>
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Generation-stamped snapshot returned by <span class="tt">World::observe_dirty()</span>.</p>
-<p>Pass it to <span class="tt">World::clear_dirty_observed()</span> after rebuilding derived state. The clear succeeds only if no later dirty mark changed the content version, so a maintenance pass cannot erase intervening marks.</p>
+<p>Pass it to <span class="tt">clear_dirty_observed()</span> on the same world and chunk key after rebuilding derived state. An intervening version change prevents the clear. Synchronize concurrent metadata access externally.</p>
 <p><span class="tt">residency_generation</span> scopes the observation to one residency interval. A sparse world restarts a rematerialized chunk's content version at zero, so content version equality alone would let an observation taken before an eviction match a mark made after rematerialization and clear work it never saw. Always-resident worlds never evict and leave this invalid on both sides. </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
 <li>include/tess/storage/<a class="el" href="chunk__meta_8h_source.html">chunk_meta.h</a></li>
