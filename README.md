@@ -174,9 +174,9 @@ C++20 compiler invoked as `c++` (verify the download against `SHA256SUMS` as
 the [installation guide](https://tess.owx.dev/packaging/) shows):
 
 ```sh
-curl -LO https://github.com/kindjie/tess/releases/download/v1.2.0/tess-1.2.0-headers.tar.gz
-tar -xzf tess-1.2.0-headers.tar.gz
-c++ -std=c++20 -Itess-1.2.0/include main.cc -o quickstart
+curl -LO https://github.com/kindjie/tess/releases/download/v1.2.1/tess-1.2.1-headers.tar.gz
+tar -xzf tess-1.2.1-headers.tar.gz
+c++ -std=c++20 -Itess-1.2.1/include main.cc -o quickstart
 ./quickstart
 ```
 
@@ -216,22 +216,21 @@ exact cells. Choose the integration that fits your project.
 The [installation guide](https://tess.owx.dev/packaging/) has the exact
 commands and archive verification steps.
 
-The latest release is `v1.2.0`, with portable `.zip` and `.tar.gz` header
-archives. This checkout documents the unreleased `v1.3.0` development API,
-which identifies itself as `1.3.0-dev`. The 1.x release line preserves the
-documented stable source API. See
+The latest release is `v1.2.1`. This checkout documents the `v1.2.1` release
+and its portable `.zip` and `.tar.gz` header archives. The 1.x release line
+preserves the documented stable source API. See
 [support and compatibility](https://tess.owx.dev/support/) and the
 [roadmap](https://tess.owx.dev/roadmap/).
 
 ## Performance
 
 Representative single-threaded medians on an Apple M3 Max (Apple Clang
-21.0.0, Release, 15 repetitions, commit `6b0f3c22cb66`):
+21.0.0, Release, 15 repetitions, commit `993143311b17`):
 
-- Open 512x512 A*, corner to corner: 2.21 us.
+- Open 512x512 A*, corner to corner: 3.46 us.
 - Warm tick for 100 agents with retained routes, including a per-agent route
-  reset: 354 ns.
-- Weighted batch of 100 near-goal requests on a 512x512 grid: 53.6 us.
+  reset: 353 ns.
+- Weighted batch of 100 near-goal requests on a 512x512 grid: 50.6 us.
 
 The [performance page](https://tess.owx.dev/performance/) records the
 measurement conditions, which CI timing checks gate and which only report, and

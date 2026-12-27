@@ -36,23 +36,29 @@ Representative single-threaded medians from the benchmark suite:
 
 | Workload | Median |
 | --- | ---: |
-| A* across an open 512x512 grid, corner to corner (1,022 steps, 1,023 nodes expanded) | 2.21 us |
-| The weighted variant of the same query | 2.66 us |
-| One warm tick of 100 path agents with retained routes, including a five-field reset of each agent | 354 ns |
-| One `weighted_path_batch` plan of 100 near-goal requests on a 512x512 grid | 53.6 us |
+| A* across an open 512x512 grid, corner to corner (1,022 steps, 1,023 nodes expanded) | 3.46 us |
+| The weighted variant of the same query | 3.66 us |
+| One warm tick of 100 path agents with retained routes, including a five-field reset of each agent | 353 ns |
+| One `weighted_path_batch` plan of 100 near-goal requests on a 512x512 grid | 50.6 us |
 
 | | |
 | --- | --- |
 | CPU | Apple M3 Max |
-| Toolchain | Apple Clang 21.0.0, `bench-only` preset (Release) |
-| Commit | `6b0f3c22cb66` |
+| Toolchain | Apple Clang 21.0.0 (`clang-2100.4.1.1`), macOS 27.3, `bench-only` preset (Release) |
+| Commit | `993143311b17` ([#367](https://github.com/kindjie/tess/pull/367)) |
 | Method | 15 repetitions, 0.5 s minimum per repetition |
-| Quality | CV 0.69-0.76%; work counters identical across repetitions |
-| Measured | 2026-08-27, developer workstation under light load |
+| Quality | CV 0.81-1.07%; work counters identical across repetitions |
+| Measured | 2026-12-27, developer workstation; no builds or tests running, system indexing active |
 
-Commit `5106ba8a` records the unit search, agent tick and batch medians
-at `6b0f3c22cb66`. It gives no median for the weighted search. The raw
-samples are unavailable here. CI uses separate per-benchmark thresholds.
+The table shows the second of two passes; the first gave medians within
+1.3% of it. This page previously gave 2.21 us for the unit search, measured
+in August at `6b0f3c22cb66`, and 2.66 us for the weighted search, which has
+no retained record. That commit, rebuilt and run on the same day as this
+table, takes about 3.6 us for each search: the same as this release for the
+unit search and within 4% for the weighted one. The library is therefore
+not the cause of the higher figures; the machine or its toolchain changed.
+Compare versions only when they are built and measured together.
+CI uses separate per-benchmark thresholds.
 
 These workloads use default routing. A separate [seeded weighted search
 experiment][seeded-routes] compared the original shortcuts with seeded
