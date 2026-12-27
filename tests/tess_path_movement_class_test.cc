@@ -10,6 +10,7 @@
 #include <span>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 // S5.2: movement classes threaded through the A* leaves and weighted cores.
 // The Walker/Builder cases prove two classes over one world actually diverge
@@ -1323,6 +1324,191 @@ TEST(TessPathMovementClass, CommitAcceptsParallelProviderTransition) {
   EXPECT_EQ(moved.status, tess::MovementStatus::Moved);
   EXPECT_FALSE(world.field<OccupancyTag>(from));
   EXPECT_TRUE(world.field<OccupancyTag>(to));
+}
+
+// Collects every regular probe of one tile and compares it with a direct
+// reading of the world: geometry order, residency, passability, then the entry
+// cost of the edge's forward destination. Covers same-chunk steps, chunk
+// boundaries and the world edge from each tile.
+template <typename ProbeWorld, typename Class>
+void expect_face_probes_match_world(const ProbeWorld& world) {
+  using Shape = typename ProbeWorld::shape_type;
+  using Model = tess::ResolvedTransitionModel<ProbeWorld, Class>;
+  constexpr auto size = tess::ShapeTraits<Shape>::size;
+  const auto page_of = [&](tess::Coord3 coord) {
+    return world.try_chunk(world.resolve(coord).chunk_key);
+  };
+  const auto expect_tile = [&](tess::Coord3 origin, bool reverse) {
+    auto expected = std::vector<tess::TransitionProbe<>>{};
+    const auto* origin_page = page_of(origin);
+    const auto origin_enterable =
+        origin_page != nullptr &&
+        Class::passable(*origin_page, world.resolve(origin).local_tile_id);
+    for (const auto step : {tess::Coord3{1, 0, 0}, tess::Coord3{-1, 0, 0},
+                            tess::Coord3{0, 1, 0}, tess::Coord3{0, -1, 0},
+                            tess::Coord3{0, 0, 1}, tess::Coord3{0, 0, -1}}) {
+      const auto to =
+          tess::Coord3{origin.x + step.x, origin.y + step.y, origin.z + step.z};
+      if (!tess::contains<Shape>(to) || (reverse && !origin_enterable)) {
+        continue;
+      }
+      auto probe = tess::TransitionProbe<>{
+          .to = to,
+          .to_index =
+              static_cast<std::uint64_t>(tess::tile_key<Shape>(to).value)};
+      const auto* page = page_of(to);
+      if (page == nullptr) {
+        probe.availability = tess::TransitionAvailability::MissingTopology;
+        expected.push_back(probe);
+        continue;
+      }
+      const auto priced = reverse ? origin : to;
+      const std::uint64_t cost = Class::entry_cost(
+          *page_of(priced), world.resolve(priced).local_tile_id);
+      if (!Class::passable(*page, world.resolve(to).local_tile_id) ||
+          cost == 0) {
+        continue;
+      }
+      constexpr std::uint64_t infinite =
+          std::numeric_limits<std::uint32_t>::max();
+      probe.cost = static_cast<std::uint32_t>(std::min(cost, infinite));
+      probe.availability = tess::TransitionAvailability::Legal;
+      probe.cost_overflow = cost >= infinite;
+      expected.push_back(probe);
+    }
+
+    auto actual = std::vector<tess::TransitionProbe<>>{};
+    const auto collect = [&](tess::TransitionProbe<> probe) {
+      actual.push_back(probe);
+    };
+    const auto index =
+        static_cast<std::uint64_t>(tess::tile_key<Shape>(origin).value);
+    if (reverse) {
+      Model{}.for_each_reverse(world, origin, index, collect);
+    } else {
+      Model{}.for_each_forward(world, origin, index, collect);
+    }
+    ASSERT_EQ(actual.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+      ASSERT_EQ(actual[i].to, expected[i].to);
+      ASSERT_EQ(actual[i].to_index, expected[i].to_index);
+      ASSERT_EQ(actual[i].cost, expected[i].cost);
+      ASSERT_EQ(actual[i].kind, tess::TransitionKind::Regular);
+      ASSERT_EQ(actual[i].availability, expected[i].availability);
+      ASSERT_EQ(actual[i].cost_overflow, expected[i].cost_overflow);
+    }
+  };
+  for (std::int64_t z = 0; z < static_cast<std::int64_t>(size.z); ++z) {
+    for (std::int64_t y = 0; y < static_cast<std::int64_t>(size.y); ++y) {
+      for (std::int64_t x = 0; x < static_cast<std::int64_t>(size.x); ++x) {
+        SCOPED_TRACE(testing::Message() << x << "," << y << "," << z);
+        expect_tile(tess::Coord3{x, y, z}, false);
+        expect_tile(tess::Coord3{x, y, z}, true);
+      }
+    }
+  }
+}
+
+template <typename ProbeWorld>
+void fill_probe_chunk(ProbeWorld& world, tess::ChunkKey key) {
+  auto passable = world.template field_span<PassableTag>(key);
+  auto costs = world.template field_span<CostTag>(key);
+  for (std::size_t i = 0; i < passable.size(); ++i) {
+    const auto mixed = (i + 13 * key.value) * 2654435761U;
+    passable[i] = (mixed >> 7U) % 4 != 0;
+    costs[i] = (mixed >> 11U) % 6 == 0
+                   ? 0
+                   : static_cast<std::uint32_t>(1 + i + 100 * key.value);
+  }
+  costs[1] = std::numeric_limits<std::uint32_t>::max();
+}
+
+// Costs wider than 32 bits are allowed and must saturate, not wrap.
+struct WideCost : mv::movement_class_tag {
+  static auto passable(const auto& page, tess::LocalTileId id) -> bool {
+    return DefaultClass::passable(page, id);
+  }
+  static auto entry_cost(const auto& page, tess::LocalTileId id)
+      -> std::uint64_t {
+    const std::uint64_t cost = DefaultClass::entry_cost(page, id);
+    return cost % 3 == 0 ? cost << 32U : cost;
+  }
+};
+
+// Counts pricing calls. The model passes const tile ids, so the other
+// overloads must not be selected.
+struct CountingCost : mv::movement_class_tag {
+  static inline int calls = 0;
+  static auto passable(const auto& page, const tess::LocalTileId& id) -> bool {
+    return DefaultClass::passable(page, id);
+  }
+  static auto passable(const auto&, tess::LocalTileId&) -> bool {
+    return false;
+  }
+  static auto entry_cost(const auto&, const tess::LocalTileId&)
+      -> std::uint32_t {
+    ++calls;
+    return 1;
+  }
+  static auto entry_cost(const auto&, tess::LocalTileId&) -> std::uint32_t {
+    return 2;
+  }
+};
+
+TEST(TessPathMovementClass, FaceProbesPriceOnlyPassableNeighbors) {
+  World world;
+  constexpr auto center = tess::Coord3{1, 1, 0};
+  world.field<PassableTag>(center) = true;
+  constexpr auto index =
+      static_cast<std::uint64_t>(tess::tile_key<TopDown2D>(center).value);
+  const auto expect_unit = [](tess::TransitionProbe<> probe) {
+    EXPECT_EQ(probe.cost, 1u);
+  };
+  using Model = tess::ResolvedTransitionModel<World, CountingCost>;
+  const auto count_reverse = [&] {
+    CountingCost::calls = 0;
+    Model{}.for_each_reverse(world, center, index, expect_unit);
+    return CountingCost::calls;
+  };
+  const auto count_forward = [&] {
+    CountingCost::calls = 0;
+    Model{}.for_each_forward(world, center, index, expect_unit);
+    return CountingCost::calls;
+  };
+  EXPECT_EQ(count_reverse(), 0);
+  EXPECT_EQ(count_forward(), 0);
+  world.field<PassableTag>(tess::Coord3{2, 1, 0}) = true;
+  world.field<PassableTag>(tess::Coord3{1, 0, 0}) = true;
+  EXPECT_EQ(count_reverse(), 2);
+  EXPECT_EQ(count_forward(), 2);
+}
+
+TEST(TessPathMovementClass, FaceProbesMatchWorldAcrossShapes) {
+  const auto check_dense = [](auto shape) {
+    using ProbeWorld = tess::AlwaysResidentWorld<decltype(shape), Schema>;
+    ProbeWorld world;
+    for (std::uint64_t key = 0; key < ProbeWorld::chunk_count; ++key) {
+      fill_probe_chunk(world, tess::ChunkKey{key});
+    }
+    expect_face_probes_match_world<ProbeWorld, DefaultClass>(world);
+    expect_face_probes_match_world<ProbeWorld, Walker>(world);
+    expect_face_probes_match_world<ProbeWorld, WideCost>(world);
+  };
+  check_dense(TopDown2D{});
+  check_dense(tess::Shape<tess::Extent3{8, 4, 6}, tess::Extent3{4, 2, 2}>{});
+  check_dense(tess::Shape<tess::Extent3{12, 1, 8}, tess::Extent3{4, 1, 4}>{});
+  check_dense(tess::Shape<tess::Extent3{3, 6, 2}, tess::Extent3{1, 2, 1}>{});
+  check_dense(tess::Shape<tess::Extent3{4, 4, 2}, tess::Extent3{4, 4, 2}>{});
+}
+
+TEST(TessPathMovementClass, FaceProbesReportMissingChunksOnSparseWorlds) {
+  using Sparse = tess::SparseResidentWorld<TopDown2D, Schema>;
+  Sparse world{tess::ResidencyConfig{2 * Sparse::page_byte_size}};
+  for (const auto key : {tess::ChunkKey{0}, tess::ChunkKey{3}}) {
+    ASSERT_TRUE(world.ensure_resident(key).generation.valid());
+    fill_probe_chunk(world, key);
+  }
+  expect_face_probes_match_world<Sparse, DefaultClass>(world);
 }
 
 TEST(TessPathMovementClass, SpecialEdgeRejectsZeroCostDestinationAtPlanTime) {

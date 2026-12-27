@@ -120,9 +120,9 @@ counts distinct requests with a feasible option for that coordinate and
 bounded congestion field or diagnostics without a hidden full-world product.
 Returned spans borrow `LocalCoordinationScratch`; reserve makes the warm pass
 allocation-free. The resolver targets bounded local cohorts: duplicate-option
-filtering is quadratic in the largest per-request option count, and ordered
-claim insertion is quadratic in the request count. Callers with unbounded
-crowds or option lists must partition them before resolution.
+filtering is quadratic in the largest per-request option count, while sorting
+and claim lookups take `O(n log n)` time in the request and option counts.
+Callers with unbounded option lists must partition them before resolution.
 
 This is deterministic local arbitration, not continuous steering, collision
 prediction, formation control, or globally optimal multi-agent pathfinding.
