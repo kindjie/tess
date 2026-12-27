@@ -1151,6 +1151,17 @@ void append_chunk_portals(const RegionGraphT<Residency>& graph,
   }
 }
 
+// Merges two runs, [0, kept) and [kept, end), that are each ordered by
+// from-chunk. Equal chunks keep the earlier run first.
+inline void merge_portal_runs(std::vector<RegionPortal>& portals,
+                              std::size_t kept) {
+  std::inplace_merge(
+      portals.begin(), portals.begin() + static_cast<std::ptrdiff_t>(kept),
+      portals.end(), [](const RegionPortal& lhs, const RegionPortal& rhs) {
+        return lhs.from.chunk.value < rhs.from.chunk.value;
+      });
+}
+
 }  // namespace detail
 
 /// Builds connected-region labels for one valid, resident world chunk.
@@ -1467,12 +1478,14 @@ template <typename World, typename ClassOrTag,
 
         // Every invalidated portal originates from an affected chunk, because
         // portals stay within the same or regular-step neighbor chunks.
-        // Drop them in one pass, re-derive affected portals in exit order,
-        // then stable-sort by from-chunk to restore canonical build order.
+        // Drop them in one pass and re-derive affected portals in exit order.
+        // The kept and re-derived runs are each ordered by from-chunk, so one
+        // merge restores canonical build order.
         std::erase_if(graph.portals_, [&](const RegionPortal& portal) {
           return affected[static_cast<std::size_t>(portal.from.chunk.value)] !=
                  0;
         });
+        const auto kept_portals = graph.portals_.size();
         for (std::size_t raw_chunk = 0; raw_chunk < chunk_count; ++raw_chunk) {
           if (affected[raw_chunk] == 0) {
             continue;
@@ -1483,10 +1496,7 @@ template <typename World, typename ClassOrTag,
               world, graph, graph.local_topologies_[raw_chunk], provider,
               graph.portals_);
         }
-        std::stable_sort(graph.portals_.begin(), graph.portals_.end(),
-                         [](const RegionPortal& lhs, const RegionPortal& rhs) {
-                           return lhs.from.chunk.value < rhs.from.chunk.value;
-                         });
+        detail::merge_portal_runs(graph.portals_, kept_portals);
         graph.rebuild_region_index();
         graph.bump_revision();
 #if TESS_HAS_EXCEPTIONS
@@ -1583,6 +1593,7 @@ template <typename World, typename ClassOrTag,
           const auto li = graph.local_index(portal.from.chunk);
           return li != graph.npos && affected[li] != 0;
         });
+        const auto kept_portals = graph.portals_.size();
         for (std::size_t i = 0; i < count; ++i) {
           if (affected[i] == 0) {
             continue;
@@ -1593,10 +1604,7 @@ template <typename World, typename ClassOrTag,
                                                  graph.local_topologies_[i],
                                                  provider, graph.portals_);
         }
-        std::stable_sort(graph.portals_.begin(), graph.portals_.end(),
-                         [](const RegionPortal& lhs, const RegionPortal& rhs) {
-                           return lhs.from.chunk.value < rhs.from.chunk.value;
-                         });
+        detail::merge_portal_runs(graph.portals_, kept_portals);
         graph.rebuild_region_index();
         graph.template mark_provider_missing_reaches<Shape>(world, provider);
         graph.bump_revision();

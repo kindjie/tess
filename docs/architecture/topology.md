@@ -248,8 +248,8 @@ selection or its conservative bounding box to bound an existing field query.
 `build_local_chunk_topology` for each dirty chunk, drops every portal
 originating from a dirty chunk or one of its face neighbors in one filtered
 pass, re-derives those chunks' portals from their boundary exits, and
-stable-sorts portals by from-chunk to restore canonical build order before
-rebuilding the dense index and CSR adjacency. The result is identical to a
+merges them with the retained portals by from-chunk to restore canonical build
+order before rebuilding the dense index and CSR adjacency. The result is identical to a
 fresh `build_region_graph` over the edited world, including portal order.
 Dense and sparse incremental patches retain locality rather than copying every
 unchanged tile label. If an exception occurs before local mutation, the graph

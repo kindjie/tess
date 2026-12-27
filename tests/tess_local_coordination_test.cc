@@ -3,7 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <numeric>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include "allocation_counter.h"
 
@@ -214,6 +219,89 @@ TEST(TessLocalCoordination, WarmResolutionDoesNotAllocate) {
     EXPECT_EQ(result.status, tess::LocalCoordinationStatus::Complete);
   }
   EXPECT_EQ(counter.count(), 0u);
+}
+
+// Reference resolver without any index: scan the granted moves for a claim and
+// the requests for demand.
+TEST(TessLocalCoordination, MatchesExhaustiveClaimScan) {
+  auto state = std::uint32_t{1};
+  const auto next = [&](std::uint32_t bound) {
+    state = state * 1664525U + 1013904223U;
+    return (state >> 16U) % bound;
+  };
+  const auto can_enter = [](const auto& request, const auto& option) {
+    return (request.agent + static_cast<std::uint64_t>(option.to.x)) % 5 != 0;
+  };
+  tess::LocalCoordinationScratch scratch;
+  for (int round = 0; round < 200; ++round) {
+    auto requests = std::vector<tess::LocalMoveRequest>{};
+    auto options = std::vector<tess::LocalMoveOption>{};
+    const auto count = 1 + next(24);
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const auto option_count = next(5);
+      requests.push_back({.agent = (i * 7U) % 97U,
+                          .from = {static_cast<std::int64_t>(i), 9, 0},
+                          .priority = next(3),
+                          .option_offset = options.size(),
+                          .option_count = option_count});
+      for (std::uint32_t j = 0; j < option_count; ++j) {
+        options.push_back({.to = {next(4), next(3), next(2)},
+                           .preference = static_cast<std::int32_t>(next(3))});
+      }
+    }
+    const auto result =
+        tess::resolve_local_moves(requests, options, can_enter, scratch);
+
+    auto order = std::vector<std::size_t>(requests.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::sort(order.begin(), order.end(), [&](auto lhs, auto rhs) {
+      return std::pair{~requests[lhs].priority, requests[lhs].agent} <
+             std::pair{~requests[rhs].priority, requests[rhs].agent};
+    });
+    auto granted = std::vector<tess::Coord3>{};
+    for (const auto index : order) {
+      const auto& request = requests[index];
+      const tess::LocalMoveOption* best = nullptr;
+      for (std::size_t j = 0; j < request.option_count; ++j) {
+        const auto& option = options[request.option_offset + j];
+        const auto rank = [](const tess::LocalMoveOption& value) {
+          return std::tuple{value.preference, value.to.x, value.to.y,
+                            value.to.z};
+        };
+        if (can_enter(request, option) &&
+            std::find(granted.begin(), granted.end(), option.to) ==
+                granted.end() &&
+            (best == nullptr || rank(option) < rank(*best))) {
+          best = &option;
+        }
+      }
+      const auto& decision = result.decisions[index];
+      if (best == nullptr) {
+        ASSERT_EQ(decision.status, LocalMoveDecisionStatus::Wait);
+        continue;
+      }
+      ASSERT_EQ(decision.status, LocalMoveDecisionStatus::Reserved);
+      ASSERT_EQ(decision.to, best->to);
+      granted.push_back(best->to);
+    }
+    ASSERT_EQ(result.reserved_count, granted.size());
+    for (const auto& entry : result.congestion) {
+      const auto demand = std::count_if(
+          requests.begin(), requests.end(), [&](const auto& request) {
+            const auto first = options.begin() + static_cast<std::ptrdiff_t>(
+                                                     request.option_offset);
+            return std::any_of(
+                first,
+                first + static_cast<std::ptrdiff_t>(request.option_count),
+                [&](const auto& option) {
+                  return option.to == entry.coord && can_enter(request, option);
+                });
+          });
+      ASSERT_EQ(entry.demand, static_cast<std::uint32_t>(demand));
+      ASSERT_EQ(entry.reserved,
+                std::count(granted.begin(), granted.end(), entry.coord));
+    }
+  }
 }
 
 }  // namespace
