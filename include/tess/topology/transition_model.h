@@ -418,7 +418,7 @@ class ResolvedTransitionModel {
         const auto origin = world.resolve(from);
         for_each_face(
             world, from, origin, world.try_chunk(origin.chunk_key),
-            [](const auto& page, LocalTileId tile) {
+            [](const auto& page, const LocalTileId& tile) {
               return class_type::entry_cost(page, tile);
             },
             sink);
@@ -459,7 +459,7 @@ class ResolvedTransitionModel {
       // neighbor, because a movement class may throw or count its calls.
       for_each_face(
           world, to, origin, origin_page,
-          [&](const auto&, LocalTileId) {
+          [&](const auto&, const LocalTileId&) {
             return class_type::entry_cost(*origin_page, origin.local_tile_id);
           },
           sink);
@@ -697,7 +697,7 @@ class ResolvedTransitionModel {
       });
       return;
     }
-    if (!class_type::passable(*page, tile)) {
+    if (!class_type::passable(*page, std::as_const(tile))) {
       return;
     }
     // A movement class may return a wider cost, so saturate before narrowing.

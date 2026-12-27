@@ -1435,14 +1435,23 @@ struct WideCost : mv::movement_class_tag {
   }
 };
 
+// Counts pricing calls. The model passes const tile ids, so the other
+// overloads must not be selected.
 struct CountingCost : mv::movement_class_tag {
   static inline int calls = 0;
-  static auto passable(const auto& page, tess::LocalTileId id) -> bool {
+  static auto passable(const auto& page, const tess::LocalTileId& id) -> bool {
     return DefaultClass::passable(page, id);
   }
-  static auto entry_cost(const auto&, tess::LocalTileId) -> std::uint32_t {
+  static auto passable(const auto&, tess::LocalTileId&) -> bool {
+    return false;
+  }
+  static auto entry_cost(const auto&, const tess::LocalTileId&)
+      -> std::uint32_t {
     ++calls;
     return 1;
+  }
+  static auto entry_cost(const auto&, tess::LocalTileId&) -> std::uint32_t {
+    return 2;
   }
 };
 
@@ -1450,18 +1459,28 @@ TEST(TessPathMovementClass, FaceProbesPriceOnlyPassableNeighbors) {
   World world;
   constexpr auto center = tess::Coord3{1, 1, 0};
   world.field<PassableTag>(center) = true;
+  constexpr auto index =
+      static_cast<std::uint64_t>(tess::tile_key<TopDown2D>(center).value);
+  const auto expect_unit = [](tess::TransitionProbe<> probe) {
+    EXPECT_EQ(probe.cost, 1u);
+  };
+  using Model = tess::ResolvedTransitionModel<World, CountingCost>;
   const auto count_reverse = [&] {
     CountingCost::calls = 0;
-    tess::ResolvedTransitionModel<World, CountingCost>{}.for_each_reverse(
-        world, center,
-        static_cast<std::uint64_t>(tess::tile_key<TopDown2D>(center).value),
-        [](tess::TransitionProbe<>) {});
+    Model{}.for_each_reverse(world, center, index, expect_unit);
+    return CountingCost::calls;
+  };
+  const auto count_forward = [&] {
+    CountingCost::calls = 0;
+    Model{}.for_each_forward(world, center, index, expect_unit);
     return CountingCost::calls;
   };
   EXPECT_EQ(count_reverse(), 0);
+  EXPECT_EQ(count_forward(), 0);
   world.field<PassableTag>(tess::Coord3{2, 1, 0}) = true;
   world.field<PassableTag>(tess::Coord3{1, 0, 0}) = true;
   EXPECT_EQ(count_reverse(), 2);
+  EXPECT_EQ(count_forward(), 2);
 }
 
 TEST(TessPathMovementClass, FaceProbesMatchWorldAcrossShapes) {
