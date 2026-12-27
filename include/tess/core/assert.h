@@ -15,16 +15,12 @@
 //   alternative is indexing storage with no slot.
 // - Asserts are enabled when TESS_ENABLE_ASSERTS is defined non-zero, and
 //   default to on exactly when NDEBUG is absent. Release and bench builds
-//   define NDEBUG, so asserts have zero cost there.
+//   define NDEBUG, so assertions are disabled by default there.
 // - A failed assert aborts; it never throws, so noexcept functions stay
 //   noexcept.
-// TESS_ENABLE_ASSERTS changes the bodies of inline functions -- 14 in
-// storage/world.h alone -- so a program that enables it for some
-// translation units and not others violates the one-definition rule with
-// no diagnostic: the linker keeps one arbitrary definition and the checks
-// silently vanish from the others. docs/integration-policy.md tells
-// consumers to set this, which makes the mismatch easy to reach by
-// building the library's TUs and the consumer's with different flags.
+// TESS_ENABLE_ASSERTS changes inline function bodies. Use the same
+// assertion mode in every translation unit. Mixing modes violates the
+// one-definition rule and can silently disable checks.
 //
 // The pragma gives MSVC a link-time check; GCC and Clang have no
 // equivalent mechanism, so consistency there is the build system's job.

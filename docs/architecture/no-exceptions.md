@@ -19,11 +19,8 @@ worker joining, and operation-specific rollback behavior are unchanged.
 ## Failure Contract
 
 Successful operations and explicit status results behave the same in both
-modes. Deterministic capacity checks reach non-throwing entry points two
-different ways, and the distinction matters to an exception-enabled caller.
-
-A new `_checked` entry point was added beside the existing throwing one,
-whose exception-enabled behavior is unchanged:
+modes. Some functions have a `_checked` entry point for deterministic capacity
+errors alongside the throwing one.
 
 - `BlockScratch::reserve_bytes_checked` beside `reserve_bytes`;
 - `WeightedPortalSegmentCache::reserve_segments_checked` and
@@ -31,20 +28,18 @@ whose exception-enabled behavior is unchanged:
   `reserve_path_nodes`; and
 - `WeightedPortalSegmentCache::ClassView::store_checked` beside `store`.
 
-The function itself stopped throwing, in **both** modes, and now reports
-through a status. There is no throwing wrapper for these:
+The following functions report deterministic capacity rejection through a
+status in both modes. They have no separate throwing wrapper for this
+condition. Allocating storage can still throw `std::bad_alloc` in
+exception-enabled builds.
 
-- `collect_planned_dirty`, which returned by throwing `std::length_error`
-  and now returns `PlannedDirtyCollectStatus::CapacityExceeded`; and
-- both partition-collecting `merge_planned_dirty` overloads, which likewise
-  now return `PlannedDirtyMergeStatus::CapacityExceeded`.
+- `collect_planned_dirty` returns `PlannedDirtyCollectStatus::CapacityExceeded`.
+- Both partition-collecting overloads of `merge_planned_dirty` return
+  `PlannedDirtyMergeStatus::CapacityExceeded`.
 
-An exception-enabled caller that upgraded across that change must check the
-returned status rather than rely on `catch`. `AutoExecTask` does this
-internally: it treats `CapacityExceeded` as a signal to run the
-allocation-free fallback merge, which publishes every started callback's
-dirty metadata, so the task's observable result is unchanged and the
-condition does not escape `run()`.
+Check the returned status. `AutoExecTask` handles `CapacityExceeded`
+internally with an allocation-free fallback merge that publishes dirty
+metadata for started callbacks.
 
 `ReserveStatus`, `PortalSegmentStoreStatus`,
 `PlannedDirtyCollectStatus`, and `PlannedDirtyMergeStatus` report capacity
@@ -151,10 +146,10 @@ that language-mode coverage while ordinary macOS CI remains exception-enabled.
 This intentionally contains CI time at the cost of not detecting an
 AppleClang-specific exception-free regression in the repository matrix.
 
-The exception-free contract targets are opt-in so ordinary developer and CI
-build-all invocations do not compile both language modes. Configure them with
-`-DTESS_BUILD_NO_EXCEPTIONS_TESTING=ON`; the normal build then includes the
-exception-free runtime, consumer-contract, and macro-cell executables, so an
+On supported Clang, GNU and MSVC configurations, enable `TESS_BUILD_TESTING`,
+`BUILD_TESTING` and `TESS_BUILD_NO_EXCEPTIONS_TESTING` to register the
+exception-free contract tests. The normal build then includes the
+exception-free runtime, consumer-contract and macro-cell executables, so an
 unfiltered `ctest` run has every registered executable. The standalone-header
 verifier remains an explicit target because it registers no test. Focused
 builds may select the relevant `tess_no_exceptions_*` targets before running

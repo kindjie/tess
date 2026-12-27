@@ -1,15 +1,16 @@
 ---
 title: C++20 Grid Pathfinding and Simulation Examples
 description: >-
-  Explore complete, self-checking C++20 examples for grid pathfinding, sparse
+  Explore C++20 examples for grid pathfinding, sparse
   worlds, coordinated agent movement, simulation, and WebAssembly demos.
 ---
 
 # Examples
 
-Every example is a complete, self-checking program built as `tess_<name>`
-by the dependency-free `examples` preset (the EnTT and Flecs adapter examples
-additionally need their ECS gates, which the `dev` preset turns on):
+The `examples` preset builds dependency-free native examples and checks
+for shared browser models. EnTT and Flecs examples require their
+integration options. Use `tools/build_web_demo.sh` for browser artifacts.
+Checks vary by program. Some failures appear only in the exit status.
 
 ```sh
 cmake --preset examples
@@ -26,10 +27,11 @@ separate starting point:
 - **Basic pathfinding** combines the
   [getting-started tutorial](getting-started.md), the
   [live pathfinder](../demo/), and [`quickstart.cc`][quickstart].
-- **Colony simulation** grows from [`path_agents.cc`][path_agents] through the
-  [colony composition tutorial](tutorial/colony-composition.md) into the
-  [`colony_2d.cc` model][colony_2d], its native check, and the
-  [`web_colony` host][web_colony_src].
+- **Colony simulation** starts with [`path_agents.cc`][path_agents] and
+  the native [`colony_2d.cc`][colony_2d] example. The
+  [colony composition tutorial](tutorial/colony-composition.md) covers
+  the separate [`web_colony` model][web_colony_src], shared by its native
+  check and Wasm host.
 - **Pathfinding strategies** connects the
   [`pathfinding_strategies_model.cc` model][pathfinding_strategies], the
   [interactive comparison](../demo/strategies/), and the
@@ -77,7 +79,8 @@ The fractional coordinates never return to simulation state.
 - [Congestion Lab](../demo/congestion/) — the colony workload with supported,
   rejected, and experimental pricing variants identified by the guide.
 - [Traffic Lab](../demo/traffic/) — a deterministic 1024×512 crowd overview
-  with static terrain caching and an eight-search planning budget.
+  with cached terrain and up to eight route requests per fixed tick.
+  A guided request can run up to four weighted A* segment searches.
 - [Tower](../demo/tower/) — a six-floor world whose stair transitions create
   one routed three-dimensional topology rather than stacked maps.
 - [WebGPU](../demo/webgpu/) — the optional GPU transport and submission
@@ -106,11 +109,10 @@ build `tess_web_traffic_diagnostics_model` and pass `--counter-pass` to the
 same tool. It fails closed if an instrumented binary is used for timing or an
 uninstrumented binary is used for counters.
 
-Running `tess_web_traffic_model` without arguments performs the native
-acceptance check. It exhaustively compares every guided barrier route with
-direct weighted A*, then verifies deterministic 512- and 1,600-tick crowd
-checkpoints. Debug builds take materially longer because the oracle
-intentionally reproduces the former full-map searches.
+Running `tess_web_traffic_model` without arguments checks the catalog and
+each scenario. For guided barrier scenarios it verifies crowd checkpoints
+before exhaustively comparing guided routes with direct weighted A*.
+Use `--self-check-smoke` to skip the expensive comparison.
 
 The default Debug, ASan/UBSan, GCC, Windows, and coverage test presets run the
 cheap scenario checks and crowd checkpoints but skip the exact route oracle.
@@ -141,10 +143,11 @@ previews retain only the inexpensive live exponential averages.
   one self-checking world.
 - [`stairs_3d.cc`][stairs_3d] — a `StairTransitions` provider, reachability
   precheck, and incremental update after demolishing a stair.
-- [`path_agents.cc`][path_agents] — goal assignment, dirty-driven replanning,
-  bounded work, and blocked-path handling for multiple agents.
-- [`colony_2d.cc`][colony_2d] — queued construction, OnDirty topology,
-  movement-class agents, and `DeltaFrame` consumption in one schedule loop.
+- [`path_agents.cc`][path_agents] — goal assignment, retained unit-cost
+  routes, a movement-step limit and full replanning after a terrain edit.
+- [`colony_2d.cc`][colony_2d] — queued construction, topology updates
+  after movement, full replanning on the next agent tick and `DeltaFrame`
+  publication. The web colony updates topology before movement.
 - [`ant_farm_vertical.cc`][ant_farm] — many agents sharing a cached distance
   field in a degenerate-axis vertical world.
 - [`congestion_pricing.cc`][congestion_pricing] — separate terrain and
@@ -152,18 +155,22 @@ previews retain only the inexpensive live exponential averages.
   The replanning step uses the experimental
   `tess::experimental::request_replans_for_route_crossings`, which is outside
   the 1.x stability promise.
-- [`sparse_stream.cc`][sparse_stream] — a 1,024-chunk world held to a 16-page
-  budget whose query reports `Indeterminate` until required data is resident.
-- [`chunk_maintenance.cc`][chunk_maintenance] — external ownership of a
-  versioned derived summary with explicit immediate and deferred backends.
-- [`render_delta_consumer.cc`][render_delta] — a standalone consumer that
-  rebuilds a shadow grid from published `DeltaFrame` values.
+- [`sparse_stream.cc`][sparse_stream] — a 1,024-chunk world with a 16-page
+  budget. A separate three-chunk world shows `Indeterminate` and a successful
+  retry after the missing bridge becomes resident.
+- [`chunk_maintenance.cc`][chunk_maintenance] — a caller-owned, versioned
+  summary with the default immediate backend, a flush and a metrics check.
+- [`render_delta_consumer.cc`][render_delta] — shadow grid updates from
+  `DeltaFrame` invalidations and world reads, including baseline recovery.
 
 ## Experimental composition
 
 - [`composable_navigation.cc`][composable_navigation] connects an explicit
   graph to two native grids with different schemas and cost scales. It checks
-  both travel directions and budget-one shared destination guidance. See the
+  both travel directions and advances shared guidance one work item at a
+  time. One item can still relocate labels or initialize the whole guidance
+  index. Iteration follows discovery order. Use `guidance_at(location)` for
+  lookup and sort exported labels if you need location order. See the
   [experimental contract](architecture/navigation.md) for snapshot ownership,
   proof limits and host physical-motion responsibilities.
 

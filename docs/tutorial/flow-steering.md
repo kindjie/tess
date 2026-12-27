@@ -46,13 +46,13 @@ provides global guidance; it does not coordinate occupancy.
 
 The model gives `build_distance_field_product()` one goal. Changing the goal
 rebuilds the product synchronously before another agent step is allowed. A
-label of zero means the agent is at the goal. The unreachable sentinel means
-there is no route through the currently passable topology. Both states hold
-the agent and appear in the textual status beneath the canvas.
+label of zero means the agent is at the goal. For an in-bounds tile on a
+fresh, successfully built product of the matching shape, the unreachable
+sentinel means no route exists. Both states hold the agent and appear
+beneath the canvas. `distance_at` does not check world freshness.
 
-For a unit-cost orthogonal world, a legal move must have a distance exactly
-one less than the current tile. Merely choosing the smallest neighbouring
-number would hide the invariant this example is meant to teach.
+On this unit-cost orthogonal grid, a shortest-path step decreases the
+distance by exactly one. Other legal moves can increase it.
 
 The compiled model uses north, east, south, then west as its fixed direction
 order. The first legal descent wins, giving deterministic tie-breaking when

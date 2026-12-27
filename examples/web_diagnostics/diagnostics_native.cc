@@ -103,7 +103,7 @@ auto main() -> int {
 
   if (!model.tick() || model.snapshot().allocation.allocations != 0 ||
       model.snapshot().allocation.deallocations != 0) {
-    std::cerr << "reserved warm tick allocation contract failed\n";
+    std::cerr << "tick or allocation check failed after readiness probe\n";
     return 1;
   }
   model.set_paused(true);

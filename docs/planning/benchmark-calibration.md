@@ -8,24 +8,17 @@ the regeneration and automation policy lives in
 Thresholds were recalibrated 2026-07-11 (S11.3) from ten reworked-harness
 main-run baseline artifacts (runs 29056942917 through 29167134881, 10
 repetitions each, so 60-100 samples per benchmark; per-benchmark CVs
-mostly 6-15%): every gate is now twice the maximum observed across all
-samples, tightened from the previous single-artifact 3x policy per the
-10-artifact rule. The 2x headroom (rather than the summary tool's 1.5x
-default) absorbs the heterogeneous-CPU spread of the shared-runner pool,
-and nanosecond-scale gates carry an additional absolute floor of 25 ns:
-below that, 2x-of-observed assumes the artifact window sampled the
-slowest runner SKU, and a merely-slower machine fails a correct
-benchmark (observed empirically: an independent reviewer's VM measured
-`key/tile_key_2d_u64` at 10.3 ns against the pre-floor 8 ns ceiling).
-Nanosecond gates exist to catch gross regressions -- an accidental
-allocation, lock, or complexity change lands 5-100x, well above the
-floor.
+mostly 6-15%). The gates recalibrated in this campaign use twice the
+maximum observed time, subject to a 25 ns floor. This replaced the
+single-artifact 3x policy. The margin allows for differences between
+shared runners. Without the floor, a correct benchmark could fail on a
+slower machine. For example, `key/tile_key_2d_u64` took 10.3 ns on an
+independent VM against the previous 8 ns ceiling.
 
-The scheduler, ecs, render-delta, and fields families keep their
-bootstrap ceilings: their baselines were not collected by the
-`tess_bench_ci_baselines` target until S11.3 wired them in, so they are
-recalibrated only once enough artifacts carrying them accumulate
-(10-artifact rule; wired 2026-07-11).
+The scheduler, ECS, render-delta and fields families initially used
+bootstrap ceilings because `tess_bench_ci_baselines` only began collecting
+their samples on 2026-07-11. Bootstrap describes how a limit was chosen.
+The checker enforces it unless the entry declares `gating: false`.
 
 The audit-2026-07-11 remediation (merged 2026-07-12) de-elided five
 storage/block benches whose loops previously compiled away, so their
@@ -34,8 +27,8 @@ of those benches measure nothing. Those five, the new `parallel/` and
 `residency/` families, `storage/world_dirty_chunks_iteration_16k`
 (v0.2 SoA-split evidence), and
 `path/agent_tick_100_weighted_goal_churn_512x512` (per-agent pathing
-dirt) all sit on x6-local bootstrap ceilings awaiting the same
-10-artifact recalibration.
+dirt) initially used 6x local bootstrap ceilings. Check the individual
+manifests for subsequent calibrations.
 
 The SVG snapshot in `docs/assets/benchmark-trends.svg` is a labeled
 summary, not the source of truth. Use CI benchmark baseline artifacts
@@ -49,6 +42,5 @@ Ubuntu 24.04 fingerprints and together supplied 100 raw samples per cell.
 Applying the standing 2x maximum-observed rule produced 326,214 ns for
 `fields/goalset_build_1`, 341,301 ns for `fields/goalset_build_16`, 361,106 ns
 for `fields/goalset_build_256`, 352,727 ns for `fields/cache_miss_store`, and
-357,455 ns for `fields/cache_eviction`. These five values are calibrated
-gates; the separately labeled fields bootstrap cells remain advisory pending
-their own qualifying windows.
+357,455 ns for `fields/cache_eviction`. The fields entries with bootstrap
+ceilings also gate.

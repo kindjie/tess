@@ -14,9 +14,9 @@
 // pipeline -- plan -> parallel phase planning -> execute (serial or pool,
 // chosen per phase) -> per-phase dirty apply -> ack drain -- over a
 // caller-owned OperationBatch queue. Enqueue whenever; the pipeline runs on the
-// task's cadence and both the queue and its result channel are cleared
-// together at the end of every run (the paired-clear discipline handles
-// restart at zero).
+// task's cadence. At the end of a run the queue is cleared, result hooks drain
+// in handle order, then the result channel is cleared, so operations enqueued
+// by a hook wait for the next run.
 namespace tess {
 
 /// Outcome of the most recent automatic queued-operation execution pass.
@@ -57,13 +57,12 @@ struct AutoExecRunStats {
 // when a pool is attached -- it must be safe for concurrent invocation
 // (stateless, or synchronizing any mutable state itself). When a worker pool is
 // attached, phases with at least `parallel_threshold` operations run on it;
-// smaller phases and everything else stay serial, and results are
-// byte-identical either way because pre-validation makes runtime aborts
-// unreachable.
+// smaller phases and everything else stay serial. Results are byte-identical
+// either way as long as no kernel throws.
 //
 // Planning reuses a task-owned ExecutionReport (its rows, planned ops,
-// and chunk lists are recycled between runs), so steady-state ticks plan
-// allocation-free once capacities warm up.
+// and chunk lists are recycled between runs). Grouping the plan into parallel
+// phases still allocates on each nonempty run.
 //
 // A kernel exception leaves through the schedule, so that run returns no
 // dirty mask. The task holds the dirty bits of the operations in the phases

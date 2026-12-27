@@ -25,9 +25,9 @@ using Schema = tess::FieldSchema<
     tess::Field<OccupancyTag, bool>, tess::Field<ReservationTag, bool>>;
 using World = tess::AlwaysResidentWorld<Shape, Schema>;
 
-// --- The game's own ECS: one slot per entity, components as parallel
-// arrays. Entities are (index, generation) pairs so stale references
-// never resurrect a reused slot.
+// The game's ECS stores components in parallel arrays. Entities carry an
+// index and generation. A store that reuses slots must advance the generation
+// and check it on lookup. This example never reuses slots.
 
 struct MiniEntity {
   std::uint32_t index = 0;

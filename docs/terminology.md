@@ -122,29 +122,18 @@ do not describe current implementation state.
 
 ## Movement outcomes
 
-The movement measurement vocabulary, coined by the v1.0 experiment
-stream and now used by maintained architecture pages and permanent test
-suites:
-
-- A **settle** runs the movement tier until a **no-progress fixpoint**:
-  every agent has reached its goal (immediately), or no agent position
-  has changed for a configured window of consecutive ticks
-  (`wedge_ticks`, 16 by default in the pinned harness); a tick cap can
-  end the run before either (**censored**). Classification happens
-  after termination, not during it. **Settle ticks** count that run's
-  simulation ticks.
-- **Terminal classification** assigns every agent one of five
-  categories at the fixpoint: **arrived** (on its goal),
-  **goal-occupied** (its goal is permanently held by another settled
-  agent), **sealed** (its goal is unreachable under the terrain and
-  the terminal-agent set together -- the harness separately counts
-  **structural seals**, goals bare terrain already disconnects, so
-  experiments subtract those rather than credit a movement arm for
-  them; distinct from the *sealed schedule* of the simulation-tick
-  vocabulary above), **wedged** (live but permanently unable to make
-  progress), or **censored** (the tick cap ended the settle before a fixpoint;
-  applies to agents still holding a goal -- already-arrived agents
-  classify arrived even in a censored run).
+- A **settle** ends when all agents have arrived, positions remain unchanged
+  for the configured window (`wedge_ticks`, 16 by default), or the tick cap is
+  reached. The first two conditions define the harness's **no-progress
+  fixpoint**. **Settle ticks** count the simulation ticks in the run.
+- **Terminal classification** happens after the run. Agents without a goal are
+  **arrived**. Those still holding goals when the cap ends the run are
+  **censored**. Otherwise a terminal occupant at the goal gives
+  **goal-occupied**. Of the remaining agents, those whose goals are
+  unreachable with terminal agents in place are **sealed**. Those with
+  reachable goals are **wedged**. Wedging records a stall during the
+  observation window and does not prove permanent deadlock. The harness counts
+  **structural seals** separately for goals disconnected by terrain alone.
 - The web-colony demo's own recovery classifier uses a distinct
   three-way vocabulary -- **arrived**, **crowd-blocked**, **durably
   unreachable** -- which stays distinct; do not translate between the

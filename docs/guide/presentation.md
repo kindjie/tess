@@ -18,11 +18,15 @@ nothing else depends on it.
 | Headless | servers, batch experiments, tests: no observer exists, so skip `DeltaCollector` entirely |
 | DeltaFrame consumer | any renderer, UI, or network mirror: the consumer owns shadow state, applies immutable versioned frames, and resynchronizes on gaps |
 
-Consumers never rescan the world: frame records carry either individual
-changed tiles or box-granular dirty bounds, and the consumer re-reads
-the named tiles — or repaints the recorded box — from the authoritative
-world (or receives values over its own channel). Frame versions make
-missed frames detectable and recovery explicit rather than silent.
+Incremental frames identify tiles or regions to refresh. Read their
+values from the authoritative world or send them over your own channel.
+Check `delta_frame_applicable` before applying each frame. A fresh
+consumer needs a baseline, as does one recovering from a gap or truncation.
+
+Reserve enough chunk records for the entire dense world or the sparse
+resident set. A truncated baseline cannot synchronize a consumer. Take a
+fresh snapshot of application-owned entities on each baseline and handle
+sparse residency changes explicitly.
 
 ## What it looks like
 
@@ -58,15 +62,14 @@ checks for this: after a publish, reserve, move, or destruction of its
 collector, the record accessors (`chunks()`, `tiles()`, `entities()`,
 `overlays()`, `overlay_nodes()`) and `empty()` print a message and abort
 the process, in every build; `header` stays readable while the frame object
-lives. Tess performs no generation check on a span you already extracted
-(`frame.tiles()` and the like) and kept past the next publish: it reads
-records that are being cleared and refilled.
+lives. Previously extracted spans receive no generation check. Stop using
+them when the frame expires. Their storage may be reused or released.
 
 ## Learn and specify
 
 - Teach: [getting-started §8](../getting-started.md), rung 8;
-  `examples/render_delta_consumer.cc` rebuilds a shadow grid from frames
-  alone, and `examples/colony_2d.cc` shows the bridge inside a full
-  schedule loop.
+  `examples/render_delta_consumer.cc` maintains a shadow grid using
+  frame records and world reads. `examples/colony_2d.cc` shows publication
+  in a schedule loop.
 - Specify: [simulation note](../architecture/simulation.md) — collection,
   publication, versioning, resync.

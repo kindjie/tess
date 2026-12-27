@@ -4,13 +4,10 @@
 #include <cstdint>
 #include <limits>
 
-// TESS_ENABLE_DIAGNOSTICS changes public TYPES, not just statements:
-// PathCounters, TraceBuffer, WarningSink and six more exist only when it is
-// defined, and the diagnostics accessors change signature with them. A
-// program that defines it for some translation units and not others
-// violates the one-definition rule with no diagnostic on any compiler --
-// the layouts simply disagree at link time. Define it for a whole binary
-// or not at all.
+// Defining TESS_ENABLE_DIAGNOSTICS, even as 0, enables instrumentation
+// and exposes declarations such as PathCounters, TraceBuffer and the
+// WarningSink concept. Mixing modes across translation units violates
+// the one-definition rule and can silently change program behaviour.
 //
 // The pragma gives MSVC a link-time check; GCC and Clang have no equivalent
 // mechanism, so consistency there is the build system's job. This mirrors

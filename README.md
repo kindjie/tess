@@ -37,7 +37,7 @@ action →](https://tess.owx.dev/pathfinding-strategy-comparison/)
 - **[Reusable path work][strategy-comparison]** — share exact route caches,
   batches, and distance fields across repeated queries and groups of agents.
 - **[Small or very large worlds][residency-guide]** — keep every chunk in
-  memory or materialize chunks on demand within a fixed memory budget.
+  memory or materialize chunks on demand within a resident page budget.
 - **[Deterministic simulation][simulation-concepts]** — queue changes,
   schedule systems, move agents, and resolve conflicts in a repeatable order.
   Queued-operation results match for identical inputs, serially or on any
@@ -76,7 +76,7 @@ Use tess when:
   presentation;
 - many agents replan around edits, and you want reusable path work (route
   caches, batches, distance fields) and versioned change sets for a renderer;
-- the world is too large to keep resident and fits a fixed memory budget,
+- the world is too large to keep resident but its hot chunks fit a page budget,
   within the [limits of sparse residency][residency-guide]; or
 - you need queued edits whose results do not depend on worker count, given
   deterministic, operation-local kernels (see the
@@ -97,9 +97,9 @@ Look elsewhere when you need:
 
 ## Start with A*
 
-This complete program defines a small world, opens its tiles, and prints the
-result of an A* query. It is [`examples/quickstart.cc`](examples/quickstart.cc),
-compiled and run in CI; save it as `main.cc` to build it yourself:
+This complete program defines a small world, marks its tiles passable and
+prints the result of an A* query. CI builds and runs
+[`examples/quickstart.cc`](examples/quickstart.cc). Save it as `main.cc`:
 
 <!-- tess-snippet: readme-astar source=examples/quickstart.cc -->
 ```cpp
@@ -245,9 +245,10 @@ trend snapshots.
   strategies](https://tess.owx.dev/pathfinding-strategy-comparison/)
   — see A*, route caching, weighted batches, and distance fields operate over
   the same obstacle map.
-- [Examples](https://tess.owx.dev/examples/) — annotated, self-checking
-  programs from the quickstart to the flagship colony simulation.
-- [API reference](https://tess.owx.dev/api/) — the supported C++ surface.
+- [Examples](https://tess.owx.dev/examples/) — native programs and browser
+  demos from the quickstart to the colony simulation.
+- [API reference](https://tess.owx.dev/api/) — generated C++ reference,
+  including experimental APIs. Check the [support policy](docs/support.md).
 - [Roadmap](https://tess.owx.dev/roadmap/) — implemented, planned, and
   deliberately excluded work.
 

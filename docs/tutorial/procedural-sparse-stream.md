@@ -35,9 +35,10 @@ do not expand that set.
 
 [Open the sparse-stream example in a separate page](../../demo/sparse-stream/).
 
-The blue outline is the current required window. Green pages were newly
-generated at the most recent camera boundary, dark-blue pages were retained,
-and pink outlines show pages the existing least-recently-used policy evicted.
+The blue outline marks the required window. Green highlights pages generated
+in the last materialization pass. Dark blue shows other retained pages.
+Pink outlines mark the last least-recently-used evictions. The model counts
+retained pages every tick, so that count can include green pages.
 The model starts paused; **Start**, **Pause**, and **Reset** are ordinary DOM
 controls. Reduced-motion visitors get an explicit **Step** control instead of
 automatic animation.
@@ -145,18 +146,19 @@ for (std::size_t index = 0; index < impl_->agents.size(); ++index) {
 ```
 <!-- /tess-snippet -->
 
-There is no explicit eviction call. Once the fixed resident set is full,
-`ensure_resident()` selects a least-recently-used victim. Touching required
+At capacity, `ensure_resident()` evicts the least recently used page only
+when materializing a missing chunk. Touching required
 pages before adding missing pages keeps the entire required window ahead of
 non-required candidates in that policy.
 
 ## Unavailable is not unreachable
 
-An agent route can meet a non-resident page. With
-`ReportIndeterminate`, Tess reports `PathStatus::Indeterminate` instead of
-claiming `NoPath`. The agent waits textually and retries after the next
-streaming pass. The native fixture first searches across a missing bridge
-chunk, then materializes it and proves that the retry finds the route.
+With `ReportIndeterminate`, a missing endpoint can produce
+`PathStatus::Indeterminate`. A search that encounters missing chunks can
+still return `Found` through resident tiles. If it exhausts the known
+space without proving failure, it returns `Indeterminate`. The demo waits
+and retries unsuccessful queries. The native fixture materializes a
+missing bridge chunk and verifies that the retry succeeds.
 
 Normal goals remain inside the resident halo, so the live agents progress.
 This keeps the example focused on residency mechanics rather than pretending

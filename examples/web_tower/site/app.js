@@ -195,11 +195,8 @@ function draw() {
   }
 }
 
-// Agents standing on (x, y) of this floor, interpolated between fixed
-// ticks. An agent inside a stairwell sits on an odd slab level; drawing
-// only even levels would make it vanish for exactly the ticks this demo
-// exists to show, so an odd level is drawn against the floor below it
-// and lifted halfway to the next.
+// Interpolate positions between fixed ticks. Draw agents crossing an
+// odd slab level halfway above the floor below.
 function drawAgentsAt(x, y, level, floor, current, previous, alpha, count) {
   for (let i = 0; i < count; i += 1) {
     const cz = current[i * 3 + 2];

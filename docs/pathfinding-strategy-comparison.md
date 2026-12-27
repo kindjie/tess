@@ -60,7 +60,7 @@ The four choices differ in where repeated work appears:
 | One-off requests or mostly distinct goals | `astar_path` | Search scratch only |
 | Exact or same-goal suffix routes repeat | `cached_astar_path` | Stored routes |
 | Weighted requests arrive together | `weighted_path_batch` | Work within the batch |
-| Many starts share one unit-cost goal | distance field | One reverse search tree |
+| Many starts share one unit-cost goal | distance field | Remaining cost per reached tile |
 
 Route caches, weighted batches, and the two-call distance-field API all support
 dense and sparse-resident worlds. Persistent distance-field *products* are a
@@ -220,7 +220,7 @@ multiply every cell by invalidation policy:
 
 | Retained work | Edit behavior | Evidence reported |
 | --- | --- | --- |
-| Exact route cache | Any world change clears the cache | Clears, misses, entries, and retained path nodes |
+| Exact route cache | An observed content-version or residency change clears the cache on the next check | Clears, misses, entries, and retained path nodes |
 | Scoped-feasible route cache | Dense unit-cost worlds can preserve routes whose chunks did not change | Existing on-path and off-path edit benchmarks |
 | Field product/cache | Product dependencies decide whether replay remains valid | Exact product and cache bytes plus warm replay timings |
 | Transient field or batch | Nothing survives the call | No invalidation mode or invented retained-byte total |
@@ -229,8 +229,11 @@ Scoped-feasible reuse guarantees a legal route with truthful cost, not fresh
 optimality: an unrelated edit that opens a shortcut can leave a previously
 optimal route suboptimal. Sparse worlds retain whole-world sensitivity.
 
-Run the controlled comparison on a target machine with an environment metadata
-file and a memory limit appropriate to that host:
+Create `environment.json` with the keys `platform`, `memory_bytes`,
+`operating_system`, `compiler`, `cmake`, `build_config`, `source_commit`,
+`affinity`, `power` and `notes`. Report physical memory in bytes as an
+integer. Set `--memory-limit-gib` strictly below that capacity. This example
+requires more than 12 GiB of physical memory.
 
 ```sh
 cmake --preset bench
@@ -245,8 +248,9 @@ python3 tools/path_strategy_campaign.py primary \
 
 The driver interleaves paired arms in fresh processes, checkpoints each cell,
 and rejects an unstable cell from crossover calculation. Its separate
-`capacity` mode runs ascending grid and request ladders with per-process time
-and address-space limits, then stops a ladder at its first incomplete rung.
+`capacity` mode runs ascending grid and request ladders. Each process has
+a time limit and either an address-space limit or, on macOS, a sampled RSS
+watchdog. The first incomplete rung stops that ladder.
 The decision remains workload-specific: inspect both timing and counters, and
 retain the simpler API when the measured benefit does not justify another
 invalidation or grouping lifecycle.
@@ -338,8 +342,8 @@ already below the application budget.
 
 ### Route cache: repeated paths on an unchanged map
 
-`cached_astar_path` stores exact routes and same-goal suffixes. A first request
-still performs A\*; a repeat can return without expanding search nodes.
+`cached_astar_path` stores routes from A\* searches. A cache hit can
+return a path without expanding search nodes.
 
 <!-- tess-snippet: strategy-cache source=examples/pathfinding_strategies_model.cc -->
 ```cpp
@@ -354,10 +358,16 @@ snapshot.requests[1] = copy_result(repeated);
 ```
 <!-- /tess-snippet -->
 
-The cache is caller-owned and bounded. Its world fingerprint invalidates stale
-entries in exact mode; scoped feasibility is a deliberate alternative with a
-different optimality contract. Read the
-[route-cache specification](architecture/path.md) before choosing that policy.
+Keep one cache per world. Report edits so content versions advance. Use
+`mark_content_changed(key)` when a write needs only version invalidation.
+Exact modes check the world's versions before reuse.
+
+The default `UnitRouteStaleness::WholeWorldExact` allows same-goal suffix
+hits. A suffix can have the optimal cost but follow different tiles from a
+fresh search. For lockstep or replay independent of cache history, choose
+`UnitRouteStaleness::WholeWorldExactKeyOnly` or disable route caching.
+`ScopedFeasible` can retain routes after edits elsewhere and miss a new
+shortcut. See the [route-cache specification](architecture/path.md).
 
 ### Weighted batch: group work arriving together
 
@@ -383,8 +393,9 @@ verify that a real request set contains the reuse the batch was meant to find.
 
 ### Distance field: many starts, one goal
 
-A reverse distance field builds one goal-rooted search tree. Every matching
-start then reconstructs a path from that field instead of running another A\*.
+A reverse distance field records the remaining cost to the goal for each
+reached tile. From any matching start, reconstruct a path by descending
+those labels without another A\* search.
 
 <span id="distance-fields-and-flow-fields"></span>
 
@@ -429,7 +440,7 @@ coordination resolves tile conflicts only after routes have been planned.
 | --- | --- | --- |
 | Search | Unit-cost A\* and weighted A\* | <span class="strategy-status strategy-status--released">Released</span> Exact, deterministic per-request routes over orthogonal, diagonal, and axial-hex movement models. |
 | Search | Reverse BFS, reverse Dijkstra, and bounded-cost bucket search | <span class="strategy-status strategy-status--released">Released</span> Shared-goal distance labels: regular unit-cost models use BFS, weighted or non-unit models use Dijkstra, and small bounded integer costs can use an exact Dial-style queue. |
-| Reuse | Exact/suffix route cache, weighted batch, and field-product cache | <span class="strategy-status strategy-status--released">Released</span> Workload policies layered over the searches above; they do not introduce another route-quality objective. |
+| Reuse | Route cache with optional suffix hits, weighted batch, and field-product cache | <span class="strategy-status strategy-status--released">Released</span> Exact-key-only caching preserves the tile sequence of a fresh search. Scoped feasibility can sacrifice optimality after edits. |
 | Topology | Reachability precheck, coarse region/portal routes, and chunk corridors | <span class="strategy-status strategy-status--released">Released</span> Coarse products can rule out known disconnection or guide exact segments; the automatic chunk-portal builder does not claim globally optimal portal selection. |
 | Coordination | Joint movement and PIBT | <span class="strategy-status strategy-status--released">Released</span> Resolve contention between independently planned routes. They are movement algorithms, not globally optimal multi-agent pathfinding. |
 | Future fields | Flow, congestion, and influence products | <span class="strategy-status strategy-status--designed">Designed, not shipped</span> The [roadmap](roadmap.md#future-and-deferred-extensions) keeps these explicit; today, callers can express congestion through a weighted cost field. |

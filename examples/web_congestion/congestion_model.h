@@ -9,15 +9,15 @@ namespace tess::examples::web_congestion {
  * The congestion-pricing laboratory: wraps the colony tutorial's
  * simulation unchanged and layers the pre-registered pricing policies
  * on top through the model's native seam, scoping replans with the
- * experimental route-crossing query. The colony demo stays a tutorial;
- * this model owns every pricing experiment, and the evidence screens
- * drive exactly this code path.
+ * experimental route-crossing query. Early screens used a separate
+ * implementation.
  *
  * Policy ids are the evidence vocabulary (issue #269): 0 off; 1 prox1,
  * 2 prox2, 3 self, 4 decay, 5 stalled, 6 demand, 7 queue; 8 peak1,
  * 9 cool, 10 queue2, 11 stallpeak, 12 stallcool, 13 peakcool; 14-22
- * the amendment-5 factorial; 23-28 the amendment-6 period/cap
- * configurations.
+ * the amendment-5 factorial. IDs 23-28 vary period or cap. ID 29
+ * escalates the stall price, 30 radiates it and 31 applies it along
+ * the remaining route.
  */
 class CongestionModel {
  public:
@@ -61,27 +61,25 @@ class CongestionModel {
   [[nodiscard]] auto movement_waits_last_tick() const noexcept -> int;
   /// Agents asked to replan by the scoped selection since construction.
   [[nodiscard]] auto scoped_replans() const noexcept -> long long;
-  /// Search nodes expanded by exact replans since construction.
+  /// Sum of the last planning expansion count sampled per host call.
   [[nodiscard]] auto expansions_total() const noexcept -> long long;
-  /// Sum over ticks of the post-drain planning backlog (queue latency).
+  /// Sum of the pending plan count sampled per host call.
   [[nodiscard]] auto pending_integral() const noexcept -> long long;
   /// Enables amendment-10 replan-productivity measurement. Off by
-  /// default: it fingerprints every retained route each tick, which is
+  /// default: it fingerprints every retained route per call, which is
   /// affordable for evidence runs but not free, so runs with it enabled
   /// must not be used for wall-time comparisons.
   void set_measure_productivity(bool enabled) noexcept;
-  /// Amendment 11: use one definition of "stalled" for every policy
-  /// family (consecutive ticks unmoved, with the snapshot families
-  /// thresholding that counter at the repricing period) and admit only
-  /// agents with an outstanding goal. Off by default so the
-  /// pre-amendment arms remain reproducible.
+  /// For snapshot stall tests, count consecutive unmoved calls with
+  /// an outstanding goal instead of comparing positions at repricing.
+  /// Drive one fixed tick per call to measure duration in ticks.
   void set_settled_stall(bool enabled) noexcept;
   /// Searches the drain ran (denominator) and how many replaced an
   /// agent's route with a different one (numerator).
   [[nodiscard]] auto replans_drained() const noexcept -> long long;
   [[nodiscard]] auto replans_changed() const noexcept -> long long;
-  /// Amendment-10b rescue counters: stalled agents that received a
-  /// replaced route, and how many moved within the deadline.
+  /// Stalled agents armed after a route change and those subsequently
+  /// observed with a goal and zero stall duration within the deadline.
   [[nodiscard]] auto rescue_armed() const noexcept -> long long;
   [[nodiscard]] auto rescue_success() const noexcept -> long long;
 

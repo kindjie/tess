@@ -42,9 +42,8 @@ and is exported by `tess/tess.h`.
   the current bump offset. It does not allocate when existing capacity is
   sufficient. Zero-count requests, byte-count overflow, and capacity
   exhaustion all return an empty span and leave `used_bytes()` unchanged.
-  `T` must be trivially default-constructible and trivially destructible
-  (implicit-lifetime), so the spans over the implicitly created objects in
-  the `std::byte` array storage are well-defined.
+  `T` must be trivially default-constructible and trivially destructible, with
+  `alignof(T) <= alignof(std::max_align_t)`.
 - `BlockDiagnostics` owns caller-reusable counters for serial block execution.
   It currently records `scratch_allocation_failures`, with explicit
   `record_scratch_allocation_failure()` and `reset()` calls.
@@ -167,11 +166,10 @@ remains inside the chunk or needs an explicit transition.
 A domain is a snapshot of chunk keys; the block layer neither loads nor pins
 chunks. On a sparse world each `ChunkView` resolves its key once with the
 world's checked lookup, and a key that is not resident when it is visited
-stops the process with a diagnostic in every build. Evicting a chunk,
-including through an `ensure_resident` call that triggers LRU eviction,
-therefore expires every domain that names it: build the domain after the
-residency changes and iterate it before the next. On an always-resident
-world the view binds with the unchecked lookup and pays no residency check.
+stops the process with a diagnostic in every build. The domain records no
+generations. Eviction followed by rematerialization before a visit selects the
+replacement page. Keep residency stable when page identity matters.
+Always-resident views use unchecked lookup.
 
 ## Remaining TDD Differences
 
@@ -184,16 +182,16 @@ layer built above it:
   the raw view.
 - Scratch and diagnostic pointers are caller-owned and optional. The raw layer
   does not provide planner-owned arenas or cross-thread diagnostic reduction.
-- Only `ReadOnly` is enforced, and only through policy-typed block
-  contexts and `for_each_chunk<Policy>`. `UniquePerTile`, `UniquePerChunk`,
-  and `Unsafe` still record intended write discipline without ownership checks
+- Both compile-time and runtime dispatch expose const chunk views for
+  `ReadOnly`. Runtime dispatch fails fast for an invalid policy or
+  incompatible callback. `UniquePerTile`, `UniquePerChunk` and `Unsafe` record
+  intended write discipline without ownership checks
   in raw block iteration. Queued-operation phase planning adds the first
   conservative parallel ownership check for planned `UniquePerChunk` work.
 - Direct block iteration remains serial. Planned `UniquePerChunk` operations
   can run through the production worker-pool phase executor.
-- Domains are chunk-key snapshots. On a sparse world the layer does not
-  manage residency: a key evicted after the snapshot fails fast rather than
-  being loaded or skipped. Tile subranges are not covered.
+- Domains snapshot chunk keys only. They neither pin pages nor cover tile
+  subranges.
 - Field access stays on `ChunkPage` spans instead of introducing kernel
   parameter binding or generated accessors.
 

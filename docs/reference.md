@@ -45,9 +45,8 @@ workflow or design choice.
 
     ---
 
-    Doxygen pages for the supported public C++ surface of this documentation
-    version. Authored symbol links and API return navigation stay within the
-    current documentation version.
+    Doxygen covers this version's public headers, including experimental
+    APIs. Check the [stability policy](support.md) before adopting an API.
 
     [:octicons-arrow-right-24: API reference](../api/)
 

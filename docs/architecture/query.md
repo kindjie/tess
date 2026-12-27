@@ -19,12 +19,13 @@ never cross rows or z slices.
   Euclidean lattice ball, clipped to the shape. Integer square-root correction
   avoids floating-point boundary ambiguity.
 - `for_each_chunk_span<Shape>(chunk, local_box, fn)` clips a chunk-local box
-  and reports canonical world coordinates.
-- `SpanQueryStats` reports emitted spans and represented tiles.
+  and reports canonical world coordinates. An invalid key asserts when
+  assertions are enabled and otherwise returns empty statistics.
+- `SpanQueryStats::spans` and `tiles` are 64-bit counters that saturate at
+  `UINT64_MAX`.
 
-The span count is 32-bit. A wider logical row is split into adjacent spans
-without dropping tiles. Coordinate arithmetic is checked and bounded by the
-shape constraints, including shapes whose axes exceed 32 bits.
+`TileSpan::x_count` is a 32-bit run length. Wider logical rows split into
+adjacent spans without dropping tiles.
 
 Reference tests compare 100,000 seeded box and radius queries across top-down,
 vertical, and 3D shapes. The warm emitter path performs no dynamic allocation.

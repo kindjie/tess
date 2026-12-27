@@ -13,7 +13,7 @@
 
 namespace tess {
 
-/// Identifies one dirty tile for a renderer to reread from the world.
+/// Identifies one tile in a clipped dirty box for a renderer to reread.
 struct RenderTileDelta {
   Coord3 coord{};
   ChunkKey chunk_key{};
@@ -90,7 +90,8 @@ void emit_chunk_render_deltas(const World& world, ChunkKey chunk_key,
 
 }  // namespace detail
 
-/// Appends deltas for matching dirty tiles without clearing their dirty bits.
+/// Appends a delta for every tile in each matching clipped dirty box, including
+/// unchanged tiles. Leaves the dirty bits set.
 ///
 /// Sparse worlds visit resident chunks only. Appending may allocate through
 /// `out`; reserve it first when allocation-free collection is required.
@@ -116,7 +117,7 @@ void collect_render_tile_deltas(std::vector<RenderTileDelta>& out,
   }
 }
 
-/// Collects matching dirty tiles into a newly allocated result vector.
+/// Collects clipped dirty-box invalidations into a new vector.
 template <typename World>
 [[nodiscard]] auto render_tile_deltas(const World& world, DirtyMask dirty_mask)
     -> std::vector<RenderTileDelta> {

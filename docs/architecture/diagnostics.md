@@ -88,19 +88,17 @@ types do not exist when it is undefined).
 
 - `Warning` is a non-owning record: a `WarningCategory` origin tag, a
   `std::string_view message`, a numeric `detail`, and a `std::source_location
-  where` that defaults to the construction site. As with `PathView`, the
-  `message` must reference storage that outlives every sink that retains the
-  warning (string literals or other static storage); a sink copies the record
-  by value but never the pointed-to characters. This precondition is not
-  compiler-enforceable.
+  where` that defaults to the construction site. The message must outlive
+  every sink retaining the warning. Copying the record does not copy the
+  characters.
 - `WarningSink` is a concept: any type with a `noexcept warn(const Warning&)`.
   `NullWarningSink` discards every warning and is the zero-cost default for a
   parameter that must satisfy the concept.
-- `BufferedWarningSink<Capacity>` is a caller-owned fixed-capacity ring with
-  inline `std::array` storage, so `warn()` never allocates. When full it
-  overwrites the oldest warning and counts the loss in `dropped()`; indexing
-  is oldest-first (`operator[](0)` is the oldest retained warning). `clear()`
-  resets the window and the dropped count.
+- `BufferedWarningSink<Capacity>` requires `Capacity > 0` and uses a
+  fixed-capacity inline `std::array` ring. `warn()` never allocates. A full
+  ring overwrites the oldest warning and counts the loss in `dropped()`. Index
+  zero holds the oldest retained warning. `clear()` resets the window and
+  dropped count.
 
 No tess library code raises warnings yet; the sink is a foundational primitive
 for later stages (queued-ops result reasons, scheduler budgets).
@@ -114,11 +112,11 @@ capture, gated by the same `TESS_ENABLE_DIAGNOSTICS` switch.
   `Queued`, `Planner`, `Scheduler`, `Render`); `Count` is a sentinel used to
   size the per-category timing array and must not be recorded against.
   `trace_category_count` is the corresponding public array-bound constant.
-- `TraceRecord` is one structured point: a category, a non-owning
-  `std::string_view label` (same static-storage contract as `Warning::message`
-  and `PathView`), a `value` datum, a monotonic `sequence` ordinal, and a
-  `TraceRecordKind` distinguishing events from duration spans. Duration spans
-  additionally carry inclusive allocation and deallocation byte deltas.
+- `TraceRecord` contains a category, a borrowed `std::string_view label`, a
+  `value`, a monotonic `sequence` ordinal and a `TraceRecordKind`
+  distinguishing events from duration spans. The label must outlive every
+  reader of the trace or a snapshot borrowing it. Static strings work well.
+  Duration spans also carry inclusive allocation and deallocation byte deltas.
 - `TraceBuffer` is caller-owned. It wraps a `std::span<TraceRecord>` the caller
   supplies (which must outlive the buffer and any scope targeting it) and holds
   an inline per-category `TraceCategoryStats` accumulator, so nothing here
@@ -172,8 +170,8 @@ sinks. `TimingSnapshot` copies every category's `TraceCategoryStats` out of a
 bundles copies of the `PathCounters`, `AllocationCounters`, and
 `QueuedPhaseCounters` a caller owns alongside a `TimingSnapshot` and the newest
 `diagnostics_snapshot_trace_capacity` (currently 64) trace records. Records
-omitted by this bound are included in the snapshot's dropped count. Trace
-labels retain the trace API's static-storage contract.
+omitted by this bound are included in the snapshot's dropped count. The copied
+records still borrow their labels.
 `capture_timing` and `capture_diagnostics` assemble the copies without
 allocating.
 
@@ -213,9 +211,11 @@ translation units under the same diagnostics gate. It keeps path, queue, and
 allocation counters frame-local, but merges each active frame's timing sample
 into the displayed history so the sample, average, minimum, and maximum
 columns remain meaningful even when the browser exposes a coarse monotonic
-clock. Allocation events are consumer-instrumented: a one-time presentation
-snapshot proves balanced capture, while reserved warm ticks may correctly
-remain zero.
+clock. The example instruments a one-time presentation snapshot. The probe
+allocates and frees its vector on the first active tick after reset. Later
+ticks skip the probe and can report zero allocation events. To measure
+reserved warm ticks, instrument the workload's allocators and scope the
+counters around the tick itself.
 
 When diagnostics are enabled, `Schedule::run_tick` automatically records a
 `Scheduler` duration named `schedule_tick` and one nested duration named after
@@ -276,10 +276,10 @@ result that later goes stale before retirement is reclassified from
 both identity verdicts for tools without binding any UI toolkit.
 
 The colony diagnostics host attaches its accountant before admitting the
-first agent goal and observes it once per fixed tick. Its ImGui helper for
-`FlowHealthSnapshot` is example-local during the release-candidate cycle;
-tess adds no public panel API. This lifecycle flow accounting is distinct from
-a pathfinding flow field, which would retain per-tile movement directions.
+first agent goal and observes it once per fixed tick. Core diagnostics exports
+`FlowHealthSnapshot`. The web diagnostics example supplies its own ImGui panel
+outside the library API. Lifecycle flow accounting is distinct from a
+pathfinding flow field, which would retain per-tile movement directions.
 
 ## Deliberate Limits
 

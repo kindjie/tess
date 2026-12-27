@@ -73,7 +73,7 @@ def test_accessible_surface_and_docs_name_lifecycle_flow_accounting():
     assert f'querySelector("#{state}")' in app
   assert "lifecycle flow accounting" in guide.lower()
   assert "pathfinding flow field" in guide.lower()
-  assert "reserved warm ticks" in architecture.lower()
+  assert "skip the probe" in " ".join(architecture.lower().split())
   assert "lifecycle flow accounting" in terminology.lower()
   assert "lifecycle flow accounting" in abbreviations.lower()
 

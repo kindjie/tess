@@ -14,14 +14,12 @@ example.
 
 ## Robotics prototyping: occupancy grids and replanning
 
-A tess world with a passability field is an occupancy grid, and the
-dirty-driven loop is a replanner. `examples/stairs_3d.cc` demonstrates the
-full cycle in under two hundred lines: build a two-level world joined by a
-stair transition, verify reachability with the
-[topology precheck](architecture/topology.md), then demolish the stair —
-a direct field write, followed by handing that tile's chunk key to
-`tess::update_region_graph`, which refreshes only the affected chunks, so
-the next query correctly reports the goal unreachable.
+A tess world with a passability field is an occupancy grid.
+`examples/stairs_3d.cc` checks reachability between two levels with
+and without a stair provider. It runs a [precheck](architecture/topology.md)
+before demolishing the stair. It then passes the edited chunk key to
+`tess::update_region_graph` and verifies that the graph no longer connects
+the levels.
 
 Supplying that chunk key is the caller's job, and the example is showing
 the discipline rather than boilerplate: a field write does not make a
@@ -36,8 +34,8 @@ Mapped to robotics vocabulary:
 
 - **Occupancy update** — a field edit paired with the chunks it dirtied,
   not a full-map rewrite.
-- **Replan trigger** — `Cadence::on_dirty(mask)` runs the planner exactly
-  when the map changed.
+- **Replan trigger** — `Cadence::on_dirty(mask)` runs the planner on
+  matching pending notifications or an explicit request.
 - **Feasibility gate** — the precheck rejects definitively unreachable
   goals without expanding the grid; only `Unreachable` is trusted, so it
   never wrongly fails a solvable query.
@@ -54,13 +52,13 @@ replaces, continuous-space planners and ROS-style middleware.
 
 `examples/ant_farm_vertical.cc` is an agent-based model wearing game
 clothes: a vertical cross-section world where a colony of ants shares one
-multi-goal distance field through the byte-budgeted `FieldProductCache`
+multi-goal distance field through a `FieldProductCache`
 instead of searching independently. The same shape serves evacuation,
 foraging, and diffusion-style studies:
 
-- **Arbitrary per-tile state** — a [field schema](getting-started.md)
-  holds whatever the model needs (pheromone, hazard, capacity), not just
-  passability.
+- **Per-tile state** — a [field schema](getting-started.md) can hold
+  values such as pheromone levels, hazards and capacities. Use an ID or
+  handle for state that does not satisfy `TileFieldValue`.
 - **Population-scale routing** — agents sharing a goal set amortize one
   field build; the [pathfinding note](architecture/path.md) maps each
   workload shape to its API.
@@ -80,9 +78,8 @@ runs the [schedule](architecture/simulation.md) under its own fixed-step
 clock and simply omits the render bridge, which is optional. When
 observers do exist (a network mirror, a monitoring UI), `DeltaFrame`
 versioning gives them gap detection and explicit resynchronization:
-frames record what changed (individual tiles or box-granular dirty
-bounds), and the consumer re-reads those tiles from the authoritative
-world — or ships the values over its own channel — instead of rescanning
-the map.
+incremental frames identify tiles or dirty bounds to refresh from the
+authoritative world or an application channel. Start with a baseline
+and request another after a version gap or truncation.
 `examples/render_delta_consumer.cc` shows a consumer maintaining shadow
 state this way.

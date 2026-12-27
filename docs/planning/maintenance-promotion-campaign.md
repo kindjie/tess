@@ -15,9 +15,10 @@ legs.
 
 The controlled campaign decides only whether `DirtyBitScheduler` graduates.
 It cannot block graduation of the stable task, handle, result, adapter, and
-immediate-execution contract after correctness passes. Hosted Linux maintenance
-thresholds remain advisory; this one-off M3 and Steam Deck campaign does not
-calibrate them.
+immediate-execution contract after correctness passes. Hosted Linux
+maintenance benchmarks include enforced limits and informational entries.
+Neither decides promotion. The M3 and Steam Deck campaign leaves those
+limits unchanged.
 
 The candidate's canonical path-result and missing-chunk policy changes are
 covered by the exact-commit normal and sanitizer gates. They do not add a cell

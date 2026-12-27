@@ -101,17 +101,18 @@ struct NavigationResult {
  * constant work. A single seed or edge item can relocate and reindex all
  * n labels in expected O(n) work, O(n^2) under pathological collisions.
  * The final reverse pop initializes the guidance index in O(n) for n
- * reached labels. Export does not rehash. No item scans a whole adjacency.
- * Allocator/callback time is outside the bound.
+ * reached labels. Export does not rehash. Enumeration resumes between edge
+ * candidates. A native grid lookup can scan up to ten geometric candidates
+ * twice to recover a reverse edge's forward identity. Allocator time, domain
+ * callbacks and sparse-directory collision probes are outside the item bound.
  * Construction moves inputs; explicit snapshot preparation and destruction are
  * not query steps. Cancellation is constant work; storage is released on query
  * destruction, outside advance. A work allowance is not a wall-clock guarantee.
  *
- * UINT64_MAX is reserved; representable costs are [0, UINT64_MAX-1]. A summed
- * overflow cannot beat any representable path; it is skipped and reported if no
- * representable route exists. Guidance refuses only while an overflow endpoint
- * lacks a finite alternative. Overflow placeholders count toward max_nodes.
- * A provider's overflow probe stops conservatively.
+ * UINT64_MAX is reserved. An overflowing sum reserves a label for an unseen
+ * endpoint. It counts toward max_nodes. A later finite alternative resolves
+ * the overflow. Unresolved labels cause Overflow at frontier exhaustion.
+ * Explicit domain or edge overflow ends either query direction immediately.
  * General allocation/callback exceptions propagate; after an exception discard
  * this query (no retry guarantee). All access is externally synchronized.
  *

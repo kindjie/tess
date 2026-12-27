@@ -12,6 +12,8 @@ Published on the documentation site:
 - [Tutorials](tutorials.md): connected learning paths for pathfinding,
   flow field steering, colony composition, strategy selection, and congestion
   pricing.
+- [Procedural sparse streaming](tutorial/procedural-sparse-stream.md):
+  bounded residency, generation and eviction.
 - [Decision guide](guide/README.md): one page per architectural decision
   — branches, criteria, and links into the tutorial and concept notes.
 - [Installation](packaging.md): supported installation paths and registry
@@ -39,6 +41,10 @@ Published on the documentation site:
   deferred extensions), and out-of-scope work.
 - [Support](support.md): adopter help, issue, and compatibility guidance;
   the canonical 1.x source-compatibility contract.
+- [Integration policy](integration-policy.md): runtime guarantees,
+  configuration requirements and supported toolchains.
+- Upgrade guides for [1.2](upgrade-1.2.md), [1.1](upgrade-1.1.md)
+  and [1.0](upgrade-1.0.md).
 - [For agents](for-agents.md): machine-adoption recipe; `llms.txt` is
   the site-root page map for LLM tooling.
 

@@ -20,7 +20,7 @@ struct TileSpan {
                                    TileSpan rhs) noexcept = default;
 };
 
-/// Counts exact canonical tiles and emitted x-axis runs for one query.
+/// Counts emitted x-axis runs and tiles. Both counters saturate at UINT64_MAX.
 struct SpanQueryStats {
   std::uint64_t spans = 0;
   std::uint64_t tiles = 0;

@@ -181,27 +181,11 @@ struct IntentPayloadView {
    * Returns the batch as `std::span<const T>`; `holds<T>()` is a
    * precondition.
    *
-   * Once the precondition holds, an empty result means the batch is empty
-   * and nothing else. Before, it also meant "this view carries some other
-   * type" and "this view carries nothing at all", so a caller that asked
-   * for the wrong type processed zero items every operation batch with no
-   * signal —
-   * the failure the assertion now names. Use `holds<T>()` where the type
-   * is genuinely in question, and `bound()` to skip payloadless
-   * operations.
-   *
-   * The typed `OperationBatch` entry points pair each `OperationKind` with the
-   * payload type it names, so a consumer dispatching on `kind` over
-   * operations from those entry points has the type fixed for it and a
-   * mismatch is a caller bug. Nothing enforces that pairing on a
-   * hand-built `QueuedOperation` or `PlannedOperation::create`, whose
-   * `kind` and `payload` are independent fields.
-   *
-   * With assertions compiled out the empty span remains the fallback, so
-   * a release build degrades to the old silent behaviour rather than
-   * reading the batch as the wrong type — which also means the "empty
-   * means empty" reading above is only true there when the caller has
-   * checked `holds<T>()` itself.
+   * Typed `OperationBatch` entry points select the kind. The descriptor's
+   * request type determines the element type, so `kind` alone cannot establish
+   * it. Use `bound()` to detect a payload and `holds<T>()` to check its type.
+   * A mismatch asserts with assertions enabled and otherwise returns an
+   * empty span. When the type matches, an empty span means an empty batch.
    */
   template <typename T>
   [[nodiscard]] auto as() const noexcept -> std::span<const T> {

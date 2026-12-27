@@ -27,10 +27,8 @@ using Stairs = tess::StairTransitions<StairTag>;
 
 constexpr auto kStairFoot = tess::Coord3{2, 1, 0};
 
-// Ground floor passable on rows y < 2; an upper platform over impassable
-// ground (rows y in [2,4)) so no vertical face adjacency connects the
-// levels; the offset stair from the passable ground row is the only
-// link.
+// The ground is passable except beneath the upper platform at
+// x in [0,4), y in [2,4). The offset stair is the only link.
 void build_keep(World& world) {
   for (std::int64_t y = 0; y < 8; ++y) {
     for (std::int64_t x = 0; x < 8; ++x) {
@@ -97,8 +95,8 @@ auto run() -> int {
     return 1;
   }
 
-  // The path runtime's precheck reads the same graph, so an agent asked
-  // to climb gets a Reachable verdict instead of a doomed A* search.
+  // A matching provider gives a Reachable verdict. A caller that needs
+  // a path must still run a search.
   // Provider identity is part of the graph snapshot contract: passing
   // Stairs{} here proves that the precheck and graph use the same transition
   // semantics. Omitting it intentionally means adjacent-only transitions and

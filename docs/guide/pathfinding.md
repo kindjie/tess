@@ -47,17 +47,19 @@ order and stop at the first match. When unsure, start with plain
 `astar_path` — every other branch is an optimization you adopt when a
 measured workload justifies it.
 
-1. **Do many querents share a goal set?** Shared goals on unit-cost
-   terrain → build one distance-field product and reuse it. The product
-   family is dense-only: on a `SparseResidentWorld`, use the batch or
-   per-request branches instead.
-2. **Are requests weighted, with goals that repeat?** →
-   `weighted_path_batch` amortizes one bounded field per repeated goal;
-   all-distinct goals fall back to per-request weighted A*.
-3. **Do identical routes repeat on an unchanged map?** →
-   `cached_astar_path`, with caller-driven invalidation
-   (`UnitRouteCache::invalidate_if_world_changed`) — the
-   [pathfinding note](../architecture/path.md) specifies the contract.
+1. **Do many agents share a goal set?** On a dense world, reuse a
+   distance-field product with `FieldProductCache`. For a single shared
+   goal on a sparse world, use `build_distance_field` or
+   `build_weighted_distance_field`. Read paths from scratch while the
+   world, residency and movement rules still match the build.
+2. **Do weighted goals repeat in a batch?** `weighted_path_batch` can
+   share a reverse field per goal. Eligible adjacent orthogonal searches
+   use bounded buckets. Other models or excessive costs can use a heap.
+   Individual requests can fall back to weighted A*.
+3. **Do identical unit-cost routes repeat?** Keep one `UnitRouteCache`
+   per world. Call `invalidate_if_world_changed` before the first
+   `cached_astar_path` to capture the initial versions. After edits,
+   publish content-version changes and check again before the next lookup.
 4. **Otherwise** — `astar_path`, or `weighted_astar_path` with a
    movement class when passability or cost differs per unit.
 
@@ -66,10 +68,10 @@ measured workload justifies it.
 | Workload | API | Example |
 | --- | --- | --- |
 | Few one-off unit-cost queries | `astar_path` | `examples/queued_path.cc` |
-| Per-unit rules or terrain costs | `MovementClass` + `weighted_astar_path` | `examples/path_agents.cc` |
+| Per-unit rules or terrain costs | `MovementClass` + `weighted_astar_path` | `examples/web_traffic/traffic_model.cc` |
 | Many agents, shared goal set (dense worlds only) | distance-field product + `FieldProductCache` | `examples/ant_farm_vertical.cc` |
 | Weighted per-tick batches, repeated goals | `weighted_path_batch` | below |
-| Repeated identical routes, unchanged map | `cached_astar_path` | below |
+| Repeated identical routes, unchanged map | `cached_astar_path` | `examples/documentation.cc` |
 
 The [pathfinding note](../architecture/path.md) holds the normative
 workload charts and semantics; this page only routes into them.
@@ -84,8 +86,7 @@ workload charts and semantics; this page only routes into them.
   share a goal set.
 - **World storage:** single-shot A*, route caches, and weighted batches support
   dense and sparse-resident worlds. Persistent distance-field products are
-  dense-only; use a supported batch or per-request strategy when sparse
-  residency is required.
+  dense-only. Scratch-backed fields also work on sparse worlds.
 - **Scope:** tess plans grid routes. It is not a navigation-mesh generator or a
   continuous-space planner, and it does not compute globally optimal
   multi-agent plans. Joint movement and PIBT resolve contention when agents
@@ -167,17 +168,18 @@ const auto nearest = tess::nearest_target<World, PassableTag>(
     [congestion pricing guide](congestion.md) records its evidence and
     the screened alternatives.
 
-    Routing itself is optimal per agent — a route is planned without
-    reference to where other agents are. Contention is resolved at *move*
-    time instead, by two shipped tiers. Joint movement admits a tick's
-    moves together so agents never stack (on a sparse world, as long as
-    occupancy is restored for a chunk that was evicted under an agent;
-    see the [ECS note](../architecture/ecs.md#sparse-residency)), and by default
-    (`SwapPolicy::Forbid`) a mutually blocked pair stays blocked rather than exchanging
-    tiles; `Permit` and `PermitOnDeadlock` relax that deliberately. The
-    opt-in PIBT tier additionally lets a blocked agent yield *off* its
-    route, which resolves a head-on that `Forbid` alone leaves blocked.
-    Neither movement tier spreads a crowd across alternative routes.
+    Exact searches optimize individual routes under the supplied movement
+    and cost rules. `ScopedFeasible` reuse and `PortalFirst` can return
+    legal routes above the current optimum. Joint movement prevents agents
+    from stacking. On sparse worlds, restore occupancy after eviction
+    under an agent (see [ECS](../architecture/ecs.md#sparse-residency)).
+    `SwapPolicy::Forbid` prevents a blocked pair from exchanging tiles.
+    `Permit` and `PermitOnDeadlock` relax this rule.
+
+    The dense-only PIBT tier lets agents yield off their routes. This can
+    resolve a head-on when a legal yield exists. Match the ranking
+    oracle to movement passability. Progress depends on adaptive priorities
+    and suitable topology. Neither tier spreads agents across routes.
     At planning time, callers can price congested tiles or pass a nonzero
     `PathTieBreak` seed to `weighted_astar_path`. Different seeds can pick
     different optimal routes even on open unit-cost floor. Repeating a seed

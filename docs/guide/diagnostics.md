@@ -97,12 +97,10 @@ next fixed tick applies it.
 
 ## Read allocation zero honestly
 
-Allocation diagnostics are consumer-instrumented. Tess does not intercept
-hidden allocations in an adopter's runtime. This demo records a bounded,
-consumer-owned presentation snapshot during readiness; after capacity has
-been reserved, ordinary warm ticks may correctly show zero allocations and
-zero frees. Zero is evidence about the installed hooks and measured interval,
-not a claim that every layer of the process allocated nothing.
+During readiness the demo creates and destroys an instrumented snapshot
+of agent positions. Later ticks skip this one-time probe and can report
+zero allocations and frees. The counters cover only the instrumented
+consumer snapshot.
 
 ## Other branches
 

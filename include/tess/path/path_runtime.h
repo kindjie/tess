@@ -815,13 +815,12 @@ class PathRequestRuntime {
   // across classes would serve one class's route for another. Each unit
   // process call binds the runtime to its (normalized) class; a rebind
   // clears the unit caches -- correct even on misuse -- and counts in
-  // stats().class_cache_invalidations. One runtime per (world, class) is
-  // therefore the PERF contract, not a correctness precondition. The
+  // stats().class_cache_invalidations. Sharing a runtime across classes
+  // is therefore safe but slow; sharing it across worlds is not safe. The
   // field-product cache already folds the class identity into its keys, and
   // the weighted batch keeps no cross-call cache. The portal segment cache
   // binds through for_class(), so a class change safely clears its entries.
-  // Keeping one runtime per (world, class) remains the performance contract:
-  // it avoids both kinds of conservative whole-cache rebind invalidation.
+  // One runtime per class avoids both kinds of whole-cache invalidation.
   void bind_unit_class(std::uintptr_t identity) noexcept {
     if (bound_unit_class_ == identity) {
       return;

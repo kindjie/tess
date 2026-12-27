@@ -1,17 +1,9 @@
 #!/usr/bin/env bash
 # Find and delete leftover campaign instances, independent of any driver.
 #
-# The driver has three kill switches (GCE's --max-run-duration, the
-# instance self-deleting, and the driver's EXIT trap). All three share a
-# blind spot: they only protect a run whose driver is still alive or
-# whose instance reached its cap. A SIGKILLed driver, a laptop that
-# slept, or a crash between `instances create` returning and the trap
-# taking effect leaves an instance that nothing is watching.
-#
-# On a c3-standard-4 that blind spot costs pennies. On bare metal at
-# roughly $10/hour it is about $240 for one forgotten overnight, so this
-# repository treats "find orphans" as a first-class operation rather
-# than something you remember to check.
+# The duration cap, guest self-deletion and driver's pre-handoff INT/TERM
+# trap and failed-create cleanup can still leave resources behind. At
+# $10/hour, a day of uncapped instance time costs about $240.
 #
 # Every instance the driver creates carries the labels this reads, so an
 # orphan is findable without knowing its name or when it was started.
@@ -107,17 +99,18 @@ usage() {
 Usage: reap_orphans.sh [options]
 
   --project=ID        GCP project            [$TESS_GCP_PROJECT]
-  --older-than=MINS   only reap instances older than MINS  [0 = all]
-  --yes / -y          delete without confirmation
+  --older-than=MINS   minimum instance age in minutes      [0 = all]
+  --yes / -y          delete instances AND disks without confirmation
   --dry-run           list what would be deleted, delete nothing
   --help              this text
 
-Exit status is 0 when nothing was found and everything asked for was
-removed, so this is safe to run from a cron or a post-campaign check.
+Review both inventories with --dry-run first. An unreadable instance
+timestamp counts as 999999 minutes old. The disk pass selects every
+unattached disk whose name starts with tess-, regardless of age or label.
+Use --yes only if all selected resources are disposable.
 
-It is nonzero when a delete FAILED, or when a listing could not be
-trusted -- "I could not tell" must not read the same as "nothing is
-running", since both would otherwise leave a machine billing.
+Zero means no reported listing or deletion failure. Dry runs and declined
+prompts can return zero with resources still present.
 EOF
 }
 

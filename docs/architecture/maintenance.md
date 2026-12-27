@@ -27,15 +27,12 @@ layout, or a virtual ABI.
 
 - `MaintenanceTask` is a long-lived operation over derived state.
 - `MaintenanceBudget` is a shared unit budget for a drain.
-- `ImmediateScheduler` executes each request synchronously. Self-schedules and
-  A-to-B-to-A requests use an allocation-free iterative trampoline, preserving
-  one execution per request without recursive task entry. A self-schedule that
-  consumes no budget returns `false` to report that the synchronous backend
-  cannot make progress. A recursive scheduler lock serializes concurrent
-  callers while permitting a running task to schedule itself or another task;
-  each external `schedule()` returns only after its own request executes. If a
-  callback throws, its active trampoline frame is discarded, including
-  reentrant follow-ups accepted into that call-local frame.
+- `ImmediateScheduler` serializes external calls. A recursive request for a
+  running task normally returns `true` and queues a repeat in its active
+  trampoline frame. If the task consumes no budget and leaves repeats pending,
+  the outer call drops them and returns `false`. The registered adapter
+  reports `ScheduleResult::Stalled`. An exception also discards the active
+  frame and its pending repeats.
 - `MaintenanceMetrics` reports schedules, collapsed schedules, executions, and
   capacity failures.
 
@@ -164,25 +161,31 @@ callback exception propagates verbatim, may leave a partial but stale product,
 leaves the owned dirty signal or shared content-version drift intact, and
 requires an explicit caller retry.
 
-`mark_dirty()` records authoritative dirty-mask/content-version state before
-scheduling,
-so queue capacity failure cannot erase the retry signal. Scheduling remains
-coalescing. If a generation-safe clear fails and its follow-up cannot enter a
-bounded comparison queue, a preallocated per-slot bit retains that logical
-retry. Unbounded `flush()` reoffers this debt before and after backend work; a
+`mark_dirty()` records dirty bits and the content version before scheduling,
+so a full queue cannot erase the retry signal. FIFO keeps separate offers.
+Coalescing backends can combine them. If a generation-safe clear fails and its
+follow-up cannot enter a bounded queue, a preallocated per-slot bit retains
+the retry. Unbounded `flush()` reoffers it before and after backend work. A
 post-drain reoffer or still-retained debt reports `BudgetExhausted`, never
 `Idle`, and therefore cannot open residency or release. Budgeted drains remain
 explicit: `run_some()` only reports retained debt as `BudgetExhausted` because
 a structural backend may execute an accepted offer synchronously outside the
 supplied budget. Explicit `retry()` or unbounded `flush()` performs
-re-admission. Warmed adapter scheduling and draining allocate only if the user
-rebuild callback does. The self-checking
+re-admission. Warm adapter operations can still allocate through a user
+callback or a custom backend. The self-checking
 `examples/chunk_maintenance.cc` shows the stable immediate default while
 inspecting the dirty mask, content version, product token, and backend metrics.
 An installed-package consumer compiles and runs the same workflow, and a
 second installed-package consumer proves registration, opaque handles, sparse
 residency, budgeted draining through a consumer-defined structural backend,
 explicit flush, and checked shutdown against only stable spellings.
+
+### Experimental raw scheduler contracts
+
+The raw experimental backends below return booleans for scheduling and
+draining. `RegisteredScheduler` exposes typed outcomes. Using an experimental
+backend through the stable adapter does not extend source compatibility to the
+backend.
 
 Queued backends allocate their pointer ring only during construction. A task
 must outlive its scheduler or a completed `flush()`. Destroying a scheduler

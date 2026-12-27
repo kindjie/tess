@@ -49,6 +49,12 @@ tools/steamdeck/deck watch        # rebuild + ctest on every save   (or: deck te
 ```
 
 **3. Benchmark on the device:**
+
+Reserve a dedicated directory on the Deck. Each `deck bench` run mirrors
+the entire preset build directory into `~/tess-bench/` and **deletes files
+absent from the local build**. To use another directory, set `DECK_DIR`
+relative to the Deck user's home. Keep results and unrelated files elsewhere.
+
 ```sh
 tools/steamdeck/deck bench --pin  # ship to the Deck, run on real Zen 2 hardware
 
@@ -150,6 +156,7 @@ The rest of this document explains what those steps do and why.
    wrapper has a local-only tag, so select it explicitly when running the
    benchmark in a container:
    ```sh
+   tools/steamdeck/container-up.sh linux-bench
    USE_CONTAINER=1 TESS_STEAMRT_IMAGE=tess-steamrt4:local \
      tools/steamdeck/deck-bench.sh
    ```
@@ -169,19 +176,18 @@ tools/steamdeck/container-up.sh linux-asan
 docker exec tess-rt sh -c 'cmake --build --preset linux-asan && ctest --preset linux-asan'
 
 # On-device benchmark on the real Zen 2 APU (runs directly on stock SteamOS):
-DECK_HOST=deck tools/steamdeck/deck-bench.sh
+DECK_HOST=deck tools/steamdeck/deck bench
 
-# For accurate numbers, pin the CPU governor to 'performance' (removes Google
-# Benchmark's "CPU scaling is enabled" noise). Needs sudo on the Deck, so run it
-# yourself and enter the Deck password once when prompted:
-DECK_HOST=deck tools/steamdeck/deck-bench.sh --pin
+# Request the performance governor. Enter the Deck password at the sudo prompt.
+DECK_HOST=deck tools/steamdeck/deck bench --pin
 ```
 
-`deck-bench.sh` runs the binary **directly on stock SteamOS** by default —
-nothing installed. This works because the steamrt4-built binary needs only up to
-`GLIBC_2.38` and SteamOS ships `glibc 2.41` / `GLIBCXX_3.4.34`. `--pin` restores
-the original governor on exit (even on Ctrl-C). `USE_CONTAINER=1` runs inside the
-steamrt4 SDK image instead (ABI-guaranteed; needs the image pulled on the Deck).
+`deck bench` runs directly on SteamOS by default. After pinning, the helper
+attempts to restore CPU 0's original governor across all CPUs on exit or
+interruption. It falls back to `schedutil` if the original setting is
+unknown. Check for restoration warnings. The controlled campaigns verify
+each CPU separately. `USE_CONTAINER=1` runs inside the SDK image on the Deck
+and ignores `--pin`.
 
 `build/linux-*` is separate from the native macOS `build/dev` etc. (the
 `linux-*` presets in `CMakePresets.json` inherit the base presets but land
@@ -202,9 +208,17 @@ command warns and continues. Calling
 shared Deck.
 
 ### On-device correctness parity (optional)
-Run the suite on the Deck the same way `deck-bench.sh` runs the benchmark —
-build `linux-dev`, rsync `build/linux-dev/`, then on the Deck:
-`podman run --rm -v ~/tess-bench:/b -w /b <sdk-image> ctest --test-dir /b --output-on-failure`.
+Transfer a clean source checkout to a dedicated `~/tess-src` on the Deck.
+CTest registrations include source and build paths. Configure, build and
+test in the same mount. Set `sdk_image` to the pinned SDK image or the
+transferred wrapper, then run on the Deck:
+
+```sh
+podman run --rm -v "$HOME/tess-src:/src" -w /src "$sdk_image" \
+  sh -c 'cmake --preset linux-dev &&
+         cmake --build --preset linux-dev &&
+         ctest --preset linux-dev --output-on-failure'
+```
 
 ## Alternative: build on the Deck (skip emulation)
 The Deck runs the SDK container natively, so you can rsync **source** and build
@@ -217,19 +231,20 @@ builds are too slow.
   `linux-bench` presets (clang, separate `build/linux-*` dirs) alongside the
   existing presets.
 - `deck` — the entrypoint: `setup`, `deck-setup`, `doctor`, `test`, `watch`,
-  `asan`, `bench`, `campaign`. Wraps the scripts below; run `deck help`. Each
-  command
-  configures the cmake preset it needs (`bench` → `linux-bench`, `test`/
-  `watch` → `linux-dev`, `asan` → `linux-asan`); override with
-  `DECK_PRESET=<preset>`.
+  `asan`, `bench`, `campaign`, `path-campaign`. Run `deck help` for details.
+  The development commands configure their own presets (`bench` →
+  `linux-bench`, `test` and `watch` → `linux-dev`, `asan` → `linux-asan`).
+  Override with `DECK_PRESET=<preset>`.
 - `Dockerfile` — immutable steamrt4 SDK wrapper using its bundled Clang 19.
 - `container-up.sh` — start/refresh the local build container.
 - `deck-bench.sh` — build the `BENCH_BIN` target locally with bounded
-  parallelism, ship, and run on the Deck (direct by default; `--pin` for
-  governor-pinned accurate numbers; `USE_CONTAINER=1` for the SDK image path).
-- `deck-run-pinned.sh` — on-Deck helper for `--pin`: pins the CPU governor to
-  `performance`, runs the selected benchmark binary, and restores the governor
-  on exit.
+  parallelism, mirror the build with `rsync --delete`, and run on the Deck.
+- `deck-run-pinned.sh` — request the performance governor in direct mode
+  and attempt to restore CPU 0's setting across CPUs on exit.
+- `deck-path-strategy-campaign.sh` — stage and transfer the path-strategy
+  benchmark bundle.
+- `deck-run-path-strategy-campaign.sh` — run the controlled comparison and
+  capacity sweep on the Deck.
 - `deck-maintenance-campaign.sh` — creates the exact local evidence bundle or
   transfers it after a fresh doctor check and retrieves phase artifacts.
 - `deck-run-maintenance-campaign.sh` — verifies the bundle and pins/restores

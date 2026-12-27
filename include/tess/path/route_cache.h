@@ -168,8 +168,9 @@ class UnitRouteCache {
   // world fingerprint (exact mode) or per-chunk dependency records (scoped
   // mode) — and nothing on the movement class, so the cache binds itself to
   // the class of each cached_astar_path call: a rebind drops every entry
-  // (correct even on misuse) and counts in stats().class_rebinds. One cache
-  // per (world, class) is the PERF contract, not a correctness precondition.
+  // (correct even on misuse) and counts in stats().class_rebinds. Sharing a
+  // cache across classes is therefore safe but slow. Sharing it across worlds
+  // is not safe (see capture_world_versions).
   void bind_class(std::uintptr_t identity) noexcept {
     if (bound_class_ == identity) {
       return;
@@ -345,8 +346,8 @@ class UnitRouteCache {
   // instance: two same-shape worlds whose chunks carry identical
   // content-version counters (e.g. both populated without mark_dirty) alias,
   // and a cache reused across them would serve one world's routes for the
-  // other. Keep one cache per world; only the sparse path self-identifies its
-  // world (residency_generation is world-monotonic).
+  // other. Sparse worlds add residency generations, which are unique within one
+  // world only. Keep one cache per world.
   template <typename World>
   void capture_world_versions(const World& world) noexcept {
     world_fingerprint_ = world_content_fingerprint(world);

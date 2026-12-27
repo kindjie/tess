@@ -7,11 +7,8 @@ description: >-
 # Congestion pricing
 
 Congestion pricing makes crowded tiles more expensive to weighted
-planners, using surfaces that tess already ships. The
-[congestion lab](../../demo/congestion/) exposes
-the retained recipe and selected experimental policies; the numbers
-below come from 28 pre-registered experiment arms whose captures live
-in the repository's evidence records.
+planners. The [congestion lab](../../demo/congestion/) lets you try
+nearby-agent pricing and compare it with experimental policies.
 
 !!! info "API used"
 
@@ -23,13 +20,11 @@ in the repository's evidence records.
 **Validated caller recipe.** Nearby-agent pricing was tested across
 seven scenarios, all 64 supported populations, and two platforms.
 
-**Screened, not promoted.** The cooling, stalled-agent, queue,
-scoped-replanning, and route-spreading variants were compared across
-the same seven scenarios at 256 and 1,024 agents on one platform,
-across pre-registered rounds. These results rank the tested
-configurations; they do not predict other maps. The retained captures
-predate the pricing engine's relocation into the current lab model,
-which is the successor measurement surface.
+**Experimental policies.** The initial screens covered seven scenarios
+at 256 and 1,024 agents. Later screens used the lab model and added a
+maze. A [two-platform sweep][matrix] tested four alternatives across
+all eight scenarios at 16 to 1,024 agents in steps of 16. The results
+apply to those configurations.
 
 ## The mechanism (all policies share it)
 
@@ -54,9 +49,11 @@ which is the successor measurement surface.
 Pricing changes route cost, not passability. An existing route
 remains valid, although it may no longer be the lowest-cost route.
 
-Two consequences of the separate field. The maximum cost your planner
-is configured for must cover terrain plus the surcharge cap, not the
-cap alone. And if you encode impassable terrain as cost zero, say so in the
+To keep eligible searches on the bounded-bucket fast path, set
+`MaxCost` to at least the maximum terrain cost plus the surcharge cap.
+Higher entry costs can trigger a heap-based field build.
+
+If you encode impassable terrain as cost zero, include that in the
 passability term as well — `AllOf<Field<PassableTag>,
 NotZero<TerrainTag>>`. `OverlayCost` is zero exactly when terrain is
 zero, so a surcharge cannot make impassable ground enterable in the
@@ -72,11 +69,9 @@ was screened on. On any other map it destroys terrain when pricing
 turns on and cannot restore it when pricing turns off, because the
 restoring code knows only the uniform value, not the map.
 
-Note also that the cap and the price magnitudes are expressed in your
-cost units. All the measured results here come from unit terrain, so
-`min(3, signal)` was a detour budget of three unit steps. On a map
-whose terrain spans a wider range, the same cap buys a different
-amount of detour, and no experiment in this stream has measured that.
+On the unit terrain used in the experiments, a surcharge cap of 3
+gives a maximum entry cost of 4. Each charged tile adds to the cost,
+so a route can accumulate more than 3 in surcharges.
 
 ## Scoped replanning
 
@@ -122,46 +117,52 @@ later index.
 The helper is experimental and its name may still change. Its
 documentation comment specifies the equivalent caller-owned scan.
 
-Its cost grows with the total length of the routes it scans rather than
-with the number of agents, which is why long routes with distant price
-changes are its worst case.
-
 ## The signal menu
 
-All signals reprice every four ticks and share the price formula;
-they differ only in what they count.
+The default repricing period is four ticks. The native runner normally
+counts consecutive fixed ticks without movement. Window-based policies
+test `stall_duration >= reprice_period`. Use
+`path_agent_goal_outstanding` for stall signals so an unreachable agent
+cannot keep a tile expensive indefinitely. All-agent signals such as
+cooling check only `has_goal` and can include unreachable agents.
 
-**Define "stalled" as consecutive ticks unmoved, and derive the rest
-from it.** Every policy below that reacts to stalling reads one
-per-agent counter: ticks since the agent last changed position, reset
-on any move. Policies wanting a window rather than a duration threshold
-that counter (`stall_duration >= reprice_period`) instead of comparing
-positions across repricings.
+The browser compares positions across repricings for snapshot policies.
+An agent that moves away and returns can look stalled. Duration-based
+policies count browser calls, each of which can advance zero or more
+fixed ticks.
 
-Comparing positions only at repricing boundaries looks equivalent and
-is not: an agent oscillating between two tiles returns to where it
-started and reads as stalled, so the price lands on agents that are
-moving. Screening both definitions across sixteen cells left every
-duration-based policy bit-identical and improved the two
-window-based ones by 5-7%, without changing which policy ranks first.
+The tables show geometric means relative to canonical routing. Lower
+settle-tick ratios mean fewer simulation ticks. Compare policies within
+one table, since the scenarios and stall definitions differ. See the
+[screening results][screens] for the full comparisons.
 
-Admit only agents with an outstanding goal. An agent whose goal has
-become unreachable never moves, so its counter grows without bound and
-pins a permanent hotspot on a tile nothing can use. Ratios are policy/canonical
-settle ticks over the screen's safe cells (geometric mean; lower is
-better; 1.0 = no effect), with planning load relative to canonical.
+**Seven scenarios, 14 cases, no spreading.** Ratios include only cases
+with no extra stranded agents. Planning load measures the sum of pending
+requests over ticks. Cooling had the lowest settle-tick ratio. Stall-gated
+queues stranded more agents than canonical routing in one case.
 
-| policy | signal | settle-tick ratio | planning-load ratio | screening result and boundary |
-|---|---|---|---|---|
-| **Cooling memory** | each live agent's tile and four orthogonal neighbours; the stored signal halves during each idle repricing period | 0.39 | ~5x | lowest aggregate ratio among unspread pricing policies |
-| **Stalled + cooling** | same, but only agents whose stall duration reaches the repricing period contribute | 0.43 | **~2x** | similar aggregate ratio at about 2x planning load rather than about 5x |
-| **Stall-gated queues** | single-file chains of more than four agents, at least half stalled; prices the chain, graded into its free side lanes; corridor chains also price their approach ends | 0.69 | **~1.1x** | emits no signal without a qualifying stalled chain; safe in 13 of 14 cells without spreading |
-| Nearby agents (base recipe) | each live agent +1 on its tile and four neighbours | 0.41 | ~5x | screening ratio shown here; separately validated at supported-population coverage |
-| Stalled agents | stalled tiles and neighbours, no memory | 0.43 | ~2x | superseded by stalled + cooling |
-| Peaked (own tile +2, ring +1) | each agent a small gradient rather than a plateau | 0.41 | ~5x | lower aggregate ratio than the flat nearby-agent signal in this screen |
-| Escalating stall price | contribution grows with consecutive ticks unmoved (+1 magnitude per 8 such ticks, capped) | 0.42 | ~2x | best recorded result on the capacity-bound maze scenario; screened on the relocated lab path |
-| Radiating stall price | same, and the priced region widens with stall duration (a cone sloping from the agent outward) | 0.43 | ~2x | best maze result at 256 agents; the wider cone did not add value at 1,024 |
-| On-path stall price | the escalating magnitude applied only along the stalled agent's own remaining route, fading with distance | 0.42 | ~2x | value-indistinguishable from plain escalation in the screen; restricting the footprint to the route neither helped nor hurt |
+| Policy | Signal | Settle ticks | Planning load |
+|---|---|---:|---:|
+| Cooling | Nearby agents with stored heat halved at each repricing | 0.3947 | 5.3× |
+| Peaked | +2 on the agent's tile, +1 on its four neighbours | 0.4052 | 5.4× |
+| Nearby agents | +1 on the agent's tile and four neighbours | 0.4118 | 5.4× |
+| Stalled + cooling | Cooling with only stalled contributors | 0.4209 | 2.0× |
+| Stalled | Stalled agents and their neighbours | 0.4288 | 2.0× |
+| Stall-gated queues | Single-file chains of more than four agents, at least half stalled | 0.6906 | 1.09× |
+
+**Eight scenarios, 16 cases, consecutive unmoved ticks.** Escalating
+prices gave the fewest settle ticks in the maze at 1,024 agents.
+Radiating prices did best there at 256.
+
+| Policy | Signal | Settle ticks |
+|---|---|---:|
+| Cooling | Nearby agents with cooling memory | 0.4119 |
+| Escalating | Stall price rises by 1 every eight unmoved ticks up to the cap | 0.4220 |
+| On-path | Escalating price fading along the remaining route | 0.4225 |
+| Stalled + cooling | Stalled agents with cooling memory | 0.4280 |
+| Stalled | Stalled agents and their neighbours | 0.4317 |
+| Radiating | Escalating price with a widening footprint | 0.4349 |
+| Stall-gated queues | Qualifying single-file chains and their approaches | 0.6753 |
 
 **Experiment rejected — ungated queue detection.** In the screen it
 disrupted flowing convoys and created adjacent single-file queues.
@@ -181,36 +182,25 @@ instrument the cause.
 Two costs scale with problem size rather than with crowding, and a
 caller should size both before adopting any policy here.
 
-**Applying prices scales with the tiles you write, not with the number
-of agents.** The recipe below writes every tile every repricing. That
-is fine for a demo-sized world and wrong for a large one: the sweep
-visits every tile regardless of how many agents exist or how crowded
-they are, so a world with sixty-four times the area writes sixty-four
-times as many tiles per repricing, for a signal that is usually local
-to a few congested regions. That is a statement about work, not a
-measured elapsed time on any particular world. Write only the tiles whose price changed, tracking the union
-of the previous and current footprints so prices left behind still
-decay. Cooling memory — the halving variant, whose heat reaches zero
-once crowds move on — can still legitimately spread across most of the
-map; that is a reason to bound its extent, not to sweep the world
-unconditionally.
+**Applying prices.** Each repricing scans every tile and writes only
+changed world costs. The lab also updates its price display array.
+For a larger world, consider scanning just the union of the previous
+and current signal footprints. Include tiles where heat is still
+decaying.
 
 Turning pricing on cost roughly a fifth of total run time on an
 uncongested 1,024-agent run of the escalating-stall policy, and about
 half at 256 agents. Read that as the price of the **whole mechanism**,
 not of the sweep alone: it also contains the policy's own per-tick
 bookkeeping, the replan selection, and the extra searching that
-repricing provokes. Those shares move with policy and geometry, and the measurements here
-do not separate the parts, so size your own configuration rather than
-transferring these numbers.
+repricing provokes. The shares vary with policy and geometry.
 
-**Selecting who replans is proportional to total remaining route
-length.** `request_replans_for_route_crossings` walks each eligible
-agent's remaining route until it finds a price increase. On a congested
-map this dominates: it accounted for 89% of pricing samples in a maze
-scenario at 1,024 agents. Its cost therefore grows with how long routes
-are, not just how many agents exist, and long routes with distant
-price changes are its worst case.
+**Selecting replans.** With constant-time queue and price lookups,
+`request_replans_for_route_crossings` costs O(agents + inspected steps).
+It skips ineligible and already queued agents and stops at the first
+price increase on each route. In the worst case it visits every
+eligible remaining step. Selection accounted for 89% of pricing samples
+in one maze run at 1,024 agents.
 
 Sparse price application addresses only the first of these.
 
@@ -225,7 +215,7 @@ A wall-clock budget is deliberately absent — it would read the host
 clock, and identical inputs would then replan different agents on
 different machines.
 
-| budget rule | settle ticks | elapsed time | worst tick | search |
+| Budget rule | Settle ticks | Elapsed time | Worst tick from tick 16 onward | Node expansions |
 |---|---|---|---|---|
 | Small fixed (4/tick) | 1.23 | 1.04 | **0.73** | 0.85 |
 | Larger fixed (32/tick) | 0.74 | 1.51 | 2.23 | 1.91 |
@@ -239,38 +229,29 @@ covers eight scenarios except *drain the backlog*, which covers seven:
 it changes trajectories before the scripted walls land in one scenario,
 so that scenario is not comparable for that rule and is excluded.
 
-**No rule dominates, so choose by the constraint you actually have.**
-
-- **A frame budget you must not miss**: the small fixed budget is the
-  only rule that improves the worst tick, and it pays for that with
-  23% more settle ticks. Nothing else here lowers the tail.
-- **Throughput above all, offline or amortized**: draining the whole
-  backlog settles fastest. Under congestion it is very expensive —
-  four times the search overall, and on a dense-maze scenario 1.82
-  billion node expansions against 113 million for the fixed budget of
-  8. The likely mechanism is agents repeatedly replanning against a
-  price field that is still moving, though the runs did not isolate it.
-  On the open-geometry cells measured, expansions stayed flat across
-  every budget rule.
-- **General use**: fitting the request count to a search-work target
-  (a fixed expanded-node budget per tick, divided by the previous
-  tick's measured cost per search) settles about as fast as scaling
-  with the backlog while spending noticeably less time.
+- **Lower late-tick latency.** Four requests per tick gave the lowest
+  ratio of late maxima. It took 23% more ticks to settle. Individual
+  searches vary in cost, so this cannot guarantee a frame deadline.
+- **Fewest ticks to settlement.** Draining the backlog took 0.67× the
+  settle ticks, 2.37× the elapsed time and 4.06× the search work.
+  On the maze it expanded 1.82 billion nodes against 113 million for
+  the default budget.
+- **Search-work target.** This rule used about as many ticks as scaling
+  with the backlog and less aggregate elapsed time.
 
 **What this does not claim.** The elapsed-time column is the weakest
 evidence in the table: five of the eight scenarios are individually
 slower under the work-target rule even though its aggregate is ~1.0,
 and the aggregate sits inside measurement drift. The settle-tick and
-search columns are exact and replay-identical; treat elapsed time as
+expansion columns matched across replays. Treat elapsed time as
 indicative only. A search-work target is a *lagged* target, not a
 bound: it sets this tick's request count from the previous tick's
 average cost per search, so a single expensive search still overshoots
-and the count reacts only afterwards. That is why its worst tick is
-2.3x rather than lower. A genuine per-tick bound would need a search
-that can be paused or cancelled mid-expansion, which this library's
-synchronous drain does not offer.
+and the count reacts only afterwards. Its worst late tick ratio was
+2.3×. A per-tick bound would require pausing or cancelling a search
+mid-expansion, which the synchronous drain does not support.
 
-**Screened, not promoted.** Eight scenarios, two populations, one
+The budget screen covered eight scenarios and two populations on one
 platform.
 
 ## Route spreading composes with pricing
@@ -294,18 +275,20 @@ with one blocker, a seeded query retired about 13 times as many
 instructions as the canonical shortcut. `max_requests` limits the number
 of searches per call. Their individual costs can vary.
 
-The pricing screen below predates the use of seeds on direct unit-cost
-routes. In that screen, adding the seed lowered the
-aggregate settle-tick ratio for each of the three screened pricing
-policies, and changed the stall-gated queue policy from 13 of 14 safe
-cells to 14 of 14. **This does not claim universal benefit**: the
-comparison covers seven scenarios at 256 and 1,024 agents on one
-platform.
+In a seven-scenario screen at 256 and 1,024 agents, spreading reduced
+the aggregate settle-tick ratio for cooling, stalled plus cooling and
+stall-gated queues. With spreading, queues stranded no extra agents in
+all 14 cases, up from 13. The wider [population sweep][matrix] found
+failures on the maze.
+The screen predates seeded direct routes on unit terrain.
 
-The lab permits one seeded replan wave per journey leg after its
-waits threshold, and suppresses the wave when the topology already
-offers several openings. Those gates are application policy, not
-library behaviour.
+With spreading enabled, the lab can request a seeded wave after
+topology has been idle and enough agents are waiting. A dominant
+barrier with more than two separate openings suppresses the wave.
+Once the first wave and the canonical queue drain, the lab checks
+one qualifying snapshot. If blocked agents compete for at least 64
+distinct next tiles, it requests a second wave with a different seed.
+A topology revision or new journey leg resets these gates.
 
 ## Boundaries recorded with the evidence
 
@@ -319,23 +302,21 @@ library behaviour.
   terminal classification in both directions under pricing. Consumers
   requiring stable per-seed classification under that settle rule
   should leave pricing disabled.
-- On a dense-maze scenario (single-file corridors nearly everywhere),
-  the stall-gated queue policy does not help at all: large waiting
-  blocks fail its single-file chain test by design, and by the time an
-  agent is inside a corridor no alternative remains to price toward.
-  The duration-escalating policies were proposed for exactly that
-  case and hold the best maze results.
-- **Screened, not promoted.** No supported-population, two-platform
-  result exists for the cooling, stalled-agent, queue, or escalation
-  policies.
+- In the [two-platform sweep][matrix], all agents reached their goals
+  with cooling, escalating stall and stalled plus cooling.
+  Stall-gated queues with spreading were rejected. They stranded more
+  agents than canonical routing on the maze at populations 752, 864,
+  896, 912, 944 and 960.
+
+[screens]: https://github.com/kindjie/tess/blob/main/docs/planning/evidence/exploratory/c5x-accounting/README.md
+[matrix]: https://github.com/kindjie/tess/blob/main/docs/planning/evidence/exploratory/c5x-accounting/matrix/README.md
 
 ## Lab and example
 
 - The [congestion lab](../../demo/congestion/)
-  runs the recipe, five screened policies, two rejected controls, and
-  three period or price-cap variants live in the browser over the
-  same simulation the colony tutorial uses, with a price overlay and
-  wall painting.
+  offers Off, nearby agents, eight other policies, two rejected
+  controls and three period or price-cap variants. You can paint walls
+  and watch the price overlay on the colony simulation.
 - `examples/congestion_pricing.cc` is the compile-checked, copyable
   implementation of the full protocol — signal, publish, replan
   scoping, and restore — against installed headers only. Its replan

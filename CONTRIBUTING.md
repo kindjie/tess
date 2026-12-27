@@ -65,10 +65,15 @@ python3 tools/assemble_changelog.py --preview
 `--check` runs in CI, so a malformed fragment fails on its own pull
 request rather than at release time, when it would block the release.
 
-At release, fold everything in and delete the fragments in one step:
+Set `version` to the unreleased version without the `v` prefix and
+`release_date` to the intended tag date in `YYYY-MM-DD` form. Preview the
+assembly, then omit `--dry-run` to write the logs and delete the fragments.
 
 ```sh
-python3 tools/assemble_changelog.py --release 1.1.0 --date 2027-01-15
+python3 tools/assemble_changelog.py \
+  --release "$version" --date "$release_date" --dry-run
+python3 tools/assemble_changelog.py \
+  --release "$version" --date "$release_date"
 ```
 
 Assembly is all-or-nothing: if any fragment is invalid, nothing is
@@ -110,13 +115,18 @@ uses `dev-werror` for the required GCC portability build.
 
 CI is tiered (see
 [`docs/planning/test-and-benchmark-redesign.md`](docs/planning/test-and-benchmark-redesign.md)
-section 5): pull requests block on the dev, GCC, libc++, exception-free
+section 5). Changes confined to `docs/**`, Markdown and `mkdocs.yml`
+normally skip compiled CI. The root `README.md`, `docs/index.md` and
+`docs/for-agents.md` select compiled CI because they include output
+checked against a compiled example.
+
+Code-affecting pull requests block on the dev, GCC, libc++, exception-free
 (Clang, GCC, and MSVC), hook-backstop, ASan, cppcheck, Windows, and
 benchmark compile+smoke jobs, plus a diff-scoped clang-tidy job
 (`tools/clang_tidy_changed.py`) and a TSan job that runs when
-concurrency-sensitive paths change (`tools/ci_changes.py`). Pushes to main
-retain the baseline plus unconditional TSan, and main pushes that change
-code also collect advisory benchmark baselines (cancellation can leave gaps).
+concurrency-sensitive paths change (`tools/ci_changes.py`). Main pushes
+selected for compiled CI always run TSan and collect advisory benchmark
+baselines (cancellation can leave gaps).
 The weekly schedule and manual dispatch add the Clang werror build, release,
 macOS, full-tree clang-tidy, compatibility floors, and benchmark threshold
 gates; a failed non-PR run files or extends a rolling `ci-failure` issue.
@@ -283,7 +293,7 @@ otherwise easy to read as "my pull request was checked by all of this":
 - **[PR when triggered]** runs on a pull request only when the change
   classifier selects it (`tools/ci_changes.py`).
 - **[scheduled]** runs weekly and on manual dispatch, not on PRs or main
-  pushes. Main still runs baseline checks and unconditional TSan.
+  pushes. Code-affecting main pushes run the baseline checks and TSan.
 - **[main]** advisory baseline collection on main pushes that change code;
   retained for change-point history rather than moved to a schedule that would
   lose commit attribution.
@@ -308,7 +318,8 @@ otherwise easy to read as "my pull request was checked by all of this":
 - **[PR when triggered]** **[main and scheduled]** TSan build and tests
   (`TSAN_OPTIONS=halt_on_error=1`): preset `dev-tsan`. On a pull request
   this runs only when `tools/ci_changes.py` classifies the diff as
-  concurrency-sensitive; on main it always runs. The preset excludes tests
+  concurrency-sensitive. On main it runs whenever compiled CI runs.
+  The preset excludes tests
   labeled `config:tsan-exempt`: these are single-threaded, CPU-heavy checks
   with no race surface. All targets still compile under TSan. The Dev,
   GCC 12/14, ASan, Windows, and coverage gates retain the Traffic Lab's
@@ -334,7 +345,9 @@ otherwise easy to read as "my pull request was checked by all of this":
 - **[advisory]** Weekly clang-tidy profile: preset
   `dev-clang-tidy-advisory`
 - **[PR]** Required GCC portability build and tests: preset `dev-werror`
-  built and tested with GCC 12 and GCC 14
+  built and tested in Debug with GCC 12 and GCC 14
+- **[advisory]** GCC 12 Release builds and tests on code changes catch
+  optimization-dependent diagnostics that Debug builds can miss.
 - **[PR]** Required libc++ compile-only portability check: preset
   `dev-werror` built with Clang and `-stdlib=libc++`. macOS also builds
   against libc++, but macOS is scheduled, so before this cell a
@@ -370,6 +383,7 @@ Preview the site locally:
 python3.12 -m venv .venv-docs
 .venv-docs/bin/python -m pip install \
   --require-hashes --requirement requirements-docs.txt
+.venv-docs/bin/python tools/fetch_mermaid.py
 .venv-docs/bin/mkdocs serve
 ```
 

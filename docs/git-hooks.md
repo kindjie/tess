@@ -91,17 +91,18 @@ rather than presuming a count mismatch.
   (subsystem headers map to `subsystem:` labels, test sources to
   `target:` labels; `prepush:always` tests run on every selective
   push). Anything unrecognized — tools, CMake files, core/storage or
-  umbrella headers, test helpers — fails open to the full suite;
-  docs-only, examples-only, and bench-only pushes configure and build
-  without tests. A new remote branch uses the merge base with the
+  umbrella headers, test helpers — selects the full suite. Pushes limited
+  to Markdown, `docs/`, examples and ordinary benchmarks configure and
+  build without selecting CTest cases. Changes to
+  `bench/tess_diagnostics_alloc_hooks.cc`
+  select the full suite because development tests compile it too.
+  A new remote branch uses the merge base with the
   locally tracked remote default branch when Git's destination name and
   push URL can be verified; this gives its first push the same path
   classification as later pushes. `TESS_PREPUSH_FULL=1` overrides every
   classification and runs the full suite plus the install and FetchContent
-  smokes
-  (never benchmarks or the python tool tests — CI's PR tier owns
-  both: the bench-smoke job and the hook-backstop pytest). The label
-  mapping is itself tested
+  smokes. CI's Benchmark Gates and Hook Backstop Checks jobs cover benchmark
+  smoke tests and Python tooling tests. The label mapping is itself tested
   (`tests/test_git_hooks_test_selection.py`), and the CI dev job
   asserts label propagation after every build.
 
@@ -187,9 +188,10 @@ worktree, not that commit.
 Local hooks are opt-in, and `--no-verify` or a fresh clone bypasses them.
 The `ci` subcommand runs the same shared checks over all tracked paths; its
 content scanners use the index snapshot. The `Hook Backstop Checks` CI job
-runs it on every push and pull request. CI creates `.venv` with
-`uv pip sync --require-hashes requirements-dev.txt`, then invokes the pinned
-tools directly.
+runs it on every push and pull request. CI creates the environment with
+`python -m venv .venv`, installs `requirements-dev.txt` with
+`pip install --require-hashes` and adds `.venv/bin` to `GITHUB_PATH`.
+The local `uv` commands use the same locked requirements.
 
 ```sh
 uv run --no-project --with-requirements requirements-dev.txt -- \
@@ -206,12 +208,11 @@ It runs, using the same pattern lists and limits as the pre-commit hook:
   the pinned `clang-format` from the development requirements;
 - the strict under-24000-token limit over indexed text blobs, using GPT-5's
   `o200k_base` tokenizer;
-- tests/agents.d drift: `tests/agents.d/` must mirror the test set
-  exactly. Every `add_executable(tess_...)` target in
-  `tests/CMakeLists.txt` and every `tests/test_*.py` file needs a
-  fragment named `<name>.md` whose first line is `# <name>` and whose
-  body is nonempty, and a fragment matching neither is rejected as an
-  orphan, so a renamed or removed test cannot leave stale documentation.
+- test catalogue drift. Keep one `tests/agents.d/<name>.md` fragment for
+  each literal `add_executable(tess_...)` or `add_test(NAME tess_...)`
+  registration in the root or tests `CMakeLists.txt` and each top-level
+  `tests/test_*.py` file. Each fragment needs a first line of `# <name>`
+  and a nonempty body. The check rejects orphan fragments.
 
 The repository-wide formatter reads the checked-out C++ files after obtaining
 their path list from the index. CI uses a clean checkout; before a local `ci`

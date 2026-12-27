@@ -6,11 +6,17 @@ description: >-
 
 # Writes
 
-**The decision:** does anything downstream need to *react* to this edit?
-The litmus test: if a topology rebuild, a replanner, or a renderer must
-notice the edit, queue it — queued execution records dirty metadata for
-you, while a direct write records none unless you call the world's
-`mark_dirty` yourself. When unsure during simulation, queue.
+**The decision:** does anything downstream need to react to the edit?
+For dense worlds, queue simulation edits with a nonempty dirty mask
+describing the work to do. Execution records those bits. Direct writes
+need explicit marking with `mark_dirty` or, when topology freshness
+must change, `mark_topology_dirty`.
+
+To wake scheduled consumers, use `AutoExecTask`, return dirty bits from
+your task or call `Schedule::notify_dirty` from the frame owner between
+runs. Refresh affected topology before using the graph. If the edit can
+invalidate retained routes, call `mark_pathing_dirty` on the path-agent
+tick state.
 
 Queued operations require an `AlwaysResidentWorld`. A
 `SparseResidentWorld` edits during simulation with direct writes instead; see
@@ -23,7 +29,7 @@ dense-only subsystems.
 | Branch | Pick when | You commit to |
 | --- | --- | --- |
 | Direct field writes (dense) | setup, loading, tests, tools — nothing consumes dirty state | keeping these writes out of the simulation loop |
-| Queued operations (dense) | sim-time edits; dirty masks drive topology, replanning, or render deltas; parallel execution may ever matter | declaring a domain, touched fields, dirty mask, and `WritePolicy` per operation |
+| Queued operations (dense) | simulation edits that need dirty tracking or parallel execution | declaring a domain, touched fields, dirty mask, and `WritePolicy` per operation |
 | Direct writes with explicit marking (sparse) | any edit to a `SparseResidentWorld`, including during simulation | materializing the chunk, marking the edit, and reporting its dirty bits to the schedule yourself |
 
 The declared `WritePolicy` is what licenses parallel execution later —
@@ -42,13 +48,10 @@ world.field<PassableTag>(tess::Coord2{4, 2}) = 1;
 
 ## Sparse worlds
 
-`field()` requires a resident chunk, so materialize it with
-`ensure_resident` first; when the world is at capacity this evicts the
-least-recently-used chunk. Then write, and mark the edit with
+`field()` requires a resident chunk. `ensure_resident` marks an existing
+page most recently used. Only materializing a missing chunk at capacity
+evicts the least recently used page. Write the field and mark the edit with
 `mark_topology_dirty` (passability) or `mark_dirty` (other consumers).
-World dirty bits do not wake the schedule: return them in the task's
-`ScheduleTaskResult`, or pass them to `Schedule::notify_dirty` from the frame
-owner thread, so `OnDirty` tasks run.
 
 <!-- tess-snippet: sparse-edit-task source=examples/sparse_stream.cc -->
 ```cpp

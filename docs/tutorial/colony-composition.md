@@ -24,9 +24,9 @@ semantics.
 
 [Open the full colony demo](../../demo/colony/){ .md-button }
 
-The article view deliberately offers fewer controls. The standalone view keeps
-the complete 1–1,024-agent controls, strategy switches, wall clearing, and
-pointer painting. Both compile and run the same C++ model.
+The standalone view offers 16–1,024 agents in steps of 16, strategy
+switches, wall clearing and pointer painting. The article view uses the
+same C++ model with fewer controls.
 
 !!! info "API used"
 
@@ -37,13 +37,15 @@ pointer painting. Both compile and run the same C++ model.
 
 ## The five-stage composition
 
-One fixed tick has a single authority order:
+Each fixed tick runs the first four stages in order.
 
-1. admit queued world edits;
-2. run a dirty-driven topology rebuild;
-3. spend the bounded path planning budget;
-4. perform the movement commit;
-5. publish `DeltaFrame` presentation and recovery data.
+1. Admit queued world edits.
+2. Run a dirty-driven topology rebuild when notified.
+3. Spend the bounded path planning budget.
+4. Perform the movement commit.
+
+The fifth stage runs once per host frame. After zero or more fixed ticks,
+the model publishes `DeltaFrame` presentation and recovery data.
 
 That order is more important than any one task. Planning never observes a
 half-applied wall, movement never precedes the resulting topology update, and
@@ -100,9 +102,10 @@ occupancy or terrain truth.
 
 ## 2. Rebuild topology only when dirty
 
-The build task marks the terrain dirty. A `Pathing` task with an `OnDirty`
-cadence then collects exactly the affected chunks and incrementally refreshes
-the region graph. No terrain change means no topology work.
+The build task reports the terrain dirty bit to the schedule. An `OnDirty`
+task in `Pathing` collects marked chunks and updates the region graph.
+Coalesced edits can leave the bit set even when the final terrain value is
+unchanged.
 
 <!-- tess-snippet: colony-schedule-order source=examples/web_colony/colony_model.cc -->
 ```cpp
@@ -139,9 +142,9 @@ routes and synchronously queries every active agent. In that mode, the
 eight-query limit applies only to recovery classification, not the all-agent
 comparison pass.
 
-Agents whose query has not reached the front of the FIFO wait with textual
-`pending plans` state. The model never fabricates a path to keep the picture
-moving.
+Agents without a usable route wait for planning. An agent awaiting a
+replacement can keep following a usable route. The `pending plans` count
+includes replacement requests.
 
 ## 4. Commit movement after planning
 

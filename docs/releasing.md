@@ -69,8 +69,16 @@ Before assembling, check that each assembled log will stay under the
 log grows fastest: when it would exceed the limit, first move its oldest
 entries into a new dated `docs/planning/optimization-log-archive-*.md`
 file (archive maintenance is the one permitted direct edit of an assembled
-log) and link it from the live log, then run
-`tools/assemble_changelog.py --release`.
+log) and link it from the live log. Set `version` to the unreleased version
+without the `v` prefix and `release_date` to the intended tag date in
+`YYYY-MM-DD` form. Preview the assembly before writing the logs.
+
+```sh
+python3 tools/assemble_changelog.py \
+  --release "$version" --date "$release_date" --dry-run
+python3 tools/assemble_changelog.py \
+  --release "$version" --date "$release_date"
+```
 
 If downstream evaluation finds a required breaking correction to a surface
 published by 0.13, publish a new breaking minor release and amend the upgrade
@@ -153,7 +161,8 @@ request:
    none. The new snapshot's consumer should take in the coverage of the
    supplementary consumers under `tests/frozen_consumers/`.
 3. Check the token headroom of the three assembled logs, archive old
-   sections if needed, and run `tools/assemble_changelog.py --release`.
+   sections if needed, then run the preview and assembly commands
+   [above](#013-and-the-10-candidate) with the new version and tag date.
    The section is dated with the day of the tag. If the tag is made on a
    later day than the assembly, correct the heading before the release-mode
    run; the tagged tree cannot be changed afterwards.
@@ -178,12 +187,13 @@ fold them into the section already assembled, in this order:
    section for a version that has one. The decision and optimization logs
    need no such edit: their sections are dated, and assembly places new
    ones in date order.
-3. Rerun release mode with the same version and date, then confirm that
+3. Reassemble the changelogs with the same version and date, then confirm that
    the section exists once and nothing is pending:
 
    ```sh
-   python3 tools/assemble_changelog.py --release <version> --date <date>
-   python3 tools/assemble_changelog.py --require-released <version>
+   python3 tools/assemble_changelog.py \
+     --release "$version" --date "$release_date"
+   python3 tools/assemble_changelog.py --require-released "$version"
    ```
 
 A late change that carries no fragment in any of the three streams needs
@@ -246,12 +256,16 @@ create, update or delete `v*` tags, and restrict updates of `gh-pages` to
 the approved publisher. Protect `benchmark-data` against deletion and
 non-fast-forward updates as well.
 
-The stable tag replaces the `/<major>.<minor>/` line and the canonical root,
-and refreshes `/latest/` as exact redirects. Before tagging, run the publication
-fixture that proves the matching RC becomes selector-hidden while its exact
-tree remains served. After deployment, verify root canonical, social, and
-JSON-LD URLs; the root-only sitemap and `robots.txt`; selector order; RC
-preservation; API links and demos; and path-preserving `/latest/` redirects.
+A stable publication updates the `/<major>.<minor>/` tree. It updates the
+canonical root and `/latest/` redirects only if the version is at least as
+recent as the newest published stable release. An older patch cannot
+replace a newer patch in the same line.
+
+Before tagging, run the publication fixture that verifies the selector
+hides the matching RC while its exact tree remains served. After deployment,
+check the canonical, social and JSON-LD URLs at the root, the root-only
+sitemap and `robots.txt`, selector order and RC preservation. Verify API
+links, demos and path-preserving `/latest/` redirects.
 
 The vcpkg overlay remains checkout-based through GA. Publish a central-registry
 recipe and its release-archive hash only after the archive exists; neither is a

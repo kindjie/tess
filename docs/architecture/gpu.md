@@ -58,17 +58,18 @@ The backend exposes these bounded setup and execution operations:
   `wgpuQueueWriteBuffer` and enforce the WebGPU four-byte offset and size
   alignment rules. Wrapped mirror totals and byte counts that cannot narrow to
   the host API's `size_t` are rejected.
-- Product registration accepts consumer-created pipelines, bind groups, and
-  a bounded source range for readback. A readback source must have
-  `WGPUBufferUsage_CopySrc`; registration rejects a buffer that cannot legally
-  be copied. Products without a readback source must also omit the associated
-  size, offset, callback, and userdata, so a callback that can never fire is
-  rejected rather than silently ignored. Registration returns a generation
-  handle; unregister/reuse invalidates old descriptors.
+- Registration requires an available backend, a unique nonzero product key, a
+  non-null compute pipeline and a non-null bind group. A readback source
+  requires `WGPUBufferUsage_CopySrc`, a callback and a range within the buffer
+  with a positive size. Offset and size must be four-byte aligned. Without a
+  source, omit size, offset, callback and userdata. Registration returns a
+  generation handle. Unregistering invalidates old descriptors.
 - Dispatch validates the product generation, field, chunk budget, and total
   workgroup-X count before encoding a real compute pass and submitting it to
   the queue. The configured X limit defaults to WebGPU's guaranteed 65,535.
-- Readback allocates one map-read staging buffer per accepted request, encodes
+- Each readback request needs a positive, four-byte-aligned size within the
+  registered range and configured budgets. Readback allocates one map-read
+  staging buffer per accepted request, encodes
   a source copy, submits, and reports completion through
   `WebGpuReadbackCallback`. In-flight request count and total bytes are
   bounded. A null map future is rejected and releases its staging resource and
@@ -81,12 +82,11 @@ The backend exposes these bounded setup and execution operations:
   spontaneous-callback-safe. Because an accepted callback may outlive product
   unregistration or the backend, the consumer must revalidate its generation
   and authoritative world content version before applying derived bytes.
-- Device loss and reported device errors disable further GPU submissions.
-  Stable-C validation, OOM, and internal errors arrive asynchronously through
-  error scopes or an uncaptured-error callback, so a submission method's
-  `true` result cannot observe them. The application owns those callbacks and
-  must call `notify_device_error()` while the backend is alive; the backend
-  does not replace a callback already associated with the supplied device.
+- Forward device loss through `notify_device_lost()` and validation,
+  allocation or internal errors through `notify_device_error()` while the
+  backend is alive. Both permanently disable new GPU work. Device errors
+  arrive asynchronously through error scopes or the application's
+  uncaptured-error callback, so a successful submission cannot rule them out.
   When this fail-closed notification wins the readback callback's atomic
   terminal-state race, that pending readback reports `Failed`.
   Full-field readback is disabled unless the configuration opts in.

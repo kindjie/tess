@@ -293,7 +293,7 @@ template <typename World, typename Class, std::uint32_t MaxCost>
     MissingChunkPolicy policy = MissingChunkPolicy::ReportIndeterminate)
     -> DistanceFieldResult;
 
-/// Builds a bounded-cost field composed with a special provider.
+/// Builds the provider-composed field with the heap regardless of `MaxCost`.
 template <typename World, typename Class, std::uint32_t MaxCost,
           typename Provider>
 [[nodiscard]] auto build_bounded_weighted_distance_field(

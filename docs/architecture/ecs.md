@@ -59,18 +59,16 @@ lifecycle.
   `push(handle, agent)`, `size`, and lockstep `agents()` / `handles()`
   spans. Reserve once; clear-and-refill per tick is allocation-free once
   warm.
-- `TileOccupancyIndex` is the injective tile-to-entity occupancy map, the
-  ECS-side mirror of a bool occupancy field: `reserve` (load factor at
-  most 0.5), `insert(tile, entity)` (refuses, without mutating, a tile
-  already mapped to a different entity or a null entity -- uniqueness is
-  structural),
-  `erase(tile)` (returns the erased handle; backward-shift deletion, no
-  tombstones), `move(from, to, entity)` (the movement-commit hot path, which
-  never rehashes and fails fast if the source lacks the expected non-null
-  entity; destination preconditions are checked with `TESS_ENABLE_ASSERTS`),
-  `entity_at(tile)`, `size`, and
-  `clear`. Steady state performs no allocation; growth beyond the
-  reserved capacity rehashes as a setup-time event. Box/radius queries
+- `TileOccupancyIndex` maps each nonnegative tile to at most one non-null
+  entity handle. The caller keeps each entity on just one tile. `insert(tile,
+  entity)` accepts an identical mapping and rejects null or conflicting
+  handles without changing the mappings. A conflicting insert can still rehash
+  at the growth threshold. `reserve` sizes the table for a maximum load factor
+  of 0.5. `erase(tile)` returns the erased handle and closes the gap by
+  backward shifting. `move(from, to, entity)` never rehashes. It fails fast if
+  the source lacks the expected non-null handle and checks destination
+  preconditions with `TESS_ENABLE_ASSERTS`. The index also provides
+  `entity_at(tile)`, `size` and `clear`. Box/radius queries
   and per-chunk buckets are outside this index's scope: an
   open-addressing table
   answers area queries only by probing every coordinate in the box, which
@@ -84,7 +82,8 @@ lifecycle.
   changing it, changes neither residency nor the eviction order, and does
   not allocate.
 - `advance_path_agents_with_index<World, ClassOrTag, OccupancyTag,
-  ReservationTag>(world, batch, runtime, index, max_steps, dirty_mask)`
+  ReservationTag>(world, batch, runtime, index,
+  PathAgentAdvanceOptions{max_steps, movement_dirty_mask}, render_deltas)`
   runs `advance_path_agents_with_movement` over the batch with the commit
   observer keeping `index` synchronized: every successful commit moves
   the committing agent's mapping, failed validations touch neither the
@@ -92,11 +91,11 @@ lifecycle.
   arrival step itself was a commit.
 - `tick_ecs_unit_path_agents<World, ClassOrTag, OccupancyTag,
   ReservationTag>(state, world, source, sink, batch, runtime, index,
-  options, dirty_mask, graph)` is the ECS-agnostic full tick:
-  `source.collect`, dirty-gated path processing (the exactly-once seam,
-  identical to the `tick_*` drivers), index-synchronized movement, then
-  `sink.apply`. `tick_ecs_path_agents` provides the weighted movement-class
-  form (`<World, Class, MaxCost, ...>`).
+  options, graph, render_deltas)` calls `source.collect`, processes paths when
+  needed, advances agents with the index observer and calls `sink.apply`.
+  `tick_ecs_path_agents` provides the weighted movement-class
+  form (`<World, Class, MaxCost, ...>`). Both read `movement_dirty_mask` from
+  `PathAgentTickOptions`. `graph` and `render_deltas` default to `nullptr`.
 
 ## EnTT Adapter
 
@@ -144,21 +143,18 @@ two-gate build policy.
   the next processed tick), `park_entt_path_agent` /
   `place_entt_path_agent` (the board-edge pair behind `OffBoard`), and
   `set_entt_path_agent_goal` / `clear_entt_path_agent_goal` (component
-  writes reconciled by the next collect). Intents accept an optional
-  dirty mask mirroring `commit_movement_intent`.
+  writes reconciled by the next collect).
 - `tick_entt_unit_path_agents` / `tick_entt_path_agents` are thin
   instantiations of the generic
   `tick_ecs_*` pipeline with the concrete source/sink -- there is one
   pipeline, not two. The context's `tick_state` owns the sim clock:
   drive these from at most one place per frame.
-- Every tick driver and lifecycle intent accepts a trailing optional
-  `DeltaCollector*`: ticks stamp the collector with `begin_tick`
-  and record each committed step through the same observer that keeps
-  the occupancy index synchronized; intents record their kind exactly
-  when they succeed (refusals mutate nothing and record nothing; a
-  parked despawn records nothing because parking already released the
-  tile). Entity-delta completeness holds exactly for this surface --
-  the legacy span drivers bypass recording by construction.
+- Tick drivers accept an optional trailing `DeltaCollector*`. They call
+  `begin_tick` and record committed steps through the index observer. On-board
+  spawn, despawn, teleport, park and place accept a dirty mask and optional
+  collector. Off-board creation and goal changes emit no presentation records.
+  Despawning a parked entity emits no second removal. Legacy span drivers
+  bypass recording.
 
 ## Flecs Adapter
 
@@ -264,12 +260,11 @@ a chunk could evict another one.
   consumer-side property only
   -- games may set occupancy from non-agent sources the index never
   sees.
-- Occupancy uniqueness is structural: `insert` refuses occupied tiles
-  and `commit_movement_intent` rejects occupied destinations, so the
-  index stays injective without advisory checks. The rejection reads the
-  occupancy field, so on a sparse world it depends on the same mirror:
-  a rematerialized chunk whose occupancy bits were not restored (with
-  `restore_occupancy_from_index`) does not reject.
+- `insert` rejects a different handle at a mapped tile. The caller must also
+  prevent one handle from occupying multiple tiles. `commit_movement_intent`
+  checks the occupancy field. After sparse rematerialization, call
+  `restore_occupancy_from_index` before movement so indexed tiles still reject
+  incoming agents.
 - Exactly-once application: `apply_path_agent_results` runs only inside
   the dirty-gated processing step. Sinks mirror state and never re-read
   results.

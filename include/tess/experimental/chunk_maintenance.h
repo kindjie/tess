@@ -104,11 +104,11 @@ enum class ChunkAdapterReleaseResult : std::uint8_t {
  * `owned_dirty_mask` must be nonzero and disjoint from every other clearing
  * owner for the same world. `mark_dirty()` rejects zero and foreign bits. It
  * mutates authoritative metadata before offering maintenance, so a capacity
- * failure loses no dirty signal. Scheduling is coalescing; one call does not
- * imply one execution. A disjoint owner may advance the shared content
- * version and stale this product without setting an owned bit; `retry()` then
- * rebuilds against that content version without clearing the other owner's
- * bits.
+ * failure loses no dirty signal. FIFO retains separate offers. Coalescing
+ * backends can combine pending offers. A disjoint owner may advance the
+ * shared content version and stale this product without setting an owned
+ * bit. `retry()` rebuilds against that version without clearing the other
+ * owner's bits.
  * Failed follow-up admission is retained as adapter-owned retry debt and
  * reoffered by unbounded `flush()` or explicit `retry()`, so it cannot produce
  * a false `Idle`.

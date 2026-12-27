@@ -114,21 +114,13 @@ struct WorldArchiveResult {
 };
 
 /**
- * Result of writing a world archive.
+ * Reports archive metadata and bytes written. The compiler checks schema
+ * restrictions. Saving can allocate storage for canonical chunk keys, the
+ * encoded body and the output vector. Allocation failures follow the
+ * exception-mode contract in `docs/architecture/no-exceptions.md`.
  *
- * Deliberately carries no status. Saving has no runtime failure it can
- * report: every precondition is a `static_assert`, and the one way the
- * write can fail -- the output vector running out of memory -- is not
- * representable as a returned value. In a build with exceptions that
- * surfaces as `std::bad_alloc` from `out`; in an `-fno-exceptions` build
- * it terminates, as the allocation contract in
- * `docs/architecture/no-exceptions.md` describes.
- *
- * This type exists because the shared `WorldArchiveResult` advertised the
- * full 14-value `WorldArchiveStatus` enum on a call that only ever
- * returned `Ok`. Symmetric error handling written against it was dead
- * code, and -- worse -- it implied save had a failure channel, so callers
- * did not guard the failure mode it actually has.
+ * Saving clears `out` before reserving final capacity. Save into a separate
+ * vector to preserve an earlier archive on failure.
  */
 struct WorldArchiveSaveResult {
   WorldArchiveInfo info{};

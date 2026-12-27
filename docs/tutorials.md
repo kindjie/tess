@@ -26,21 +26,18 @@ destination and retaining complete paths would duplicate guidance.
 
 ## Colony simulation
 
-The [colony composition tutorial](tutorial/colony-composition.md) follows one
-fixed tick from queued wall edits through topology, bounded planning,
-movement, and `DeltaFrame` presentation. Its article-sized live view uses the
-same model as the full standalone demo.
+The [colony composition tutorial](tutorial/colony-composition.md) follows
+queued wall edits through topology, planning and movement in each fixed
+tick. The model publishes a `DeltaFrame` once per host frame.
 
-The wider colony family shows how focused agent movement grows into that
-complete fixed-step composition:
-
-1. [`path_agents.cc`][path_agents] isolates goal assignment, bounded planning,
-   movement, and blocked-path handling.
-2. [`colony_2d.cc`][colony] adds queued construction, dirty-driven topology,
-   scheduling, and `DeltaFrame` presentation.
-3. The [`web_colony` host][web_colony] compiles the same model for the
-   [live colony](../demo/colony/) while keeping interpolation in the browser.
-4. The native model check exercises the composition without a renderer.
+1. [`path_agents.cc`][path_agents] shows goal assignment, retained unit-cost
+   routes, a movement-step limit and full replanning after a terrain edit.
+2. [`colony_2d.cc`][colony] schedules topology updates after movement and
+   requests full replanning for the next agent tick.
+3. The [live colony](../demo/colony/) and its native check share a separate
+   [`web_colony` model][web_colony]. It refreshes topology in Pathing before
+   Movement, budgets planning requests and handles blocked agents. The
+   browser interpolates positions for display.
 
 Use this family when you want to understand the boundary between simulation
 state, retained paths, and presentation state.
@@ -88,7 +85,8 @@ lab visibly separate:
 1. [`congestion_pricing.cc`][congestion_recipe] is the focused public-API
    recipe for a separate surcharge field and affected-route replanning.
 2. The [`web_congestion` model][web_congestion] layers screened policies over
-   the colony model and retains a native self-check.
+   the colony model. Its native runner checks wall admission and reports
+   simulation outcomes separately.
 3. The [congestion pricing guide](guide/congestion.md) states which results
    are supported, rejected, or experimental.
 4. [Congestion Lab](../demo/congestion/) makes those variants explorable.
