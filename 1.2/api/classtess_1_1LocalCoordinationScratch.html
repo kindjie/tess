@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.1</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -186,7 +186,7 @@ template&lt;typename CanEnterFn&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>Resolves caller-filtered local destinations by priority and stable agent ID.</p>
-<p>This resolver is intended for bounded local cohorts. Duplicate options are removed within each request, and ordered claims are inserted into a compact scratch vector; the worst case is quadratic in the largest per-request option count and in the request count. </p>
+<p>This resolver is intended for bounded local cohorts. Duplicate options are removed within each request, which is quadratic in the largest per-request option count. Sorting and the claim lookups are O(n log n) in the request and option counts. </p>
 
 </div>
 </div>

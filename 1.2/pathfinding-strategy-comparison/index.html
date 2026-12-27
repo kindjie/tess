@@ -2633,7 +2633,7 @@ the benchmark does—and does not—measure.</p>
 <tr>
 <td>Many starts share one unit-cost goal</td>
 <td><abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr></td>
-<td>One reverse search tree</td>
+<td>Remaining cost per reached tile</td>
 </tr>
 </tbody>
 </table>
@@ -2848,7 +2848,7 @@ multiply every cell by invalidation policy:</p>
 <tbody>
 <tr>
 <td>Exact <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr></td>
-<td>Any world change clears the cache</td>
+<td>An observed content-version or residency change clears the cache on the next check</td>
 <td>Clears, misses, entries, and retained path nodes</td>
 </tr>
 <tr>
@@ -2871,8 +2871,11 @@ multiply every cell by invalidation policy:</p>
 <p>Scoped-feasible reuse guarantees a legal route with truthful cost, not fresh
 optimality: an unrelated edit that opens a shortcut can leave a previously
 optimal route suboptimal. Sparse worlds retain whole-world sensitivity.</p>
-<p>Run the controlled comparison on a target machine with an environment metadata
-file and a memory limit appropriate to that host:</p>
+<p>Create <code>environment.json</code> with the keys <code>platform</code>, <code>memory_bytes</code>,
+<code>operating_system</code>, <code>compiler</code>, <code>cmake</code>, <code>build_config</code>, <code>source_commit</code>,
+<code>affinity</code>, <code>power</code> and <code>notes</code>. Report physical memory in bytes as an
+integer. Set <code>--memory-limit-gib</code> strictly below that capacity. This example
+requires more than 12 GiB of physical memory.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>cmake<span class="w"> </span>--preset<span class="w"> </span>bench
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>cmake<span class="w"> </span>--build<span class="w"> </span>--preset<span class="w"> </span>bench<span class="w"> </span>--target<span class="w"> </span>tess_bench_path_strategy_crossover
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>python3<span class="w"> </span>tools/path_strategy_campaign.py<span class="w"> </span>primary<span class="w"> </span><span class="se">\</span>
@@ -2884,8 +2887,9 @@ file and a memory limit appropriate to that host:</p>
 </code></pre></div>
 <p>The driver interleaves paired arms in fresh processes, checkpoints each cell,
 and rejects an unstable cell from crossover calculation. Its separate
-<code>capacity</code> mode runs ascending grid and request ladders with per-process time
-and address-space limits, then stops a ladder at its first incomplete rung.
+<code>capacity</code> mode runs ascending grid and request ladders. Each process has
+a time limit and either an address-space limit or, on macOS, a sampled RSS
+watchdog. The first incomplete rung stops that ladder.
 The decision remains workload-specific: inspect both timing and counters, and
 retain the simpler API when the measured benefit does not justify another
 invalidation or grouping lifecycle.</p>
@@ -2963,8 +2967,8 @@ show repeated structure.</p>
 routes to survive, or the request count is small enough that the direct call is
 already below the application budget.</p>
 <h3 id="route-cache-repeated-paths-on-an-unchanged-map">Route cache: repeated paths on an unchanged map</h3>
-<p><code>cached_astar_path</code> stores exact routes and same-goal suffixes. A first request
-still performs A*; a repeat can return without expanding search nodes.</p>
+<p><code>cached_astar_path</code> stores routes from A* searches. A cache hit can
+return a path without expanding search nodes.</p>
 <!-- tess-snippet: strategy-cache source=examples/pathfinding_strategies_model.cc -->
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">tess</span><span class="o">::</span><span class="n">PathScratch</span><span class="w"> </span><span class="n">scratch</span><span class="p">;</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">tess</span><span class="o">::</span><span class="n">UnitRouteCache</span><span class="w"> </span><span class="n">cache</span><span class="p">;</span>
@@ -2977,10 +2981,15 @@ still performs A*; a repeat can return without expanding search nodes.</p>
 </code></pre></div>
 <!-- /tess-snippet -->
 
-<p>The cache is caller-owned and bounded. Its world fingerprint invalidates stale
-entries in exact mode; scoped feasibility is a deliberate alternative with a
-different optimality contract. Read the
-<a href="../architecture/path/">route-cache specification</a> before choosing that policy.</p>
+<p>Keep one cache per world. Report edits so content versions advance. Use
+<code>mark_content_changed(key)</code> when a write needs only version invalidation.
+Exact modes check the world's versions before reuse.</p>
+<p>The default <code>UnitRouteStaleness::WholeWorldExact</code> allows same-goal suffix
+hits. A suffix can have the optimal cost but follow different tiles from a
+fresh search. For lockstep or replay independent of cache history, choose
+<code>UnitRouteStaleness::WholeWorldExactKeyOnly</code> or disable route caching.
+<code>ScopedFeasible</code> can retain routes after edits elsewhere and miss a new
+shortcut. See the <a href="../architecture/path/">route-cache specification</a>.</p>
 <h3 id="weighted-batch-group-work-arriving-together">Weighted batch: group work arriving together</h3>
 <p><code>weighted_path_batch</code> groups requests by goal. Repeated goals can share a
 bounded weighted field; distinct goals fall back to per-request weighted A*.
@@ -3000,8 +3009,9 @@ strategy inside the batch.</p>
 <p>Use the statistics (<code>field_builds</code>, <code>astar_fallbacks</code>, and <code>unique_goals</code>) to
 verify that a real request set contains the reuse the batch was meant to find.</p>
 <h3 id="distance-field-many-starts-one-goal">Distance field: many starts, one goal</h3>
-<p>A reverse <abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr> builds one goal-rooted search tree. Every matching
-start then reconstructs a path from that field instead of running another A*.</p>
+<p>A reverse <abbr title="Retained shortest-distance data built from one or more goals for repeated path reads.">distance field</abbr> records the remaining cost to the goal for each
+reached tile. From any matching start, reconstruct a path by descending
+those labels without another A* search.</p>
 <p><span id="distance-fields-and-flow-fields"></span></p>
 <div class="admonition info">
 <p class="admonition-title">Distance fields and flow fields</p>
@@ -3056,8 +3066,8 @@ coordination resolves tile conflicts only after routes have been planned.</p>
 </tr>
 <tr>
 <td>Reuse</td>
-<td>Exact/suffix <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr>, weighted batch, and field-product cache</td>
-<td><span class="strategy-status strategy-status--released">Released</span> Workload policies layered over the searches above; they do not introduce another route-quality objective.</td>
+<td>Route cache with optional suffix hits, weighted batch, and field-product cache</td>
+<td><span class="strategy-status strategy-status--released">Released</span> Exact-key-only caching preserves the tile sequence of a fresh search. Scoped feasibility can sacrifice optimality after edits.</td>
 </tr>
 <tr>
 <td>Topology</td>

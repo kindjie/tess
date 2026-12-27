@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.1</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -151,7 +151,7 @@ Public Member Functions</h2></td></tr>
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Non-owning, read-only view over a path's coordinates.</p>
-<p>Copying a <span class="tt"><a class="el" href="classtess_1_1PathView.html">PathView</a></span> never copies path data. The view has the lifetime of its backing storage: a view returned from scratch search state is invalidated by the next query that reuses that state, and a runtime result view is invalidated by the next process or clear operation. The caller must keep a directly supplied span or vector alive. Concurrent reads are safe only while no owner mutates or reuses the backing storage. </p>
+<p>Copying a <span class="tt"><a class="el" href="classtess_1_1PathView.html">PathView</a></span> never copies path data. The view has the lifetime of its backing storage. A scratch view expires on the next query using that scratch. A runtime view expires on the next processing call, on <span class="tt">clear_requests()</span>, or when a reservation reallocates its storage. Fetch the published result again after growth. For a directly supplied span or vector, keep the backing storage alive and stable. Concurrent reads require that no owner mutates or reuses the storage. </p>
 </div><a name="doc-constructors" id="doc-constructors"></a><h2 id="header-doc-constructors" class="groupheader">Constructor &amp; Destructor Documentation</h2>
 <a id="a609ac007f0a5d9611696fa41d4d1facd" name="a609ac007f0a5d9611696fa41d4d1facd"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a609ac007f0a5d9611696fa41d4d1facd">&#9670;&#160;</a></span>PathView() <span class="overload">[1/5]</span></h2>

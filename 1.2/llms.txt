@@ -4,8 +4,9 @@
 > storage, topology-aware pathfinding, and deterministic queued updates,
 > without an engine. MIT licensed.
 
-Docs are contract-checked: every C++ snippet is byte-matched against
-compiled, self-checking examples. Machine adoption recipe:
+The snippet checker compares annotated C++ fences with named source regions
+after normalizing indentation and boundary newlines. It checks CMake source
+registration. Builds and tests run separately. See the adoption guide at
 https://tess.owx.dev/for-agents/
 
 ## Docs
@@ -20,8 +21,7 @@ https://tess.owx.dev/for-agents/
 - [Tutorials](https://tess.owx.dev/tutorials/): connected learning paths for
   basic routing, flow field steering, colony composition and diagnostics,
   sparse streaming, strategy selection, and congestion pricing
-- [Examples](https://tess.owx.dev/examples/): annotated self-checking
-  example catalog
+- [Examples](https://tess.owx.dev/examples/): native programs and browser demos
 - [Use cases](https://tess.owx.dev/use-cases/): robotics, agent-based
   modeling, and headless-server framings
 - [Reference](https://tess.owx.dev/reference/): architecture, terminology,
@@ -35,5 +35,5 @@ https://tess.owx.dev/for-agents/
 - [Integration policy](https://tess.owx.dev/integration-policy/): exceptions,
   RTTI, determinism, allocation, and threading guarantees
 - [Support](https://tess.owx.dev/support/): stability policy and channels
-- [API reference](https://tess.owx.dev/api/): generated reference for the
-  supported surface
+- [API reference](https://tess.owx.dev/api/): generated C++ reference,
+  including experimental APIs. Check the stability policy before use.

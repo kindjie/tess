@@ -252,6 +252,7 @@ var hierarchy =
     [ "tess::ResumableWorkQueue&lt; T &gt;", "classtess_1_1ResumableWorkQueue.html", null ],
     [ "tess::ResumableWorkTask&lt; T &gt;", "classtess_1_1ResumableWorkTask.html", null ],
     [ "tess::RouteAttachmentRanking", "structtess_1_1RouteAttachmentRanking.html", null ],
+    [ "tess::NavigationSnapshot::Adjacency::Row", "structtess_1_1NavigationSnapshot_1_1Adjacency_1_1Row.html", null ],
     [ "tess::Schedule", "classtess_1_1Schedule.html", null ],
     [ "tess::ScheduleFrameSummary", "structtess_1_1ScheduleFrameSummary.html", null ],
     [ "tess::ScheduleTaskContext", "structtess_1_1ScheduleTaskContext.html", null ],

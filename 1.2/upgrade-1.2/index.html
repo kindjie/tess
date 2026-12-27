@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Moving an application from tess 1.1.0 to 1.2.0: runtime corrections, new route-cache and occupancy APIs, and package discovery between releases.">
+        <meta name="description" content="Moving an application to tess 1.2, including seeded route changes, runtime corrections, new APIs and package discovery.">
       
       
       
@@ -57,14 +57,14 @@
     <meta property="og:type" content="website">
   <meta property="og:site_name" content="tess">
   <meta property="og:title" content="Upgrade to 1.2 - tess">
-  <meta property="og:description" content="Moving an application from tess 1.1.0 to 1.2.0: runtime corrections, new route-cache and occupancy APIs, and package discovery between releases.">
+  <meta property="og:description" content="Moving an application to tess 1.2, including seeded route changes, runtime corrections, new APIs and package discovery.">
   <meta property="og:url" content="https://tess.owx.dev/1.2/upgrade-1.2/">
   <meta property="og:image" content="https://tess.owx.dev/1.2/assets/tess-social-preview.png">
   <meta property="og:image:width" content="2560">
   <meta property="og:image:height" content="1280">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Upgrade to 1.2 - tess">
-  <meta name="twitter:description" content="Moving an application from tess 1.1.0 to 1.2.0: runtime corrections, new route-cache and occupancy APIs, and package discovery between releases.">
+  <meta name="twitter:description" content="Moving an application to tess 1.2, including seeded route changes, runtime corrections, new APIs and package discovery.">
   <meta name="twitter:image" content="https://tess.owx.dev/1.2/assets/tess-social-preview.png">
 
   </head>
@@ -2074,6 +2074,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#changes-in-121" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes in 1.2.1
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#runtime-corrections" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2289,6 +2300,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#changes-in-121" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes in 1.2.1
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#runtime-corrections" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2347,6 +2369,17 @@ API. The <a href="../architecture/compatibility/">compatibility snapshot</a> ret
 the 1.1.0 header classes, aggregate membership, and documented public
 names. Its inventory adds <code>restore_occupancy_from_index</code>, and the stable
 API adds one enumerator.</p>
+<h2 id="changes-in-121">Changes in 1.2.1</h2>
+<p>The 2026-12-22 correction lets a nonzero <code>PathTieBreak::seed</code> vary direct
+weighted routes on open unit-cost floors. A blocker can send the search
+to seeded A* instead of the parallel detour shortcut. Paths and counters
+can change, including for queued weighted replans with a nonzero
+<code>PathAgentReplanOptions::equal_cost_tie_seed</code>. Optimal cost, passability
+and zero-seed behaviour are unchanged. A blocked line can now need a full
+search, about 13 times the previous instructions on a 256-tile line with
+one blocker.</p>
+<p>Pin the tess version across peers when replaying routes or comparing
+counters. Regenerate affected replay expectations on upgrade.</p>
 <h2 id="runtime-corrections">Runtime corrections</h2>
 <p>These changes follow the <a href="../support/#deprecation-and-exceptional-corrections">support policy for exceptional
 corrections</a>.</p>

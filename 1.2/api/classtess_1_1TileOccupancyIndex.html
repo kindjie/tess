@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.1</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -153,8 +153,8 @@ Friends</h2></td></tr>
 struct&#160;</td><td class="memItemRight"><b>detail::TileOccupancyIndexAccess</b></td></tr>
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>Injective tile-to-entity index mirroring ECS agent occupancy.</p>
-<p>Reserve for the maximum population to keep steady-state insertions allocation-free. The index enforces one mapped entity per non-negative tile; mapped tiles must also be marked in the world's occupancy field. </p>
+<div class="textblock"><p>Maps each nonnegative tile to at most one non-null entity handle.</p>
+<p>Reinserting the same mapping succeeds. Null and conflicting handles leave mappings unchanged. A conflict can still trigger a rehash. Reserve for the maximum population, keep each entity on one tile and mark mapped tiles in the world's occupancy field. </p>
 </div><a name="doc-func-members" id="doc-func-members"></a><h2 id="header-doc-func-members" class="groupheader">Member Function Documentation</h2>
 <a id="aa36dd01bea544a141423609d8ccff407" name="aa36dd01bea544a141423609d8ccff407"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aa36dd01bea544a141423609d8ccff407">&#9670;&#160;</a></span>move()</h2>

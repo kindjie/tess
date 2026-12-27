@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.1</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -185,11 +185,7 @@ template&lt;typename T&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>Returns the batch as <span class="tt">std::span&lt;const T&gt;</span>; <span class="tt"><a class="el" href="#a1a6f82d506cd18554a89ac36e8039baa">holds</a>&lt;T&gt;()</span> is a precondition.</p>
-<p>Once the precondition holds, an empty result means the batch is empty and nothing else. Before, it also meant "this view carries some other
-type" and "this view carries nothing at all", so a caller that asked for the wrong type processed zero items every operation batch with no signal — the failure the assertion now names. Use <span class="tt"><a class="el" href="#a1a6f82d506cd18554a89ac36e8039baa">holds</a>&lt;T&gt;()</span> where the type is genuinely in question, and <span class="tt"><a class="el" href="#a870171f7946528ffe14a76388b654217">bound()</a></span> to skip payloadless operations.</p>
-<p>The typed <span class="tt"><a class="el" href="classtess_1_1OperationBatch.html">OperationBatch</a></span> entry points pair each <span class="tt">OperationKind</span> with the payload type it names, so a consumer dispatching on <span class="tt">kind</span> over operations from those entry points has the type fixed for it and a mismatch is a caller bug. Nothing enforces that pairing on a hand-built <span class="tt"><a class="el" href="structtess_1_1QueuedOperation.html">QueuedOperation</a></span> or <span class="tt"><a class="el" href="classtess_1_1PlannedOperation.html#a597aa97c1760803854fadbc29ac4a568">PlannedOperation::create</a></span>, whose <span class="tt">kind</span> and <span class="tt">payload</span> are independent fields.</p>
-<p>With assertions compiled out the empty span remains the fallback, so a release build degrades to the old silent behaviour rather than reading the batch as the wrong type — which also means the "empty
-means empty" reading above is only true there when the caller has checked <span class="tt"><a class="el" href="#a1a6f82d506cd18554a89ac36e8039baa">holds</a>&lt;T&gt;()</span> itself. </p>
+<p>Typed <span class="tt"><a class="el" href="classtess_1_1OperationBatch.html">OperationBatch</a></span> entry points select the kind. The descriptor's request type determines the element type, so <span class="tt">kind</span> alone cannot establish it. Use <span class="tt"><a class="el" href="#a870171f7946528ffe14a76388b654217">bound()</a></span> to detect a payload and <span class="tt"><a class="el" href="#a1a6f82d506cd18554a89ac36e8039baa">holds</a>&lt;T&gt;()</span> to check its type. A mismatch asserts with assertions enabled and otherwise returns an empty span. When the type matches, an empty span means an empty batch. </p>
 
 </div>
 </div>

@@ -2414,11 +2414,18 @@ APIs and stable aggregate membership are unchanged. This surface is undergoing
 qualification and is not promoted to the stable contract.</p>
 <h2 id="representations-and-physical-meaning">Representations and physical meaning</h2>
 <p><code>NavigationDomain</code> is an immutable indexed directed-transition interface.
-<code>NavigationGraph</code> owns explicit edges. <code>NavigationGrid</code> retains native grid
-storage and movement classes; its default <code>NavigationRegularEdges</code> policy
-permits regular transitions, with an optional owned host veto. A
-<code>NavigationLocation</code> combines a domain object's non-recycled lifetime identity
-within one linked image with a local node key.
+<code>NavigationGraph</code> owns explicit edges. <code>NavigationGrid</code> requires a retained
+world, packed tile keys of at most 64 bits, an explicit <abbr title="A compile-time definition of passability, entry cost, and allowed steps.">movement class</abbr> with
+<code>noexcept</code> passability and entry-cost functions, and a positive common-unit
+scale. It supports regular steps only. Use connections for special
+transitions.</p>
+<p>The default <code>NavigationRegularEdges</code> policy permits regular transitions. An
+optional host veto receives the original forward coordinates in either
+direction. Forward enumeration reuses the selected candidate and checks corner
+clearance only when required. Reverse enumeration recovers the forward ordinal
+and multiplier.</p>
+<p>A <code>NavigationLocation</code> combines a domain object's non-recycled lifetime
+identity within one linked image with a local node key.
 These identities are not portable save-game IDs or physical support IDs.
 <code>NavigationLocalEdge</code> retains original forward endpoints even when enumerated
 in reverse. Local edge identity is <code>(domain, original from node, id)</code>;
@@ -2431,10 +2438,14 @@ representation seam need not trigger a stop or action. The host validates
 physical passage, transforms, supports and eligibility. Overlapping coarse
 representations must not bypass obstacles in authoritative fine detail.</p>
 <p><code>NavigationSnapshot</code> retains domain ownership and indexes connections during
-explicit preparation. Preparation is separate from budgeted querying. Domain
-and policy data, including data reachable through pointers, must remain frozen
-throughout the snapshot lifetime. <code>shared_ptr&lt;const T&gt;</code> alone does not prevent
-writes through another alias. All access needs external synchronization.</p>
+explicit preparation. A single domain uses a direct identity check. Larger
+compositions use a hash index. Forward and reverse attachment indexes map
+locations to contiguous rows of connection indices.
+Each row preserves input order, including parallel connections. Local edges
+still precede attachments. Preparation is separate from budgeted querying.
+Domain and policy data, including data reachable through pointers, must stay
+frozen throughout the snapshot lifetime. <code>shared_ptr&lt;const T&gt;</code> alone cannot
+prevent writes through another alias. All access needs external synchronization.</p>
 <p><code>NavigationSnapshot::diagnostic()</code> retains the first preparation failure as a
 <code>NavigationPreparationDiagnostic</code>: its <code>NavigationPreparationError</code> reason,
 input index and domain or connection ID. Domains are checked before connections
@@ -2446,10 +2457,15 @@ structural rejection; physical passage remains host-validated.</p>
 caller-chosen nonnegative integer convention; UINT64_MAX is reserved, leaving
 zero through UINT64_MAX-1 representable. Zero-cost cycles terminate through
 settlement and strict improvement. Parallel edges retain their chosen identity.
-Grid scale and diagonal multipliers must map into the same convention.
-Summed overflow candidates cannot beat finite alternatives. Unresolved overflow
-endpoints consume discovered-label capacity; <abbr title="Remaining destination costs and selected forward transitions across a navigation composition.">shared guidance</abbr> refuses overflow
-only if an endpoint still has no finite alternative when search exhausts.</p>
+For a grid edge, both the entry cost and its product with the regular step
+multiplier must be below <code>UINT32_MAX</code>. The cost after common-unit scaling must
+be below <code>UINT64_MAX</code>.</p>
+<p>An overflowing sum reserves a label only for a previously unseen endpoint.
+That label counts toward discovery capacity until the query ends. A finite
+alternative resolves the overflow. Any unresolved labels cause
+<code>NavigationOutcome::Overflow</code> on frontier exhaustion. An explicit
+<code>NavigationAvailability::Overflow</code> from a domain or edge ends either query
+direction immediately with <code>NavigationOutcome::Overflow</code>.</p>
 <p><code>NavigationOutcome</code> separates found products, no route, indeterminate topology,
 invalid input, arithmetic overflow and capacity refusal. Completed negative
 outcomes are readable results with <code>AsyncResultState::Ready</code>; cancellation,
@@ -2471,7 +2487,11 @@ Goals may include nonzero boundary costs. <code>NavigationGuidance</code> stores
 remaining cost and the original forward successor; costs are not reset to zero
 at exits. Successors point to earlier-settled states, so extraction terminates
 even across zero-cost cycles and repeated domain crossings. Query labels cover
-reachable states rather than a dense array over combined coordinate extents.</p>
+reachable states rather than a dense array over combined coordinate extents.
+Use <code>guidance_at</code> for lookup. The experimental <code>guidance</code> field now iterates
+in first-discovery order, including labels first seen as overflow placeholders.
+Improving a label leaves its position unchanged. Bucket layout and platform
+word size cannot affect iteration order.</p>
 <p><code>NavigationResult</code> owns its route or guidance and retains the input snapshot.
 <code>current_for</code> requires identical retained snapshot identity. Every profile,
 content, topology or residency change requires a new snapshot, including
@@ -2484,10 +2504,25 @@ The host must call it when changing inputs and check freshness at use time.</p>
 route steps. Refusal publishes no partial successful route or guidance.
 <code>advance(AsyncWorkBudget)</code> accounts initialization, one seed, one frontier pop,
 one candidate, reconstruction append, reversal swap, guidance-label export and
-publication. Ordered lookup and heap work are logarithmically bounded by the
-explicit capacities and prepared snapshot index sizes. High-degree enumeration
-is resumed between individual candidates. Array capacities are reserved once;
-query steps do not relocate existing array elements.</p>
+publication. Heap work is logarithmic in the frontier limit. Label, guidance
+and snapshot indexes use linear probing with a maximum load of 0.5. For
+non-adversarial keys, lookup takes expected constant time. A collision
+cluster can still require work linear in the number of occupied entries.
+High-degree enumeration resumes between candidates. A grid lookup scans at
+most ten geometric candidates, with a second such scan for reverse edges.</p>
+<p>Every query starts with room for <code>min(32, max_nodes)</code> labels, independent
+of snapshot size. The frontier and forward route still reserve their
+configured limits. When a new label needs more space, the query doubles
+the label reservation, capping the final increase at <code>max_nodes</code>.
+Insertion takes expected amortized constant work. One seed or edge item
+can relocate and reindex all n labels in expected O(n) work, or O(n²)
+under pathological collisions. This growth changes neither the logical
+node limit nor the number of work items.</p>
+<p>On a successful reverse search, the final empty frontier pop reserves space
+for the n reached labels and initializes the guidance index in O(n) work.
+Export then visits one label per item without rehashing. The result retains
+the n entries and <code>bit_ceil(2*n)</code> eight-byte index slots. A 17-label field
+uses 64 slots (512 bytes) even if the snapshot contains 65,536 nodes.</p>
 <p>Allocator work and domain callbacks are outside the deterministic item bound;
 callbacks must not hide unbounded enumeration. Native sparse page-directory
 lookups can scan collision clusters; the fixed geometric candidate count does
@@ -2505,8 +2540,9 @@ nonmovable query alive until its <code>ResumableWorkQueue</code> ticket is retir
 queue retains its own FIFO, summary-scan and non-owning-context constraints;
 its whole advance is not covered by the navigation kernel bound. Flow accounting
 can attach to the existing queue. <code>work_items</code> describes deterministic query
-work; <code>payload_bytes</code> describes logical result payload, excluding allocator
-metadata and shared snapshot storage, not whole-process memory peaks.</p>
+work. <code>payload_bytes</code> reports logical route and guidance entries. It excludes
+the guidance index, spare capacity, allocator metadata and shared snapshot
+storage.</p>
 <p><code>navigation_route</code> is a synchronous driver over the same continuation. Hosts
 retain ownership of scheduling, physical publication, admission, occupancy,
 steering and accepted motion. The library creates no hidden threads.</p>
@@ -2518,7 +2554,13 @@ the installed package with RTTI disabled. Run <code>tess_composable_navigation</
 a developer build. Qualification outcomes are recorded separately from this
 example's narrow synthetic claims.</p>
 <h2 id="performance-qualification">Performance qualification</h2>
-<p>The advisory <code>lab/navigation/</code> workloads include snapshot preparation, query
+<p>The advisory <code>lab/navigation/grid_route_*</code> cases isolate one synchronous
+route on a prepared 256×96 unit grid. Five alternating gaps force a frontier
+search in the striped maze. On the open grid, stable A* can take a direct
+shortcut while the composed query still settles nodes in cost order. The
+optimized test compares only the search-heavy case, with a separate check
+for allocations after initialization.</p>
+<p>Other advisory <code>lab/navigation/</code> workloads include snapshot preparation, query
 scratch and retained output. They establish correctness and deterministic work
 counts; they do not yet have calibrated paired performance thresholds. The
 source classifier therefore marks this experimental directory unrepresented

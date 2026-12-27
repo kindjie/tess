@@ -2374,10 +2374,8 @@ mode and cannot be overridden by an application definition.</p>
 worker joining, and operation-specific rollback behavior are unchanged.</p>
 <h2 id="failure-contract">Failure Contract</h2>
 <p>Successful operations and explicit status results behave the same in both
-modes. Deterministic capacity checks reach non-throwing entry points two
-different ways, and the distinction matters to an exception-enabled caller.</p>
-<p>A new <code>_checked</code> entry point was added beside the existing throwing one,
-whose exception-enabled behavior is unchanged:</p>
+modes. Some functions have a <code>_checked</code> entry point for deterministic capacity
+errors alongside the throwing one.</p>
 <ul>
 <li><code>BlockScratch::reserve_bytes_checked</code> beside <code>reserve_bytes</code>;</li>
 <li><code>WeightedPortalSegmentCache::reserve_segments_checked</code> and
@@ -2385,20 +2383,18 @@ whose exception-enabled behavior is unchanged:</p>
   <code>reserve_path_nodes</code>; and</li>
 <li><code>WeightedPortalSegmentCache::ClassView::store_checked</code> beside <code>store</code>.</li>
 </ul>
-<p>The function itself stopped throwing, in <strong>both</strong> modes, and now reports
-through a status. There is no throwing wrapper for these:</p>
+<p>The following functions report deterministic capacity rejection through a
+status in both modes. They have no separate throwing wrapper for this
+condition. Allocating storage can still throw <code>std::bad_alloc</code> in
+exception-enabled builds.</p>
 <ul>
-<li><code>collect_planned_dirty</code>, which returned by throwing <code>std::length_error</code>
-  and now returns <code>PlannedDirtyCollectStatus::CapacityExceeded</code>; and</li>
-<li>both partition-collecting <code>merge_planned_dirty</code> overloads, which likewise
-  now return <code>PlannedDirtyMergeStatus::CapacityExceeded</code>.</li>
+<li><code>collect_planned_dirty</code> returns <code>PlannedDirtyCollectStatus::CapacityExceeded</code>.</li>
+<li>Both partition-collecting overloads of <code>merge_planned_dirty</code> return
+  <code>PlannedDirtyMergeStatus::CapacityExceeded</code>.</li>
 </ul>
-<p>An exception-enabled caller that upgraded across that change must check the
-returned status rather than rely on <code>catch</code>. <code>AutoExecTask</code> does this
-internally: it treats <code>CapacityExceeded</code> as a signal to run the
-allocation-free fallback merge, which publishes every started callback's
-dirty metadata, so the task's observable result is unchanged and the
-condition does not escape <code>run()</code>.</p>
+<p>Check the returned status. <code>AutoExecTask</code> handles <code>CapacityExceeded</code>
+internally with an allocation-free fallback merge that publishes dirty
+metadata for started callbacks.</p>
 <p><code>ReserveStatus</code>, <code>PortalSegmentStoreStatus</code>,
 <code>PlannedDirtyCollectStatus</code>, and <code>PlannedDirtyMergeStatus</code> report capacity
 failure before the associated storage allocation, before any world mutation,
@@ -2536,10 +2532,10 @@ duplicate the exception-free contract suite on macOS. Linux Clang supplies
 that language-mode coverage while ordinary macOS CI remains exception-enabled.
 This intentionally contains CI time at the cost of not detecting an
 AppleClang-specific exception-free regression in the repository matrix.</p>
-<p>The exception-free contract targets are opt-in so ordinary developer and CI
-build-all invocations do not compile both language modes. Configure them with
-<code>-DTESS_BUILD_NO_EXCEPTIONS_TESTING=ON</code>; the normal build then includes the
-exception-free runtime, consumer-contract, and macro-cell executables, so an
+<p>On supported Clang, GNU and MSVC configurations, enable <code>TESS_BUILD_TESTING</code>,
+<code>BUILD_TESTING</code> and <code>TESS_BUILD_NO_EXCEPTIONS_TESTING</code> to register the
+exception-free contract tests. The normal build then includes the
+exception-free runtime, consumer-contract and macro-cell executables, so an
 unfiltered <code>ctest</code> run has every registered executable. The standalone-header
 verifier remains an explicit target because it registers no test. Focused
 builds may select the relevant <code>tess_no_exceptions_*</code> targets before running

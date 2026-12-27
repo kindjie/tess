@@ -2572,19 +2572,17 @@ types do not exist when it is undefined).</p>
 <ul>
 <li><code>Warning</code> is a non-owning record: a <code>WarningCategory</code> origin tag, a
   <code>std::string_view message</code>, a numeric <code>detail</code>, and a <code>std::source_location
-  where</code> that defaults to the construction site. As with <code>PathView</code>, the
-  <code>message</code> must reference storage that outlives every sink that retains the
-  warning (string literals or other static storage); a sink copies the record
-  by value but never the pointed-to characters. This precondition is not
-  compiler-enforceable.</li>
+  where</code> that defaults to the construction site. The message must outlive
+  every sink retaining the warning. Copying the record does not copy the
+  characters.</li>
 <li><code>WarningSink</code> is a concept: any type with a <code>noexcept warn(const Warning&amp;)</code>.
   <code>NullWarningSink</code> discards every warning and is the zero-cost default for a
   parameter that must satisfy the concept.</li>
-<li><code>BufferedWarningSink&lt;Capacity&gt;</code> is a caller-owned fixed-capacity ring with
-  inline <code>std::array</code> storage, so <code>warn()</code> never allocates. When full it
-  overwrites the oldest warning and counts the loss in <code>dropped()</code>; indexing
-  is oldest-first (<code>operator[](0)</code> is the oldest retained warning). <code>clear()</code>
-  resets the window and the dropped count.</li>
+<li><code>BufferedWarningSink&lt;Capacity&gt;</code> requires <code>Capacity &gt; 0</code> and uses a
+  fixed-capacity inline <code>std::array</code> ring. <code>warn()</code> never allocates. A full
+  ring overwrites the oldest warning and counts the loss in <code>dropped()</code>. Index
+  zero holds the oldest retained warning. <code>clear()</code> resets the window and
+  dropped count.</li>
 </ul>
 <p>No tess library code raises warnings yet; the sink is a foundational primitive
 for later stages (queued-ops result reasons, scheduler budgets).</p>
@@ -2596,11 +2594,11 @@ capture, gated by the same <code>TESS_ENABLE_DIAGNOSTICS</code> switch.</p>
   <code>Queued</code>, <code>Planner</code>, <code>Scheduler</code>, <code>Render</code>); <code>Count</code> is a sentinel used to
   size the per-category timing array and must not be recorded against.
   <code>trace_category_count</code> is the corresponding public array-bound constant.</li>
-<li><code>TraceRecord</code> is one structured point: a category, a non-owning
-  <code>std::string_view label</code> (same static-storage contract as <code>Warning::message</code>
-  and <code>PathView</code>), a <code>value</code> datum, a monotonic <code>sequence</code> ordinal, and a
-  <code>TraceRecordKind</code> distinguishing events from duration spans. Duration spans
-  additionally carry inclusive allocation and deallocation byte deltas.</li>
+<li><code>TraceRecord</code> contains a category, a borrowed <code>std::string_view label</code>, a
+  <code>value</code>, a monotonic <code>sequence</code> ordinal and a <code>TraceRecordKind</code>
+  distinguishing events from duration spans. The label must outlive every
+  reader of the trace or a snapshot borrowing it. Static strings work well.
+  Duration spans also carry inclusive allocation and deallocation byte deltas.</li>
 <li><code>TraceBuffer</code> is caller-owned. It wraps a <code>std::span&lt;TraceRecord&gt;</code> the caller
   supplies (which must outlive the buffer and any scope targeting it) and holds
   an inline per-category <code>TraceCategoryStats</code> accumulator, so nothing here
@@ -2651,8 +2649,8 @@ sinks. <code>TimingSnapshot</code> copies every category's <code>TraceCategorySt
 bundles copies of the <code>PathCounters</code>, <code>AllocationCounters</code>, and
 <code>QueuedPhaseCounters</code> a caller owns alongside a <code>TimingSnapshot</code> and the newest
 <code>diagnostics_snapshot_trace_capacity</code> (currently 64) trace records. Records
-omitted by this bound are included in the snapshot's dropped count. Trace
-labels retain the trace API's static-storage contract.
+omitted by this bound are included in the snapshot's dropped count. The copied
+records still borrow their labels.
 <code>capture_timing</code> and <code>capture_diagnostics</code> assemble the copies without
 allocating.</p>
 <h2 id="imgui-panels-opt-in">ImGui Panels (opt-in)</h2>
@@ -2690,9 +2688,11 @@ translation units under the same diagnostics gate. It keeps path, queue, and
 allocation counters frame-local, but merges each active frame's timing sample
 into the displayed history so the sample, average, minimum, and maximum
 columns remain meaningful even when the browser exposes a coarse monotonic
-clock. Allocation events are consumer-instrumented: a one-time presentation
-snapshot proves balanced capture, while reserved warm ticks may correctly
-remain zero.</p>
+clock. The example instruments a one-time presentation snapshot. The probe
+allocates and frees its vector on the first active tick after reset. Later
+ticks skip the probe and can report zero allocation events. To measure
+reserved warm ticks, instrument the workload's allocators and scope the
+counters around the tick itself.</p>
 <p>When diagnostics are enabled, <code>Schedule::run_tick</code> automatically records a
 <code>Scheduler</code> duration named <code>schedule_tick</code> and one nested duration named after
 each executed task. Installing <code>ScopedTrace</code> and, optionally,
@@ -2746,10 +2746,10 @@ result that later goes stale before retirement is reclassified from
 <code>completed</code> to <code>stale</code>. <code>FlowHealthSnapshot</code> packages the counters and
 both identity verdicts for tools without binding any UI toolkit.</p>
 <p>The colony diagnostics host attaches its accountant before admitting the
-first agent goal and observes it once per fixed tick. Its ImGui helper for
-<code>FlowHealthSnapshot</code> is example-local during the release-candidate cycle;
-tess adds no public panel API. This <abbr title="Admission, terminal-outcome, outstanding-inventory, residence, and bounded-work accounting for one work lifecycle; distinct from a pathfinding flow field.">lifecycle flow accounting</abbr> is distinct from
-a pathfinding <abbr title="Per-tile movement directions derived from distance-to-goal data for repeated local steering; designed, not currently shipped.">flow field</abbr>, which would retain per-tile movement directions.</p>
+first agent goal and observes it once per fixed tick. Core diagnostics exports
+<code>FlowHealthSnapshot</code>. The web diagnostics example supplies its own ImGui panel
+outside the library API. Lifecycle flow accounting is distinct from a
+pathfinding <abbr title="Per-tile movement directions derived from distance-to-goal data for repeated local steering; designed, not currently shipped.">flow field</abbr>, which would retain per-tile movement directions.</p>
 <h2 id="deliberate-limits">Deliberate Limits</h2>
 <p>Beyond the counters, warning sink, trace/timing, planner trace, snapshot export,
 and the opt-in ImGui panels and bounded tools above, this layer does not

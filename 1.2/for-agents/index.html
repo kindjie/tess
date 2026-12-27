@@ -2340,12 +2340,8 @@
 
 
 <h1 id="adopting-tess-programmatically">Adopting tess programmatically</h1>
-<p>tess is unusually verifiable for automated adopters (coding agents, CI
-bots, scripted evaluations): the documentation is contract-checked
-against compiled code, every example is a self-checking binary (the
-quickstart's stdout is additionally pinned byte-exact), and queued-operation
-results do not depend on worker count when kernels are deterministic and
-operation-local. This page is the minimal adoption recipe.</p>
+<p>Start with the quickstart and compare its output with the text below.
+Then choose the examples that exercise the APIs you plan to use.</p>
 <h2 id="install-and-verify">Install and verify</h2>
 <p>Consume the library per the <a href="../packaging/">installation guide</a>.
 <code>FetchContent</code> pinned to the release tag is the one-block CMake path. For a
@@ -2353,7 +2349,8 @@ compiler-only environment, download the release's portable headers archive and
 <code>SHA256SUMS</code>, verify it, extract it, and add <code>&lt;root&gt;/include</code> to the compiler
 search path. That asset contains the same installed headers tested by the CMake
 package, including its concrete <code>tess/version.h</code>; a raw source archive does
-not. Then verify the toolchain end to end with the dependency-free examples:</p>
+not. To check the toolchain from a source checkout, run the quickstart
+with the dependency-free native examples preset.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>cmake<span class="w"> </span>--preset<span class="w"> </span>examples
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>cmake<span class="w"> </span>--build<span class="w"> </span>--preset<span class="w"> </span>examples
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>./build/examples/examples/tess_quickstart
@@ -2366,18 +2363,21 @@ not. Then verify the toolchain end to end with the dependency-free examples:</p>
 </code></pre></div>
 <!-- /tess-output -->
 
-<p>Every other example binary (<code>tess_&lt;name&gt;</code>) exits <code>0</code> on success and
-nonzero with a diagnostic on failure, so a build-and-run sweep of
-<code>build/examples/examples/</code> is a quick smoke test of the toolchain and
-library together. (The EnTT and Flecs adapter examples need the <code>dev</code> preset,
-and installed-package consumption is verified separately — see
-<a href="../packaging/">installation</a>.)</p>
+<p>Check each executable's exit status. Some failures produce no diagnostic.
+For both Traffic Lab model binaries, pass <code>--self-check-smoke</code> during a
+sweep. Reserve the exhaustive run for acceptance testing. The congestion
+runner reports wall admission through its exit status. Inspect its output
+separately for simulation outcomes.</p>
+<p>The preset includes native checks for shared browser models. Build browser
+artifacts separately with <code>tools/build_web_demo.sh</code>. EnTT and Flecs examples
+require their integration options. Check installed-package consumption
+separately as described in <a href="../packaging/">installation</a>.</p>
 <h2 id="trust-model-for-generated-code">Trust model for generated code</h2>
 <ul>
-<li><strong>Snippets are ground truth.</strong> Every C++ block in these docs sits in a
-  <code>tess-snippet</code> region byte-matched against a compiled, self-checking
-  source file by <code>tools/check_doc_snippets.py</code>. Copying a documented
-  snippet cannot copy drifted code.</li>
+<li><strong>Snippet checks.</strong> <code>tools/check_doc_snippets.py</code> compares annotated
+  C++ fences with named source regions after normalizing indentation and
+  boundary newlines. It checks CMake source registration. Compilation and
+  execution happen separately.</li>
 <li><strong>Header support follows the stability manifest.</strong> Include the
   <code>&lt;tess/tess.h&gt;</code> umbrella, one of the aggregates such as
   <code>&lt;tess/pathfinding.h&gt;</code> or <code>&lt;tess/simulation.h&gt;</code>, or the narrowest header
@@ -2385,10 +2385,11 @@ and installed-package consumption is verified separately — see
   The quickstart uses the <code>&lt;tess/io.h&gt;</code> and <code>&lt;tess/pathfinding.h&gt;</code>
   aggregates. Stable and optional-stable headers are the
   supported 1.x source surface; experimental and implementation-only headers
-  are not. See <a href="../packaging/">installation</a>. What
-  <code>tools/check_public_surface.py</code> gates is the symbol MANIFEST, not an
-  include policy: every namespace-scope public name must appear in
-  <code>docs/architecture/surface.json</code>, so a symbol cannot ship undocumented.</li>
+  are not. See <a href="../packaging/">installation</a>.
+  <code>tools/check_public_surface.py</code> checks detected namespace-scope public
+  names, including experimental ones, against
+  <code>docs/architecture/surface.json</code> and the mapped pages. Review member
+  coverage and the accuracy of the text separately.</li>
 <li><strong>Determinism enables self-checks.</strong> Queued operations with identical
   inputs and deterministic, operation-local kernels reproduce identical
   results at any worker count (see the
@@ -2405,9 +2406,8 @@ and installed-package consumption is verified separately — see
   then the <a href="../architecture/path/">pathfinding note</a>.</li>
 <li>Semantics and contracts: the <a href="../architecture/">Concepts pages</a>
   are normative.</li>
-<li>Failure triage: examples print a diagnostic before a nonzero exit;
-  compile-time schema and concept errors are designed to name the
-  violated requirement.</li>
+<li>Failure triage: check the exit status and any diagnostics. Compile-time
+  schema and concept errors name the violated requirement.</li>
 </ul>
 
 

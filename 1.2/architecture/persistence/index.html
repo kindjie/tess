@@ -2371,8 +2371,9 @@ primitive, not a live replication stream or a derived-product cache format.</p>
 <p>Applications define a <code>PersistenceSchema</code> with a persistent 64-bit application
 schema ID, schema version, and ordered <code>PersistedField</code> declarations. Each
 field declaration assigns a persistent 64-bit field ID and field version to a tag
-already present in the world's <code>FieldSchema</code>. IDs are deliberately explicit:
-C++ type names, RTTI values, and addresses are not persistent archive keys.</p>
+already present in the world's <code>FieldSchema</code>. Archives support at most 1,024
+fields. IDs and tags must each be unique. C++ type names, RTTI values and
+addresses are not persistent archive keys.</p>
 <p>The initial format supports <code>bool</code>, integral, scoped-enum, <code>float</code>, and
 <code>double</code> columns whose scalar width is 1, 2, 4, or 8 bytes. Values use
 canonical little-endian encoding; floating-point values preserve their IEEE
@@ -2389,21 +2390,20 @@ or migrate them while moving to a new field/schema version.</p>
 <h2 id="envelope-and-compatibility">Envelope and Compatibility</h2>
 <p><code>save_world_archive</code> writes format version, shape and chunk extents, lattice
 identity/version, key-layout version, application schema identity/version,
-tess library version, residency kind, field descriptors, and canonical
-chunk-key-ordered records. Each record contains the active mask, entity count,
-and selected authoritative field columns. Chunk activity and active-category
-count derive from the mask and are not serialized separately.
+Tess major, minor and patch numbers, residency kind, field descriptors,
+and canonical chunk-key-ordered records. Each record contains the active mask,
+entity count and selected authoritative field columns. Chunk activity and
+active-category count derive from the mask and are not serialized separately.
 <code>WorldArchiveResidency</code> distinguishes dense and sparse envelopes. A CRC-32
 covers the complete canonical archive except the checksum's own four-byte
 slot, so accidental damage to compatibility metadata is detected before that
 metadata drives a compatibility decision.</p>
-<p>Saving returns <code>WorldArchiveSaveResult</code>, which carries the written metadata
-and byte count and deliberately has no status. Every precondition on a save
-is a <code>static_assert</code>, so nothing is left for a runtime status to report; the
-one way the write can fail is the output vector exhausting memory, which is
-not representable as a returned value and follows the allocation contract in
-<a href="../no-exceptions/"><code>no-exceptions.md</code></a> instead. Inspection and loading do
-have runtime failures, and keep the shared <code>WorldArchiveResult</code>.</p>
+<p><code>WorldArchiveSaveResult</code> reports metadata and bytes written. The compiler
+checks save-time schema restrictions. Saving can allocate space for canonical
+chunk keys, the encoded body and the output vector. Allocation failures follow
+the <a href="../no-exceptions/">exception-mode contract</a>. Saving clears <code>out</code> before
+reserving final capacity. To preserve an earlier archive on failure, save into
+a separate vector. Inspection and loading return <code>WorldArchiveResult</code>.</p>
 <p>Format v2 freezes an eight-byte magic followed by its 113-byte fixed header:
 the format version begins at byte 8, the declared body size at byte 12, the
 four-byte checksum slot at byte 20, and the descriptor/body region at byte
@@ -2454,9 +2454,10 @@ alias. Sparse loads
 evict and rematerialize their archived resident set: page metadata counters
 restart, while each page receives a new world-monotonic <abbr title="The identity of one interval during which a sparse chunk remains resident.">residency generation</abbr>.
 Sparse graphs and caches use those generations or the residency fingerprint to
-reject pre-load derived state. Every loaded chunk receives a full-chunk
-topology invalidation; the caller supplies the dirty mask. Derived state must be
-rebuilt against the loaded authoritative fields.</p>
+reject pre-load derived state. <code>load_world_archive</code> defaults the invalidation
+mask to all 32 bits. A nonempty mask marks the full bounds of each loaded
+chunk. An empty mask still advances content and topology versions without
+setting dirty bits. Rebuild derived state against the loaded fields.</p>
 <p>Dense archives contain every shaped chunk. Sparse archives contain the
 current resident working set in canonical key order and reject a target whose
 fixed capacity cannot hold that set before evicting anything. The current

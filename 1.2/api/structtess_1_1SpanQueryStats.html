@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.1</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -129,7 +129,7 @@ document.addEventListener('DOMContentLoaded',() => { initNavTree('structtess_1_1
 </div><!--header-->
 <div class="contents">
 
-<p>Counts exact canonical tiles and emitted x-axis runs for one query.  
+<p>Counts emitted x-axis runs and tiles. Both counters saturate at UINT64_MAX.  
  <a href="#details">More...</a></p>
 
 <p><code>#include &lt;<a class="el" href="span_8h_source.html">tess/query/span.h</a>&gt;</code></p>
@@ -142,7 +142,7 @@ std::uint64_t&#160;</td><td class="memItemRight"><b>spans</b> = 0</td></tr>
 std::uint64_t&#160;</td><td class="memItemRight"><b>tiles</b> = 0</td></tr>
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>Counts exact canonical tiles and emitted x-axis runs for one query. </p>
+<div class="textblock"><p>Counts emitted x-axis runs and tiles. Both counters saturate at UINT64_MAX. </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
 <li>include/tess/query/<a class="el" href="span_8h_source.html">span.h</a></li>
 </ul>

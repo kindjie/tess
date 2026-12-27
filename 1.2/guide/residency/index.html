@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Choosing tess world storage: always-resident versus sparse residency under a fixed memory budget, and what each supports.">
+        <meta name="description" content="Choosing tess world storage: always-resident versus sparse residency under a resident page budget, and what each supports.">
       
       
       
@@ -57,14 +57,14 @@
     <meta property="og:type" content="website">
   <meta property="og:site_name" content="tess">
   <meta property="og:title" content="Residency - tess">
-  <meta property="og:description" content="Choosing tess world storage: always-resident versus sparse residency under a fixed memory budget, and what each supports.">
+  <meta property="og:description" content="Choosing tess world storage: always-resident versus sparse residency under a resident page budget, and what each supports.">
   <meta property="og:url" content="https://tess.owx.dev/1.2/guide/residency/">
   <meta property="og:image" content="https://tess.owx.dev/1.2/assets/tess-social-preview.png">
   <meta property="og:image:width" content="2560">
   <meta property="og:image:height" content="1280">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Residency - tess">
-  <meta name="twitter:description" content="Choosing tess world storage: always-resident versus sparse residency under a fixed memory budget, and what each supports.">
+  <meta name="twitter:description" content="Choosing tess world storage: always-resident versus sparse residency under a resident page budget, and what each supports.">
   <meta name="twitter:image" content="https://tess.owx.dev/1.2/assets/tess-social-preview.png">
 
   </head>
@@ -2452,7 +2452,8 @@ world fails to compile at the call rather than at run time:</p>
   (<code>tess/sim/pibt_movement.h</code>). Use another movement tier.</li>
 <li><strong>Distance-field products:</strong> <code>build_distance_field_product</code>,
   <code>build_weighted_distance_field_product</code>, <code>distance_field_product_path</code>,
-  <code>weighted_distance_field_product_path</code>, and <code>nearest_target</code>
+  <code>weighted_distance_field_product_path</code>, <code>nearest_target</code> and
+  <code>weighted_nearest_target</code>
   (<code>tess/path/field_product_cache.h</code>). Fields built into scratch with
   <code>build_distance_field</code> and <code>build_weighted_distance_field</code> do support
   sparse worlds.</li>
@@ -2485,15 +2486,13 @@ The ECS lifecycle intents do this for an agent's stored tile, so despawning,
 parking, or teleporting an agent whose chunk was evicted succeeds (see the
 <a href="../../architecture/ecs/#sparse-residency">ECS note</a>).</p>
 <h2 id="thresholds">Thresholds</h2>
-<p>The Tess-owned inline page-storage cost is a compile-time constant — print or
-<code>static_assert</code> <code>World::storage_byte_size</code> before deciding. It excludes any
-dynamic storage or referenced objects managed by field values. For the sparse
-branch, the <code>ResidencyConfig</code> byte budget is a page-storage budget: it is
+<p>For a dense world, inspect <code>World::storage_byte_size</code> for the compile-time
+page storage cost. For a sparse world, the <code>ResidencyConfig</code> byte budget is
 converted to a capacity in whole pages of <code>page_byte_size</code>, with a minimum of
 one page even when the budget is smaller than a page and a maximum of the
-world's chunk count. Residency bookkeeping and storage managed by field
-values are outside it. Size the budget from the number of <em>simultaneously
-hot</em> chunks, not the world size, or the LRU will thrash.</p>
+world's chunk count. Budget separately for bookkeeping, scratch, caches
+and application-owned data. Size the page budget for simultaneously hot
+chunks to avoid repeated eviction.</p>
 <h2 id="what-it-looks-like">What it looks like</h2>
 <!-- tess-snippet: storage-dense-world source=examples/documentation.cc -->
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">tess</span><span class="o">::</span><span class="n">AlwaysResidentWorld</span><span class="o">&lt;</span><span class="n">MyShape</span><span class="p">,</span><span class="w"> </span><span class="n">MySchema</span><span class="o">&gt;</span><span class="w"> </span><span class="n">dense_world</span><span class="p">;</span>
@@ -2534,6 +2533,8 @@ hot</em> chunks, not the world size, or the LRU will thrash.</p>
 
 <h2 id="learn-and-specify">Learn and specify</h2>
 <ul>
+<li>Run <a href="../../examples/#focused-c-recipes"><code>sparse_save_restore.cc</code></a> to see
+  which chunks survive a save and which need the application backing store.</li>
 <li>Teach: <a href="../../getting-started/">getting-started §3</a>, rung 3.</li>
 <li>Specify: <a href="../../architecture/storage/">storage note</a> (residency and
   eviction), <a href="../../architecture/path/">pathfinding note</a> (sparse

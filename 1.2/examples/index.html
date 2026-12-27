@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Explore complete, self-checking C++20 examples for grid pathfinding, sparse worlds, coordinated agent movement, simulation, and WebAssembly demos.">
+        <meta name="description" content="Explore C++20 examples for grid pathfinding, sparse worlds, coordinated agent movement, simulation, and WebAssembly demos.">
       
       
       
@@ -57,14 +57,14 @@
     <meta property="og:type" content="website">
   <meta property="og:site_name" content="tess">
   <meta property="og:title" content="C++20 Grid Pathfinding and Simulation Examples - tess">
-  <meta property="og:description" content="Explore complete, self-checking C++20 examples for grid pathfinding, sparse worlds, coordinated agent movement, simulation, and WebAssembly demos.">
+  <meta property="og:description" content="Explore C++20 examples for grid pathfinding, sparse worlds, coordinated agent movement, simulation, and WebAssembly demos.">
   <meta property="og:url" content="https://tess.owx.dev/1.2/examples/">
   <meta property="og:image" content="https://tess.owx.dev/1.2/assets/tess-social-preview.png">
   <meta property="og:image:width" content="2560">
   <meta property="og:image:height" content="1280">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="C++20 Grid Pathfinding and Simulation Examples - tess">
-  <meta name="twitter:description" content="Explore complete, self-checking C++20 examples for grid pathfinding, sparse worlds, coordinated agent movement, simulation, and WebAssembly demos.">
+  <meta name="twitter:description" content="Explore C++20 examples for grid pathfinding, sparse worlds, coordinated agent movement, simulation, and WebAssembly demos.">
   <meta name="twitter:image" content="https://tess.owx.dev/1.2/assets/tess-social-preview.png">
 
   </head>
@@ -2457,9 +2457,10 @@
 
 
 <h1 id="examples">Examples</h1>
-<p>Every example is a complete, self-checking program built as <code>tess_&lt;name&gt;</code>
-by the dependency-free <code>examples</code> preset (the EnTT and Flecs adapter examples
-additionally need their ECS gates, which the <code>dev</code> preset turns on):</p>
+<p>The <code>examples</code> preset builds dependency-free native examples and checks
+for shared browser models. EnTT and Flecs examples require their
+integration options. Use <code>tools/build_web_demo.sh</code> for browser artifacts.
+Checks vary by program. Some failures appear only in the exit status.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>cmake<span class="w"> </span>--preset<span class="w"> </span>examples
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>cmake<span class="w"> </span>--build<span class="w"> </span>--preset<span class="w"> </span>examples
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>./build/examples/examples/tess_quickstart
@@ -2472,10 +2473,11 @@ separate starting point:</p>
 <li><strong>Basic pathfinding</strong> combines the
   <a href="../getting-started/">getting-started tutorial</a>, the
   <a href="../demo/">live pathfinder</a>, and <a href="https://github.com/kindjie/tess/blob/main/examples/quickstart.cc"><code>quickstart.cc</code></a>.</li>
-<li><strong>Colony simulation</strong> grows from <a href="https://github.com/kindjie/tess/blob/main/examples/path_agents.cc"><code>path_agents.cc</code></a> through the
-  <a href="../tutorial/colony-composition/">colony composition tutorial</a> into the
-  <a href="https://github.com/kindjie/tess/blob/main/examples/colony_2d.cc"><code>colony_2d.cc</code> model</a>, its native check, and the
-  <a href="https://github.com/kindjie/tess/tree/main/examples/web_colony"><code>web_colony</code> host</a>.</li>
+<li><strong>Colony simulation</strong> starts with <a href="https://github.com/kindjie/tess/blob/main/examples/path_agents.cc"><code>path_agents.cc</code></a> and
+  the native <a href="https://github.com/kindjie/tess/blob/main/examples/colony_2d.cc"><code>colony_2d.cc</code></a> example. The
+  <a href="../tutorial/colony-composition/">colony composition tutorial</a> covers
+  the separate <a href="https://github.com/kindjie/tess/tree/main/examples/web_colony"><code>web_colony</code> model</a>, shared by its native
+  check and Wasm host.</li>
 <li><strong>Pathfinding strategies</strong> connects the
   <a href="https://github.com/kindjie/tess/blob/main/examples/pathfinding_strategies_model.cc"><code>pathfinding_strategies_model.cc</code> model</a>, the
   <a href="../demo/strategies/">interactive comparison</a>, and the
@@ -2510,6 +2512,9 @@ The fractional coordinates never return to simulation state.</p>
 <li><a href="../demo/strategies/">Live strategy comparison</a> — four call shapes over one
   obstacle course with C++-reported paths and reuse counters, without browser
   timing claims.</li>
+<li><a href="../demo/corridor/">Corridor right of way</a> — step through a head-on
+  meeting with joint movement or PIBT. Change the swap policy or add a
+  passing pocket to see why finding a path can still leave an agent waiting.</li>
 <li><a href="../demo/flow-steering/">Flow field steering</a> — independent agents descend
   one shared dense distance product using a documented direction order.</li>
 <li><a href="../demo/colony/">Live colony</a> — up to 1,024 agents replanning around walls,
@@ -2521,7 +2526,8 @@ The fractional coordinates never return to simulation state.</p>
 <li><a href="../demo/congestion/">Congestion Lab</a> — the colony workload with supported,
   rejected, and experimental pricing variants identified by the guide.</li>
 <li><a href="../demo/traffic/">Traffic Lab</a> — a deterministic 1024×512 crowd overview
-  with static terrain caching and an eight-search planning budget.</li>
+  with cached terrain and up to eight route requests per fixed tick.
+  A guided request can run up to four weighted A* segment searches.</li>
 <li><a href="../demo/tower/">Tower</a> — a six-floor world whose stair transitions create
   one routed three-dimensional topology rather than stacked maps.</li>
 <li><a href="../demo/webgpu/">WebGPU</a> — the optional GPU transport and submission
@@ -2544,11 +2550,10 @@ retains raw samples, and suppresses p50, p95, or p99 until it has respectively
 build <code>tess_web_traffic_diagnostics_model</code> and pass <code>--counter-pass</code> to the
 same tool. It fails closed if an instrumented binary is used for timing or an
 uninstrumented binary is used for counters.</p>
-<p>Running <code>tess_web_traffic_model</code> without arguments performs the native
-acceptance check. It exhaustively compares every guided barrier route with
-direct weighted A*, then verifies deterministic 512- and 1,600-tick crowd
-checkpoints. Debug builds take materially longer because the oracle
-intentionally reproduces the former full-map searches.</p>
+<p>Running <code>tess_web_traffic_model</code> without arguments checks the catalog and
+each scenario. For guided barrier scenarios it verifies crowd checkpoints
+before exhaustively comparing guided routes with direct weighted A*.
+Use <code>--self-check-smoke</code> to skip the expensive comparison.</p>
 <p>The default Debug, ASan/UBSan, GCC, Windows, and coverage test presets run the
 cheap scenario checks and crowd checkpoints but skip the exact route oracle.
 Run that oracle locally in the same optimized configuration that owns it in
@@ -2567,6 +2572,11 @@ previews retain only the inexpensive live exponential averages.</p>
 <ul>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/quickstart.cc"><code>quickstart.cc</code></a> — one world, one schema, and one A* query;
   this is the complete program shown on the <a href="../">home page</a>.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/parallel_edits.cc"><code>parallel_edits.cc</code></a> — compare planned phases, merged
+  dirty state and drained completions across serial and worker pool runs.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/sparse_save_restore.cc"><code>sparse_save_restore.cc</code></a> — inspect a resident-set
+  archive, reject an incompatible schema and load a missing bridge from a
+  separate backing store after restore.</li>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/queued_path.cc"><code>queued_path.cc</code></a> — a small queued-edit plus A* pathfinding
   prototype.</li>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/pathfinding_strategies_model.cc"><code>pathfinding_strategies_model.cc</code></a> — plain A*,
@@ -2574,10 +2584,11 @@ previews retain only the inexpensive live exponential averages.</p>
   one self-checking world.</li>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/stairs_3d.cc"><code>stairs_3d.cc</code></a> — a <code>StairTransitions</code> provider, reachability
   precheck, and incremental update after demolishing a stair.</li>
-<li><a href="https://github.com/kindjie/tess/blob/main/examples/path_agents.cc"><code>path_agents.cc</code></a> — goal assignment, dirty-driven replanning,
-  bounded work, and blocked-path handling for multiple agents.</li>
-<li><a href="https://github.com/kindjie/tess/blob/main/examples/colony_2d.cc"><code>colony_2d.cc</code></a> — queued construction, OnDirty topology,
-  movement-class agents, and <code>DeltaFrame</code> consumption in one schedule loop.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/path_agents.cc"><code>path_agents.cc</code></a> — goal assignment, retained unit-cost
+  routes, a movement-step limit and full replanning after a terrain edit.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/colony_2d.cc"><code>colony_2d.cc</code></a> — queued construction, topology updates
+  after movement, full replanning on the next agent tick and <code>DeltaFrame</code>
+  publication. The web colony updates topology before movement.</li>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/ant_farm_vertical.cc"><code>ant_farm_vertical.cc</code></a> — many agents sharing a cached distance
   field in a degenerate-axis vertical world.</li>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/congestion_pricing.cc"><code>congestion_pricing.cc</code></a> — separate terrain and
@@ -2585,18 +2596,22 @@ previews retain only the inexpensive live exponential averages.</p>
   The replanning step uses the experimental
   <code>tess::experimental::request_replans_for_route_crossings</code>, which is outside
   the 1.x stability promise.</li>
-<li><a href="https://github.com/kindjie/tess/blob/main/examples/sparse_stream.cc"><code>sparse_stream.cc</code></a> — a 1,024-chunk world held to a 16-page
-  budget whose query reports <code>Indeterminate</code> until required data is resident.</li>
-<li><a href="https://github.com/kindjie/tess/blob/main/examples/chunk_maintenance.cc"><code>chunk_maintenance.cc</code></a> — external ownership of a
-  versioned derived summary with explicit immediate and deferred backends.</li>
-<li><a href="https://github.com/kindjie/tess/blob/main/examples/render_delta_consumer.cc"><code>render_delta_consumer.cc</code></a> — a standalone consumer that
-  rebuilds a shadow grid from published <code>DeltaFrame</code> values.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/sparse_stream.cc"><code>sparse_stream.cc</code></a> — a 1,024-chunk world with a 16-page
+  budget. A separate three-chunk world shows <code>Indeterminate</code> and a successful
+  retry after the missing bridge becomes resident.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/chunk_maintenance.cc"><code>chunk_maintenance.cc</code></a> — a caller-owned, versioned
+  summary with the default immediate backend, a flush and a metrics check.</li>
+<li><a href="https://github.com/kindjie/tess/blob/main/examples/render_delta_consumer.cc"><code>render_delta_consumer.cc</code></a> — shadow grid updates from
+  <code>DeltaFrame</code> invalidations and world reads, including baseline recovery.</li>
 </ul>
 <h2 id="experimental-composition">Experimental composition</h2>
 <ul>
 <li><a href="https://github.com/kindjie/tess/blob/main/examples/composable_navigation.cc"><code>composable_navigation.cc</code></a> connects an explicit
   graph to two native grids with different schemas and cost scales. It checks
-  both travel directions and budget-one shared destination guidance. See the
+  both travel directions and advances <abbr title="Remaining destination costs and selected forward transitions across a navigation composition.">shared guidance</abbr> one work item at a
+  time. One item can still relocate labels or initialize the whole guidance
+  index. Iteration follows discovery order. Use <code>guidance_at(location)</code> for
+  lookup and sort exported labels if you need location order. See the
   <a href="../architecture/navigation/">experimental contract</a> for snapshot ownership,
   proof limits and host physical-motion responsibilities.</li>
 </ul>
@@ -2610,6 +2625,8 @@ previews retain only the inexpensive live exponential averages.</p>
   pawns (built when <code>TESS_ENABLE_FLECS</code> is on).</li>
 <li><a href="https://github.com/kindjie/tess/tree/main/examples/web_pathfinder"><code>web_pathfinder</code></a> — the source of the live demo above:
   a single-threaded WebAssembly build with a small JavaScript shell.</li>
+<li><a href="https://github.com/kindjie/tess/tree/main/examples/web_corridor"><code>web_corridor</code></a> — the shared movement model, native
+  replay checks and Wasm presentation for Corridor right of way.</li>
 <li><a href="https://github.com/kindjie/tess/tree/main/examples/web_flow_steering"><code>web_flow_steering</code></a> — a shared native model, narrow
   Wasm adapter, and DOM-controlled presentation for distance-label steering.</li>
 <li><a href="https://github.com/kindjie/tess/tree/main/examples/web_colony"><code>web_colony</code></a> — the colony model, native check, Wasm

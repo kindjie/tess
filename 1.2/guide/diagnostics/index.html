@@ -2461,12 +2461,10 @@ a fresh colony and a fresh accounting history. Editing the selected tile is a
 real queued colony operation, so the queued-work text changes only after the
 next fixed tick applies it.</p>
 <h2 id="read-allocation-zero-honestly">Read allocation zero honestly</h2>
-<p>Allocation diagnostics are consumer-instrumented. Tess does not intercept
-hidden allocations in an adopter's runtime. This demo records a bounded,
-consumer-owned presentation snapshot during readiness; after capacity has
-been reserved, ordinary warm ticks may correctly show zero allocations and
-zero frees. Zero is evidence about the installed hooks and measured interval,
-not a claim that every layer of the process allocated nothing.</p>
+<p>During readiness the demo creates and destroys an instrumented snapshot
+of agent positions. Later ticks skip this one-time probe and can report
+zero allocations and frees. The counters cover only the instrumented
+consumer snapshot.</p>
 <h2 id="other-branches">Other branches</h2>
 <ul>
 <li><strong>Diagnostics off:</strong> shipping builds need zero counter and trace surface.</li>

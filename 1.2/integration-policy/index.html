@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="How tess takes optional dependencies: two-gate builds, pinned versions, and adapters that never enter the dependency-free core.">
+        <meta name="description" content="Integration guarantees and limits for tess, including exceptions, determinism, thread ownership, allocation, sparse residency, API stability and supported toolchains.">
       
       
       
@@ -57,14 +57,14 @@
     <meta property="og:type" content="website">
   <meta property="og:site_name" content="tess">
   <meta property="og:title" content="Integration policy - tess">
-  <meta property="og:description" content="How tess takes optional dependencies: two-gate builds, pinned versions, and adapters that never enter the dependency-free core.">
+  <meta property="og:description" content="Integration guarantees and limits for tess, including exceptions, determinism, thread ownership, allocation, sparse residency, API stability and supported toolchains.">
   <meta property="og:url" content="https://tess.owx.dev/1.2/integration-policy/">
   <meta property="og:image" content="https://tess.owx.dev/1.2/assets/tess-social-preview.png">
   <meta property="og:image:width" content="2560">
   <meta property="og:image:height" content="1280">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Integration policy - tess">
-  <meta name="twitter:description" content="How tess takes optional dependencies: two-gate builds, pinned versions, and adapters that never enter the dependency-free core.">
+  <meta name="twitter:description" content="Integration guarantees and limits for tess, including exceptions, determinism, thread ownership, allocation, sparse residency, API stability and supported toolchains.">
   <meta name="twitter:image" content="https://tess.owx.dev/1.2/assets/tess-social-preview.png">
 
   </head>
@@ -2481,8 +2481,9 @@ Tess-detected failures. General allocation failure is not converted to a
 status and has no recovery guarantee.</p>
 <p>Exceptions you can also receive through tess:</p>
 <ul>
-<li><strong>Anything your own callback throws.</strong> Callback exceptions propagate
-  verbatim; tess neither swallows nor translates them.</li>
+<li>In exception-enabled builds, APIs that allow throwing callbacks
+  propagate callback exceptions unchanged. The <code>NoThrow</code> phase executors
+  and the <code>warn</code> method required by <code>WarningSink</code> need <code>noexcept</code> callbacks.</li>
 <li><code>std::system_error</code> if thread construction fails while an executor is
   starting up.</li>
 </ul>
@@ -2495,8 +2496,8 @@ does not install a new handler or terminate handler.</p>
 <li>A phase executor <strong>joins every in-flight callback before
   propagating</strong>, so no callback is still running when the exception
   reaches you.</li>
-<li>Queued-operation planning pre-validates, so a policy mismatch means
-  nothing executes rather than a partially applied plan.</li>
+<li>A write-policy mismatch detected during phase validation prevents
+  that phase from running. Earlier phases may already have completed.</li>
 <li>Schedule tasks either side of a throwing task keep their triggers
   coherent.</li>
 <li>A maintenance callback exception consumes the invocation that entered the
@@ -2521,16 +2522,13 @@ before preserving that no-throw property through the worker boundary.</p>
 <li>There is no library-wide strong exception guarantee. Individual
   operations document their own rollback behaviour; absent that, assume
   the basic guarantee.</li>
-<li>Assertion failures never throw, so <code>noexcept</code> functions stay honest.
-  But note <strong>when</strong> they fire: assertions default to enabled only while
-  <code>NDEBUG</code> is absent. Release and benchmark builds define <code>NDEBUG</code>, so
-  the macros compile to nothing and the preconditions on unchecked hot
-  accessors go <strong>unverified in production</strong> — a violation is undefined
-  behaviour there, not an abort. Do not design around assertions as a
-  fail-fast safety net in a release build; use the checked entry points
-  (<code>try_resolve</code>, <code>try_field</code>, plan validation), which validate at
-  runtime in every configuration. Define <code>TESS_ENABLE_ASSERTS=1</code>
-  explicitly if you want the checks in an optimised build.</li>
+<li>Assertion failures abort without throwing. Assertions default to
+  enabled unless <code>NDEBUG</code> is defined. Set <code>TESS_ENABLE_ASSERTS=1</code> to
+  keep them in an optimised build. With assertions disabled, violating
+  a precondition checked only by <code>TESS_ASSERT</code> can cause undefined
+  behaviour. Unchecked sparse access to a non-resident chunk still
+  terminates the process with a diagnostic. Use checked accessors such
+  as <code>try_field</code> when validity or residency is uncertain.</li>
 </ul>
 <p>Some lifecycle and ownership violations are stronger than unchecked hot-path
 preconditions: continuing would publish a plausible but false result, orphan
@@ -2542,14 +2540,11 @@ dispatch state, reentrant <code>ResumableWorkQueue</code> mutation, and rebindin
 nonempty flow-accounted queue or event stream. Checked alternatives remain the
 right choice where uncertainty is expected, such as
 <code>PathRequestRuntime::try_result</code>.</p>
-<p><strong>Build-wide macros must be build-wide.</strong> <code>TESS_ENABLE_ASSERTS</code> changes the
-bodies of inline functions — 14 in <code>storage/world.h</code> alone — and
-<code>TESS_ENABLE_DIAGNOSTICS</code> changes public <em>types</em>: <code>PathCounters</code>,
-<code>TraceBuffer</code>, <code>WarningSink</code> and six more exist only when it is defined.
-Defining either for some translation units and not others violates the
-one-definition rule. No compiler diagnoses it; the linker keeps one
-arbitrary definition, so the checks or the members silently vanish from the
-other half of your program. Set them for a whole binary or not at all.</p>
+<p><strong>Use one configuration across all translation units.</strong> <code>TESS_ENABLE_ASSERTS</code>
+changes inline function bodies. Defining <code>TESS_ENABLE_DIAGNOSTICS</code>, even
+as <code>0</code>, enables instrumentation and exposes declarations including
+<code>PathCounters</code>, <code>TraceBuffer</code> and the <code>WarningSink</code> concept. Mixing modes
+violates the one-definition rule and can silently change program behaviour.</p>
 <p>On MSVC each is stamped with <code>#pragma detect_mismatch</code>, which turns the
 mismatch into a link error. GCC and Clang have no equivalent mechanism, so
 consistency there is your build system's job.</p>
@@ -2580,8 +2575,8 @@ such tokens repeat this restriction on their type documentation.</p>
 <h2 id="determinism-across-thread-counts">Determinism across thread counts</h2>
 <p>For <strong>deterministic, operation-local kernels</strong> — callbacks whose
 observable behaviour depends only on the chunk and inputs they are
-handed — identical inputs produce identical results whether operations
-run serially or on a worker pool, and regardless of worker count.</p>
+handed — identical inputs produce identical results on successful
+execution, whether serially or on a pool of any size.</p>
 <p>That condition is load-bearing, not boilerplate. The callback object is
 shared across workers, so a kernel that is merely thread-<em>safe</em> can
 still be order-dependent: one that stamps chunks with an atomic
@@ -2591,15 +2586,17 @@ arbitrary kernel deterministic. Determinism is a property you and tess
 provide together.</p>
 <p>The mechanism, not just the claim:</p>
 <ul>
-<li>Planning groups operations into phases whose mutable chunk sets are
-  <strong>disjoint</strong>, so no two concurrent callbacks touch the same chunk.</li>
+<li>Operations in a phase cannot share a chunk if either has a mutating
+  write policy. Read-only operations may share chunks if their declared
+  field accesses do not conflict.</li>
 <li>Result reduction runs in <strong>plan order</strong> after the executor returns,
   never in completion order, and the first non-executed status wins
   regardless of which worker finished first.</li>
 <li>Dirty records land in per-operation partitions and are merged by the
   caller afterwards.</li>
-<li>Pre-validation makes runtime aborts unreachable, so serial and pooled
-  runs cannot diverge on a partially applied plan.</li>
+<li>Each phase is validated before its callbacks run. If a callback throws,
+  completed writes remain in place. How much work finishes before
+  cancellation can depend on scheduling.</li>
 </ul>
 <p>What is actually proven: the colony scenario asserts serial-versus-pool
 equality and worker-count invariance (2 and 4 workers) over final agent
@@ -2615,7 +2612,11 @@ task.</p>
   not claimed</strong>. Counter goldens run in shadow mode and report drift;
   they do not gate.</li>
 <li>No floating-point reduction-order guarantee is made.</li>
-<li>Route-cache results depend on the configured staleness policy and on
+<li>Pin the tess version across peers when replaying routes or comparing
+  search counters. Regenerate affected replay expectations when upgrading.
+  See <a href="../upgrade-1.2/#changes-in-121">seeded weighted routes in 1.2.1</a>.</li>
+<li>Keep a <abbr title="Capacity-bounded retained storage for reusable route results.">route cache</abbr> per world and report edits so content versions
+  advance. Route-cache results depend on the configured staleness policy and on
   what the cache has seen. Under the default
   (<code>UnitRouteStaleness::WholeWorldExact</code>) a cached unit route is
   cost-identical to recomputation and legal on the current world. An
@@ -2644,8 +2645,8 @@ types are the executors you construct explicitly.</p>
 <li><code>WorkerPoolPhaseExecutor</code> starts its threads in the constructor and
   joins them in the destructor. It is neither copyable nor movable, so
   hold it by reference and let it outlive every dispatch that uses it.</li>
-<li><code>ScopedThreadPhaseExecutor</code> spawns and joins per phase, and allocates
-  on every call. It is the simple option, not the allocation-free one.</li>
+<li><code>ScopedThreadPhaseExecutor</code> creates threads and temporary storage for
+  each nonempty dispatch. Empty dispatches return immediately.</li>
 </ul>
 <p>Constraints you must honour, specific to
 <code>WorkerPoolPhaseExecutor</code> (<code>SerialPhaseExecutor</code> is stateless and
@@ -2696,9 +2697,9 @@ allocations: path A*, EnTT ECS, fields, and render delta.</p>
   and the reservations are more than one number: operations for the
   pool, capacity for delta frames, maximum population for ECS batches,
   and — for field products — goal, node, dependency, and scratch
-  capacity, not merely chunk count. Under-reserving any one of them
-  reintroduces allocation.</li>
-<li>A phase larger than the reserved size reallocates on that dispatch.</li>
+  capacity, not merely chunk count. Under-reserving can cause allocation.</li>
+<li>The worker pool grows its result storage when a dispatch exceeds the
+  prepared size. Reserve for the largest expected phase before the loop.</li>
 <li>Caches differ, and the difference matters. A cache backed by a
   reusable reserved arena stops allocating once warm; the field-product
   cache allocates a fresh heap-owned product for <strong>every new-key
@@ -2753,11 +2754,15 @@ and do not compile against a <code>SparseResidentWorld</code>:</p>
   <code>AutoExecTask</code> (<code>sim/auto_exec.h</code>), which plans and executes through it</li>
 <li>the unit and weighted distance-field product family
   (<code>path/field_product_cache.h</code>)</li>
-<li>the weighted route-product and portal-route product families
-  (<code>build_weighted_route_product</code> and <code>build_weighted_portal_route_product</code>
-  in <code>path/path.h</code>, <code>path/portal_route.h</code>, <code>path/portal_segment_cache.h</code>)</li>
+<li>the weighted route-product builders <code>build_weighted_route_product</code>,
+  <code>build_weighted_portal_route_product</code>,
+  <code>build_weighted_chunk_portal_route_product</code> and
+  <code>build_weighted_chunk_portal_route_product_cached</code></li>
 <li>the PIBT tier (<code>sim/pibt_movement.h</code>)</li>
 </ul>
+<p>The standalone <code>WeightedPortalSegmentCache</code> also works on sparse worlds.
+Evicting a dependency invalidates the entry even if the chunk is later
+made resident again.</p>
 <p>The <a href="../guide/residency/#dense-only-subsystems">residency guide</a> lists the
 entry points and the path-runtime options that take effect only on dense
 worlds.</p>
@@ -2805,9 +2810,11 @@ provide two layers of evidence:</p>
   scheduled or manually dispatched run. Dispatch before merging changes that
   specifically affect macOS support.</li>
 <li>Benchmarks and coverage run on Ubuntu only.</li>
-<li>Every platform job is skipped for documentation-only changes, and
-  pull-request thread sanitizer coverage is path-filtered rather than
-  universal.</li>
+<li>Changes confined to <code>docs/**</code>, Markdown and <code>mkdocs.yml</code> normally skip
+  platform jobs. The root <code>README.md</code>, <code>docs/index.md</code> and
+  <code>docs/for-agents.md</code> select compiled CI to check example output.
+  Main pushes selected for compiled CI run ThreadSanitizer. Pull requests
+  also have to match the concurrency filter.</li>
 </ul>
 <p>The tested compiler floors are GCC 12, Clang 16, AppleClang from Xcode 16.0,
 and MSVC 19.44. CMake 3.25.3 is the separately tested floor for CMake-based

@@ -2481,9 +2481,10 @@ Fields are owned directly by the page object as chunk-local SoA arrays:</p>
 <!-- /tess-snippet -->
 
 <p>The page owns inline, value-initialized storage and performs no Tess-owned
-runtime allocation. <code>reset()</code> value-initializes every field in place and cannot
-throw. Hot code can access each field through
-contiguous typed spans:</p>
+runtime allocation. <code>reset(key, coord)</code> reassigns the chunk identity and fills
+each field array with a value-initialized value. Existing spans keep their
+addresses but now refer to the reset page. Hot code can access each field
+through contiguous typed spans:</p>
 <!-- tess-snippet: storage-page-access source=examples/documentation.cc -->
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">auto</span><span class="w"> </span><span class="n">terrain</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">page</span><span class="p">.</span><span class="n">field_span</span><span class="o">&lt;</span><span class="n">TerrainTag</span><span class="o">&gt;</span><span class="p">();</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">page</span><span class="p">.</span><span class="n">field</span><span class="o">&lt;</span><span class="n">CostTag</span><span class="o">&gt;</span><span class="p">(</span><span class="n">tess</span><span class="o">::</span><span class="n">LocalTileId</span><span class="p">{</span><span class="mi">42</span><span class="p">})</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">3.0F</span><span class="p">;</span>
@@ -2550,9 +2551,9 @@ out-of-bounds input.</p>
 <code>tess::SparseResidentWorld&lt;Shape, Schema&gt;</code>) materializes only a byte-budgeted
 subset of a bounded shape, so a world spanning trillions of chunks costs only
 its residency budget rather than <code>chunk_count</code> pages. It is constructed with a
-<code>tess::ResidencyConfig{byte_budget}</code>; the resident capacity is
-<code>byte_budget / page_byte_size</code>, clamped between one page and the world's
-chunk count. These byte counts cover
+<code>tess::ResidencyConfig{byte_budget}</code>. For positive page sizes, capacity is
+<code>byte_budget / page_byte_size</code>, clamped between one and the world chunk count.
+A zero-byte page gives capacity one. These byte counts cover
 Tess-owned inline page storage, not dynamic storage or referenced objects a
 field value manages. Construction allocates the fixed slot pool and directory
 once and never reallocates them.</p>
@@ -2582,13 +2583,11 @@ once and never reallocates them.</p>
 <li>Every accessor that turns a chunk key or coordinate into storage requires
   residency: <code>chunk</code>, <code>meta</code>, <code>field</code>, <code>field_span</code>, the mask readers
   (<code>dirty_mask</code>, <code>active_mask</code>, <code>dirty_bounds</code>, <code>chunk_activity</code>,
-  <code>active_category_count</code>, <code>observe_dirty</code>), and the per-key <code>mark_*</code> and
-  <code>clear_*</code> mutators. That precondition is checked in every build, with
-  assertions on or off: reaching one of them with a chunk that is not
-  resident stops the process with a diagnostic instead of indexing storage.
-  The check is one compare on the slot the directory lookup already
-  returned. Coordinate bounds on <code>resolve</code> and <code>field</code> remain a debug
-  assertion.</li>
+  <code>active_category_count</code>, <code>observe_dirty</code>), and per-key <code>mark_*</code> and
+  <code>clear_*</code> mutators. A missing chunk stops the process in every build. The
+  exception is <code>mark_topology_dirty</code> with an empty mask, which returns before
+  checking residency. <code>mark_dirty</code> still checks residency with an empty mask.
+  Coordinate bounds on <code>resolve</code> and <code>field</code> remain assertion checks.</li>
 <li><code>try_chunk</code>/<code>try_meta</code> and <code>try_field</code> return <code>nullptr</code> for a non-resident
   (or out-of-bounds) chunk, and <code>is_resident</code>, <code>resident_slot</code>, and
   <code>resident_ref</code> report absence without stopping. They are the way to ask. A
@@ -2604,9 +2603,10 @@ against the rematerialized chunk, which reuses the key but receives a strictly
 greater generation. A rematerialized chunk is a fresh, value-initialized page — evicted data is
 ended. <code>residency_generation(key)</code> returns an invalid
 <code>ResidencyGeneration{}</code> for a non-resident chunk.</p>
-<p><code>resident_chunk_keys()</code> enumerates exactly the resident set, and the
-dirty- and active-mask queries and <code>mark_*</code> helpers behave identically to the dense world
-for resident chunks; the collecting queries iterate only resident chunks.
+<p><code>resident_chunk_keys()</code> borrows a span of resident keys in unspecified order.
+Any <code>ensure_resident()</code> or <code>evict()</code> call invalidates its contents and
+iterators. Copy the keys for a snapshot. Dirty and active queries visit
+resident chunks only.
 No accessor or query scans <code>0..chunk_count</code>,
 preserving the "no hidden full-world scans" invariant at sparse scale. The
 directory uses a direct key-to-slot array when the residency capacity covers
@@ -2650,17 +2650,19 @@ movement commit can compare either version. Never assign either one, and
 never assign a whole saved <code>ChunkMeta</code> back: restoring an older version can
 make stale cached data validate as fresh when it matches the stamp a consumer
 retained.</p>
-<p><code>DirtyMask</code> and <code>ActiveMask</code> are explicit 32-bit bit sets. <code>mark_dirty</code> unions
-dirty bounds and increments the <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>; <code>clear_dirty</code> clears selected
-bits and resets bounds when no dirty bits remain. <code>mark_active</code> and
+<p><code>DirtyMask</code> and <code>ActiveMask</code> are explicit 32-bit bit sets. With a nonempty
+mask, <code>mark_dirty</code> unions dirty bounds and advances the <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>.
+<code>clear_dirty</code> clears selected bits and resets bounds when no dirty bits
+remain. <code>mark_active</code> and
 <code>clear_active</code> mutate the active mask; <code>chunk_activity</code> and
 <code>active_category_count</code> derive from that single authority.
-<code>mark_topology_dirty</code> applies dirty metadata and increments both the content
-version and <abbr title="A practically monotonic value that changes when topology-relevant state changes.">topology version</abbr>. <code>mark_topology_rebuilt</code> increments only the
-<abbr title="A practically monotonic value that changes when topology-relevant state changes.">topology version</abbr> so topology products can observe rebuild/replacement events.
-<code>mark_content_changed</code> increments only the <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>. It invalidates
-content-version-keyed caches and earlier <code>DirtyObservation</code>s without changing
-dirty masks or bounds, topology metadata, activity, or sparse residency state.
+With a nonempty mask, <code>mark_topology_dirty</code> applies dirty metadata and
+advances both content and topology versions. Empty masks leave metadata
+unchanged. <code>mark_topology_rebuilt</code> increments only the <abbr title="A practically monotonic value that changes when topology-relevant state changes.">topology version</abbr>.
+<code>mark_content_changed</code> increments only the <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>. This invalidates
+earlier <code>DirtyObservation</code>s and lets caches detect edits at refresh or
+validation time. Dirty masks, bounds, topology, activity and sparse residency
+stay unchanged.
 Use <code>mark_dirty</code> when dirty-metadata consumers must observe the edit,
 <code>mark_topology_dirty</code> when topology freshness must change, and the schedule's
 notification protocol when an OnDirty task must run.</p>
@@ -2668,15 +2670,11 @@ notification protocol when an OnDirty task must run.</p>
 observe/clear pair instead of raw <code>clear_dirty</code>. <code>observe_dirty(key, mask)</code>
 snapshots the requested dirty subset, the dirty bounds, the <abbr title="A practically monotonic value that changes when authoritative chunk content changes.">content version</abbr>,
 and the <abbr title="The identity of one interval during which a sparse chunk remains resident.">residency generation</abbr> into a <code>DirtyObservation</code>.
-<code>clear_dirty_observed(key, observation)</code> clears exactly the observed mask bits
-only while both stamps still match; any <code>mark_dirty</code> or
-<code>mark_content_changed</code> that lands after the observation advances the version,
-so a stale clear leaves every mask bit and bound in place and returns <code>false</code>, and
-the caller re-observes before clearing. This prevents a serialized
-intervening change from being erased; it does not make simultaneous
-unsynchronized world mutation thread-safe. This is the dirty metadata
-protocol required before concurrent or budgeted maintenance may clear masks
-it did not fully rebuild.</p>
+Pass the observation back to the same world and chunk key.
+<code>clear_dirty_observed(key, observation)</code> clears the observed bits only if both
+stamps still match. A serialized intervening mark that advances the version
+makes the clear return <code>false</code> and leaves the work pending. Observe again
+before clearing. Synchronize concurrent metadata access externally.</p>
 <p>The <abbr title="The identity of one interval during which a sparse chunk remains resident.">residency generation</abbr> scopes an observation to a single residency
 interval. A sparse world assigns a fresh <code>ChunkMeta</code> when it rematerializes a
 chunk,
@@ -2704,13 +2702,12 @@ zero on both sides.</p>
   M-&gt;&gt;D: observe_dirty(mask)
   D--&gt;&gt;M: observation at content version N + 1
   M-&gt;&gt;M: rebuild again, then clear successfully</code></pre>
-<p><code>dirty_chunks(mask)</code> and <code>active_chunks(mask)</code> return matching <code>ChunkKey</code>
-values in key order. These query helpers allocate their returned vectors; they
-are intended for planner/domain construction, not inner tile loops.
-<code>collect_dirty_chunks(mask, out)</code> and <code>collect_active_chunks(mask, out)</code>
-append the same keys to a caller-owned vector and do not allocate when the
-caller has reserved enough capacity; the by-value queries are thin wrappers
-over them.</p>
+<p><code>dirty_chunks(mask)</code> and <code>active_chunks(mask)</code> return matching keys in
+ascending order on dense worlds and unspecified resident-slot order on sparse
+worlds. <code>collect_dirty_chunks(mask, out)</code> and <code>collect_active_chunks(mask,
+out)</code> append in the same order without allocating if the caller reserves
+enough space. For deterministic key order, sort sparse results or use
+<code>dirty_chunk_domain</code> or <code>active_chunk_domain</code>.</p>
 <h2 id="out-of-scope">Out Of Scope</h2>
 <p>Sparse residency, the <code>ChunkDirectory</code>, per-chunk generations, and byte-budget
 eviction are implemented (see Sparse-Resident World). The

@@ -39,7 +39,7 @@ mermaid.initialize({ startOnLoad: true, theme: theme });
  <tr id="projectrow">
   <td id="projectlogo"><img alt="Logo" src="tess-symbol.svg"/></td>
   <td id="projectalign">
-   <div id="projectname">tess<span id="projectnumber">&#160;1.2.0</span>
+   <div id="projectname">tess<span id="projectnumber">&#160;1.2.1</span>
    </div>
    <div id="projectbrief">Performance-first tile and path simulation substrate</div>
   </td>
@@ -129,9 +129,6 @@ document.addEventListener('DOMContentLoaded',() => { initNavTree('structtess_1_1
 </div><!--header-->
 <div class="contents">
 
-<p>Combines a truthy field and positive cost field into weighted movement.  
- <a href="#details">More...</a></p>
-
 <p><code>#include &lt;<a class="el" href="movement__class_8h_source.html">tess/topology/movement_class.h</a>&gt;</code></p>
 <div class="dynheader">
 Inheritance diagram for tess::movement::PositiveCostFieldMovement&lt; PassableTag, CostTag &gt;:</div>
@@ -161,7 +158,7 @@ static constexpr std::uint32_t&#160;</td><td class="memItemRight"><b>entry_cost<
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><div class="compoundTemplParams">template&lt;typename PassableTag, typename CostTag&gt;<br />
-struct tess::movement::PositiveCostFieldMovement&lt; PassableTag, CostTag &gt;</div><p>Combines a truthy field and positive cost field into weighted movement. </p>
+struct tess::movement::PositiveCostFieldMovement&lt; PassableTag, CostTag &gt;</div><p>Requires a truthy passability field and a nonzero raw cost. Negative signed costs pass the predicate but normalize to zero for weighted movement. Use nonnegative inputs or a custom positive-cost predicate for agreement. </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
 <li>include/tess/topology/<a class="el" href="movement__class_8h_source.html">movement_class.h</a></li>
 </ul>
