@@ -8,8 +8,8 @@
 #
 # Cleanup mechanisms, in the order they would actually save you:
 #
-#   1. The instance self-deletes at the end of its startup script,
-#      success or failure, with the trap armed before any fallible work.
+#   1. The guest requests deletion on startup script exit. The trap is
+#      armed after the instance name and zone are known.
 #   2. This driver's INT/TERM trap deletes the instance if interrupted
 #      BEFORE the handoff point. After a successful create the trap is
 #      disarmed on purpose -- the run is meant to outlive this process,
@@ -17,8 +17,8 @@
 #   3. GCE's --max-run-duration with --instance-termination-action=DELETE.
 #      That clock starts when the instance reaches RUNNING, so it does
 #      NOT protect a resource that never boots; the reaper covers that.
-#   4. reap_orphans.sh, which finds anything the others missed, by label
-#      and across every zone.
+#   4. reap_orphans.sh lists labelled instances and unattached tess-
+#      disks across zones. Disk selection ignores age and labels.
 #
 # --boot-disk-auto-delete matters as much as the instance deletes: a
 # deleted instance can still leave a billing disk behind.
@@ -73,7 +73,7 @@ By default the instance ABORTS if hardware counters are unavailable,
 because counters are the only reason this tier costs what it does.
 
 After any campaign:
-  tools/cloud/reap_orphans.sh --project=ID
+  tools/cloud/reap_orphans.sh --project=ID --dry-run
 EOF
 }
 
@@ -408,8 +408,7 @@ trap cleanup INT TERM
 SRC_TARBALL="$(mktemp -t tess-campaign-XXXXXX.tar.gz)"
 git -C "$REPO_ROOT" ls-files --exclude-standard --cached --others -z \
   | tar --null -czf "$SRC_TARBALL" -C "$REPO_ROOT" -T -
-# Hashed before upload so the instance can prove it built what was
-# sent, rather than trusting a commit id it cannot check.
+# Supply a digest when possible so the guest can verify its download.
 if command -v shasum >/dev/null 2>&1; then
   SRC_SHA256="$(shasum -a 256 "$SRC_TARBALL" | awk '{print $1}')"
 elif command -v sha256sum >/dev/null 2>&1; then
@@ -498,5 +497,5 @@ Results:
   $BUCKET_PREFIX
 
 Confirm nothing was left behind afterwards:
-  tools/cloud/reap_orphans.sh --project=$PROJECT
+  tools/cloud/reap_orphans.sh --project=$PROJECT --dry-run
 EOF

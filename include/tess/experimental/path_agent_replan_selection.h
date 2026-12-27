@@ -13,14 +13,10 @@ namespace tess::experimental {
  * Requests replans for agents whose remaining retained route crosses a
  * tile the caller reports as newly more expensive.
  *
- * A cost change never invalidates a retained route -- validity is
- * passability, optimality is cost -- so a periodic cost-field edit
- * (dynamic congestion pricing, seasonal terrain, tolls) does not need
- * to replan every agent. This helper encodes the measured discipline:
- * ask only the agents whose own remaining route touches a nominated
- * tile to replan, and nominate cost INCREASES only. Nominating
- * cheapened tiles chases newly cheap ground and oscillates; leave
- * decreases to each agent's next natural replan.
+ * Use this selection when repricing preserves passability and positive
+ * entry costs. Invalidate affected routes separately if traversal eligibility
+ * changes. Nominate price increases only: replanning on decreases can make
+ * routes oscillate, and agents find cheaper ground at their next replan.
  *
  * `cost_increased` is invoked as `bool(Coord3)`; it must be
  * deterministic and side-effect free, and must not mutate `agents`,
@@ -29,16 +25,13 @@ namespace tess::experimental {
  * consultation for an agent stops at its first crossing. Agents
  * without a goal or in `PathAgentPhase::Unreachable` are skipped (the
  * queue also refuses them); an agent whose route entry is missing,
- * empty, or fully consumed contributes nothing. Requests deduplicate
- * through `PathAgentReplanQueue`; the return value counts agents newly
- * queued by THIS call. Allocates only through the queue's own growth.
+ * empty, or fully consumed contributes nothing. Agents already in the queue
+ * are skipped. The return value counts agents newly queued by this call.
+ * Allocates only through the queue's own growth.
  *
- * The scan starts at the agent's NEXT step, not the tile it occupies.
- * Movement charges a tile's cost on entering it, so the occupied tile
- * has already been paid for and its price cannot change the cost of the
- * remaining route; scanning it would queue replans that cannot improve
- * anything. A route that revisits that tile later is still caught, at
- * the later index.
+ * The scan starts at the next step. Entry costs affect the remaining route
+ * only for tiles the agent will enter, including a later visit to its
+ * current tile.
  *
  * Experimental: the spelling may still change before any stable
  * promotion.

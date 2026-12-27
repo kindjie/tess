@@ -79,15 +79,15 @@ committed before preparation runs, which the workflow-order tests pin.
 - Pushing to `main` publishes `/main/`. The publisher refreshes `/dev/` as a
   path-preserving HTML redirect tree and retains its non-HTML compatibility
   assets.
-- Pushing a stable `v<major>.<minor>.<patch>` tag publishes
-  `/<major>.<minor>/`; the stable root and `latest` compatibility tree move
-  only when the tag's version is at least the currently aliased one, so a
-  patch on an older minor line refreshes its own tree without pointing
-  the site backward.
-- Pushing an RC tag such as `v1.0.0-rc.1` publishes its exact, immutable
-  `/1.0.0-rc.1/` tree without moving the stable root or `/latest/`.
-- To republish an existing tag, dispatch the workflow from `main` with
-  `publish_tag` set to the exact stable or RC tag. The build and Mike source
+- To publish or republish a release, dispatch `.github/workflows/pages.yml`
+  from `main` with `publish_tag` set to the exact stable or RC tag. Tag pushes
+  do not trigger the current workflow.
+- A stable publication updates `/<major>.<minor>/`. Only a version at least
+  as recent as the newest published stable release moves the root and
+  `/latest/`. An older patch cannot replace a newer patch in the same line.
+- An RC publishes its exact, immutable version tree (for example,
+  `/1.0.0-rc.1/`) without moving the stable root or `/latest/`.
+- For both kinds of release, the build and Mike source
   come from that tag, including source-content checks and demo tests that are
   coupled to it. The current trusted workflow commit supplies artifact
   assembly, generated-site link validation, Doxygen stamping, selection, and
@@ -107,9 +107,8 @@ the storage branch, its publish job waits for every active non-PR attempt that
 started earlier. Attempt start time matters because rerunning an old workflow
 must queue behind a newer publication already in flight. Polling asks GitHub
 only for active statuses, so its API cost does not grow with workflow history.
-This FIFO turn preserves clustered main, tag, publishing-dispatch, and rerun
-attempts; unlike GitHub's native concurrency queue, it does not discard an
-existing pending run when a newer one arrives. The turn also covers Pages
+This FIFO queue preserves main pushes, publishing dispatches and reruns
+even when several arrive together. The turn also covers Pages
 deployment, so storage and the served artifact move in the same order.
 Pull-request verification keeps a separate per-PR group and cancels only
 superseded runs of that PR.

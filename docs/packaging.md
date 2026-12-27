@@ -13,15 +13,16 @@ runtime or link dependency. GoogleTest and Google Benchmark are development
 dependencies. EnTT, Flecs, Dear ImGui, and WebGPU are optional integration
 dependencies supplied by consumers that enable those headers.
 
-They are fetched by the OPTIONS that enable them, not by any preset. That
-matters when you evaluate the repository directly: `TESS_BUILD_TESTING`
-defaults to on for a top-level build, so a bare `cmake -B build` in a clone
-configures the tests and fetches GoogleTest at configure time. On an offline
-or restricted network that fails in a clone you did not ask for. To look
-around without any fetch, use the `examples` preset, or configure with
-`-DTESS_BUILD_TESTING=OFF`. Consuming tess through `add_subdirectory` or
-FetchContent is unaffected: `TESS_BUILD_TESTING` defaults to off when tess
-is not the top-level project.
+Tests use GoogleTest and benchmarks use Google Benchmark. CMake fetches
+pinned versions unless you select compatible system packages with
+`TESS_USE_SYSTEM_DEPENDENCIES`. EnTT and Flecs examples have separate
+options. The browser diagnostics build fetches its own pinned Dear ImGui
+source.
+
+`TESS_BUILD_TESTING` defaults to on for a top-level build, so a bare
+`cmake -B build` normally fetches GoogleTest. For an offline checkout,
+use the `examples` preset or configure with `-DTESS_BUILD_TESTING=OFF`.
+Tests default to off when tess is a subproject.
 
 What tess guarantees once integrated — exceptions, RTTI, determinism
 across thread counts, thread ownership, and steady-state allocations —
@@ -135,9 +136,12 @@ The public CMake target is `tess::tess`. For a focused include surface, use
 `<tess/pathfinding.h>` for worlds and routing, `<tess/simulation.h>` for that
 plus queued operations, the schedule and phase executor, agents, movement,
 the custom-ECS interface, and `DeltaFrame`, or
-`<tess/tess.h>` for the all-in-one compatibility umbrella, which adds event
-streams, async work, spatial coordination, persistence, block pipelines, span
-queries, diagnostics, and GPU descriptors. All three are dependency-free.
+`<tess/tess.h>` for the broad compatibility umbrella, which adds event
+streams, async work, spatial coordination, persistence, block pipelines,
+span queries, diagnostics and GPU descriptors. All three are dependency-free.
+Include `<tess/io.h>` and `<tess/maintenance.h>` separately when needed.
+Experimental navigation, experimental helpers and optional integrations
+also have their own headers.
 The independently gated EnTT and Flecs adapters and the Dear ImGui panels
 are opt-in headers that consumers include after their corresponding
 third-party header; see
@@ -164,9 +168,13 @@ before anything is proposed to a central registry:
   for tess and lists the config directory as a build directory, which the
   `CMakeToolchain` generator adds to `CMAKE_PREFIX_PATH`. A consumer that used
   `CMakeDeps` without `CMakeToolchain` must now use the toolchain, or point
-  `tess_DIR` at the package's `lib/cmake/tess`. Its test package checks the
-  version against `TESS_EXPECTED_VERSION`, so a local run needs it set, for
-  example `TESS_EXPECTED_VERSION=1.3.0-dev conan create .`.
+  `tess_DIR` at the package's `lib/cmake/tess`. The test package checks
+  `TESS_EXPECTED_VERSION`. With an existing Conan 2 compiler profile, run
+
+  ```sh
+  TESS_EXPECTED_VERSION=1.3.0-dev conan create . \
+    --build=missing -s compiler.cppstd=20
+  ```
 - `ports/tess/` — a checkout-based vcpkg overlay port. Use it with
   this command from the repository root:
 
@@ -180,11 +188,11 @@ before anything is proposed to a central registry:
   it. The default binary cache could otherwise restore stale headers after a
   local source change.
 
-Both configure the same option set as the `consumer` preset — no tests,
-examples, benchmarks, docs, or optional adapters — so what they install is the
-surface `find_package(tess)` installs rather than a second definition free to
-drift. `tests/test_packaging_recipes.py` pins that correspondence, including
-the version, which lives only in `cmake/tess-version.cmake`.
+Both recipes use the `consumer` preset's option set and the project's
+installation rules. They expose the same headers that
+`find_package(tess CONFIG REQUIRED)` discovers.
+`tests/test_packaging_recipes.py` checks the options and the version
+declared in `cmake/tess-version.cmake`.
 
 Ordinary change CI checks the recipes' contents and correspondence without
 installing either package manager. Exact-SHA release CI additionally installs

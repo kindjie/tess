@@ -87,7 +87,9 @@ enum class OpResultState : std::uint8_t {
 // T must be default-constructible; the warm allocation-free contract
 // additionally requires T's default construction and assignment to be
 // allocation-free (as with any POD ack payload).
-/// Fixed-capacity, handle-indexed completion channel with drain-once delivery.
+/// Growable, handle-indexed completion storage with drain-once delivery.
+/// Reserve the maximum operation count to avoid slot growth. An allocation-free
+/// warm path also requires allocation-free payload construction and assignment.
 template <typename T>
 class ResultChannel {
   static_assert(std::is_default_constructible_v<T>,

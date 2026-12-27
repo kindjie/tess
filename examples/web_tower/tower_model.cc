@@ -32,8 +32,7 @@ constexpr int kLevels = kFloors * 2;
 // than multiplying in int and widening the result.
 constexpr std::int64_t kTopLevel = std::int64_t{kFloors - 1} * 2;
 constexpr std::uint32_t kMaxCost = 64;
-// High enough that any open stairwell is preferred, low
-// enough to stay under kMaxCost for a single step.
+// Closing a stairwell raises its entry cost but leaves it passable.
 constexpr std::uint32_t kClosedStairCost = 32;
 
 using Shape = tess::Shape<tess::Extent3{kWidth, kDepth, kLevels},
@@ -47,16 +46,12 @@ using Traveler =
     tess::movement::MovementClass<tess::movement::Field<PassableTag>,
                                   tess::movement::FieldCost<CostTag>>;
 
-// Four stairwells, one per quadrant, each a 2x2 column running the full
-// height. Closing one is the demo's single interaction: every agent
-// whose route used it must find another.
+// Origins of the four 3x3 stairwell footprints.
 struct Stairwell {
   int x;
   int y;
 };
-// Deliberately clear of both endpoint blocks. An agent's goal inside a
-// stairwell would park it there for the whole leg, sealing the only
-// route between floors for everyone behind it.
+// Keep goals outside the stairwells so arrivals leave the landings clear.
 constexpr Stairwell kStairwells[] = {
     {20, 5}, {5, 20}, {kWidth - 7, 20}, {20, kDepth - 7}};
 constexpr int kStairwellCount =
@@ -67,20 +62,8 @@ constexpr int kStairwellCount =
   return x >= s.x && x < s.x + 3 && y >= s.y && y < s.y + 3;
 }
 
-// Whether `stair` rises out of the walkable floor `floor`. Two of the
-// four serve each floor, and the pair alternates between the diagonal
-// couples {0, 2} and {1, 3}, which buys both properties the demo needs.
-//
-// Crossing is compulsory: an agent arriving on a floor lands at one of
-// this floor's risers, and every way up belongs to the other pair,
-// elsewhere on the plate. Opening every stairwell through every slab
-// instead makes the tower a lift shaft and leaves the rooms decorative
-// -- measured that way as zero agent-ticks anywhere on an intermediate
-// floor.
-//
-// A choice still exists: two risers serve each floor, so closing one
-// diverts traffic to the other rather than changing nothing, which is
-// what a single riser per floor would do.
+// Two stairwells pierce each slab. Alternating {0, 2} and {1, 3} forces
+// agents to cross each intermediate floor to reach the next pair.
 [[nodiscard]] auto stair_serves_floor(int stair, int floor) -> bool {
   return (stair % 2) == (floor % 2);
 }
@@ -184,21 +167,13 @@ struct TowerModel::Impl {
           if (walkable) {
             passable = floor_passable(x, y, z) || stair >= 0;
           } else {
-            // The slab between floors is solid apart from the ONE
-            // stairwell that serves this pair of floors. Opening every
-            // stairwell through every slab would let an agent ride a
-            // single column the whole height of the tower.
+            // Only the two stairwells serving this slab are passable.
             passable = stair >= 0 && stair_serves_floor(stair, (z - 1) / 2);
           }
           const tess::Coord3 c{x, y, z};
           world.template field<PassableTag>(c) = passable;
-          // A closed stairwell stays walkable but becomes expensive.
-          // Making it impassable would strand whoever is inside it at
-          // that instant -- every neighbour in the column seals at the
-          // same moment -- and would force the interaction to be
-          // refused while anyone is on the stairs, which is most of the
-          // time. Pricing it instead diverts new routes, lets the
-          // occupants walk out, and cannot make a floor unreachable.
+          // Charging for entry lets occupants leave and keeps both
+          // routes available even if both stairwells are closed.
           world.template field<CostTag>(c) =
               (stair >= 0 && !stair_open[stair]) ? kClosedStairCost : 1U;
         }
@@ -209,11 +184,9 @@ struct TowerModel::Impl {
     }
   }
 
-  // Endpoints occupy a 14x14 block inside one room, which exceeds
-  // max_agents: an arrived agent keeps its tile, so two agents sharing
-  // a goal would deadlock the second one permanently.
-  // Endpoints occupy alternate ROWS inside one room, with the rows
-  // between them left clear as approach corridors.
+  // Seven alternate rows span 17 columns. One clear aisle links the
+  // approach corridors between rows, leaving 112 distinct endpoints.
+  // Each agent needs its own goal because arrivals hold their tiles.
   //
   // Two weaker layouts fail here, both worth recording. A solid block
   // fills from the outside in and seals the interior goals behind
@@ -229,12 +202,6 @@ struct TowerModel::Impl {
   static_assert(kEndpointCount >= max_agents,
                 "every agent needs its own reachable endpoint tile");
 
-  // Alternate rows hold endpoints and the rows between them are
-  // corridors -- but a full row of parked agents is itself a wall, so
-  // the corridors would be isolated from each other. One column is
-  // therefore kept permanently clear as an access aisle crossing every
-  // row. (A checkerboard instead of rows fails harder: on a 4-connected
-  // lattice its free tiles share no orthogonal edge at all.)
   // Rewrites one stairwell's entry costs across every level, leaving
   // passability, occupancy, and sealed tiles untouched.
   void reprice_stairwell(int index) {
@@ -323,15 +290,12 @@ struct TowerModel::Impl {
     // admitted onto one tile.
     reprice_stairwell(index);
     publish_tiles();
-    // A sealed stairwell can invalidate any retained route, so this is
-    // the one edit that legitimately replans everything.
+    // Request full replanning so agents can choose cheaper routes.
     tess::mark_pathing_dirty(tick_state);
     return true;
   }
 
-  // Agents standing in a stairwell right now. Counting every route that
-  // still changes height would report almost the whole fleet, since any
-  // ground-to-top route crosses a floor eventually.
+  // Count agents in any horizontal stairwell footprint at any height.
   [[nodiscard]] auto climbing() const -> int {
     int count = 0;
     for (const auto& agent : agents) {

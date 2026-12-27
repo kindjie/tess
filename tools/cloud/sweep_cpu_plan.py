@@ -10,18 +10,15 @@ SMT threads) depending on where the kernel happened to put the pool that
 repetition. Averaging over that lottery does not produce a scaling curve;
 it produces the mean of two different experiments.
 
-The fix is to run each point pinned to a chosen CPU set, which also makes
-the worker counts mean what the sweep always claimed they meant. On
-c3-standard-192-metal (2 sockets x 48 cores x 2 threads, 4 NUMA nodes,
-CPUs 0-95 one per physical core and 96-191 their siblings):
+The process shares one N+1 CPU mask. On the recorded c3-standard-192-metal
+topology (2 sockets x 48 cores x 2 threads, 4 NUMA nodes):
 
-    24 workers -> exactly NUMA node 0
-    48 workers -> exactly socket 0
-    96 workers -> every physical core, no SMT
-   190 workers -> every physical core plus 94 siblings
+    24 workers -> within NUMA node 0
+    48 workers -> within socket 0
+    96 workers -> every physical core plus one SMT sibling
+   190 workers -> every physical core plus 95 SMT siblings
 
-Unpinned, those are just numbers. Pinned, they describe where the
-THREADS are. They do not describe where the memory is: the campaign also
+Threads can migrate within the mask. Memory placement is separate. The campaign
 runs under `numactl --interleave=all`, so the world is spread across all
 four nodes at every width and a NUMA-locality knee cannot appear. Knees
 that do appear are SMT or bandwidth.
@@ -129,15 +126,13 @@ def mask_for_width(cpus: dict[int, Cpu], width: int) -> list[int]:
   more CPU, with CV 5.91% against 0.11% -- and the failure was a
   distinct slow mode, entered always for adjacent cores and
   intermittently for masks spanning a node or socket, not a level shift.
-  So the dispatcher gets a CPU of its own.
+  So the shared mask includes an extra CPU for dispatch.
 
   It is taken from an SMT sibling of a worker's core wherever possible,
   not from the next physical core. The widths were chosen so that 24 is
   one NUMA node and 48 one socket; spending the next physical core would
   push the mask into the next node and quietly destroy that meaning,
-  while a sibling stays in the same node by construction. Once every
-  core is occupied the sibling is already a worker's, and any free CPU
-  will do.
+  while a sibling stays in the same node. Fall back to any free CPU.
   """
   workers = cpus_for_width(cpus, width)
   taken = set(workers)

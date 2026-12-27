@@ -58,11 +58,13 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
   accTitle: Region-graph incremental update
-  accDescr: Dirty chunks are patched only while graph stamps match; otherwise the builder performs a full rebuild.
+  accDescr: Check graph compatibility before validating the supplied dirty keys. Incompatible graphs require a full rebuild.
 
-  [*] --> CheckStamps: dirty chunks plus face neighbors
-  CheckStamps --> Patch: stamps match
-  CheckStamps --> FullRebuild: stamp mismatch
+  [*] --> CheckBinding
+  CheckBinding --> ValidateKeys: compatible
+  CheckBinding --> FullRebuild: incompatible
+  ValidateKeys --> [*]: invalid key or empty list
+  ValidateKeys --> Patch: valid dirty keys
   Patch --> Reindex: relabel and replace affected portals
   Reindex --> [*]: rebuild dense index and CSR adjacency
   FullRebuild --> [*]
@@ -75,23 +77,22 @@ stateDiagram-v2
   impassable tiles and invalid lookups, and id N maps to `regions()[N - 1]`.
 - `LocalRegion` summarizes one local region with tile count, world-space
   bounds, and boundary-exit count.
-- `LocalBoundaryExit` records one passable local boundary tile that has an
-  adjacent resident chunk in the compile-time shape, including which
-  `BoundaryFace` it crosses (six orthogonal faces plus the two axial-hex
-  diagonal seams) and the target `ChunkKey`.
+- `LocalBoundaryExit` records a passable boundary tile, the `BoundaryFace` it
+  crosses and the adjacent in-shape `ChunkKey`. The target can be non-resident
+  and contribute to missing-topology reachability.
 - `LocalChunkTopology` owns local region labels, region summaries, boundary
   exits, the chunk key, and the captured chunk topology version.
   `region(LocalRegionId)` is the checked accessor for the 1-based id
   convention; it returns `nullptr` for invalid or out-of-range ids.
 - `LocalTopologyScratch` owns reusable flood-fill stack storage.
 - `RegionRef` identifies a local region in a specific chunk.
-- `RegionPortal` records one directed passable transition between neighboring
-  chunk-local regions.
+- `RegionPortal` records one directed transition. Regular crossings can have
+  reciprocal portals. Provider edges can be one-way or stay within one chunk.
 - `CoarsePathResult` returns a deterministic shortest ordered region path,
   its connecting portals, the unique chunk corridor in route order, clipped
   corridor bounds, and the number of visited regions. All spans borrow the
   supplied `RegionGraphScratch` until its next traversal.
-- `RegionGraphT<Residency>` owns all local chunk topologies, paired directed
+- `RegionGraphT<Residency>` owns all local chunk topologies, directed
   portals, and a global region index with a CSR portal adjacency.
   `region_count()` reports the index size and `region_index(RegionRef)` maps a
   region reference to its index (`invalid_region_index` for invalid or
@@ -101,10 +102,8 @@ stateDiagram-v2
   (`RegionGraphT<SparseResident>`) is built only over a world's resident chunk
   set, sized by the resident count rather than the total chunk count, and
   resolves a chunk key to a local index through a frozen, sorted key table
-  (`std::lower_bound`) so the graph is self-contained and cannot be invalidated
-  by later eviction. All existing dense call sites are unchanged via the alias,
-  and dense codegen is byte-identical (every sparse branch is behind
-  `if constexpr`; the sparse-only state is empty for a dense graph).
+  (`std::lower_bound`). Later eviction leaves the snapshot intact but makes it
+  stale for the world.
 - `RegionGraphScratch` owns reusable reachability traversal storage with
   epoch-stamped visited marks.
 - `TopologyBuildResult` summarizes a local build or graph update that can fail:
@@ -168,7 +167,7 @@ stateDiagram-v2
   a graph labeled for one class must never answer reachability for another.
   False until the first build.
 - `reachable<Shape>(graph, request, scratch)` checks whether two
-  coordinates are connected through local regions and paired portals. It
+  coordinates are connected through local regions and directed portals. It
   returns a `ReachabilityResult`: a `ReachabilityStatus` (`Reachable`,
   `Unreachable`, `InvalidStart`, or `InvalidGoal`) plus the number of visited
   regions. On a sparse graph it also returns `Indeterminate`: a non-resident
@@ -182,14 +181,11 @@ stateDiagram-v2
   Dense and sparse graphs share the API. A sparse route found entirely in the
   resident set is returned normally; an exhausted component touching missing
   topology is `Indeterminate` and returns no partial corridor.
-- `is_region_graph_fresh(world, graph)` reports, without mutating anything,
-  whether a built graph still matches the world: every chunk's stored topology
-  version is current (dense and sparse) and, on a sparse world, the frozen
-  residency snapshot still holds (resident count plus per-key generation). It
-  recomputes the same staleness test `update_region_graph` applies internally,
-  so a reachability precheck can consult it and fall back to A* on a stale
-  graph rather than trust a definitive but outdated `Unreachable`. Allocation-
-  free; O(chunk_count) dense, O(resident_count) sparse.
+- `is_region_graph_fresh(world, graph)` checks shape and every captured
+  topology version. Sparse graphs also check resident count and per-key
+  generations. The check allocates nothing and takes O(chunk_count) on dense
+  worlds or O(resident_count) on sparse worlds. Provider-aware prechecks also
+  verify provider identity and revision.
 - `is_region_graph_fresh_for<ClassOrTag>(world, graph)` is the class-aware
   form: additionally requires `matches_class<ClassOrTag>()`, so a graph
   labeled for another movement class is not fresh for this one even when every
@@ -224,9 +220,10 @@ content versions, or topology versions.
 
 `RegionGraph` pairs exits by looking at the adjacent world coordinate across
 each boundary exit. If that tile belongs to a passable local region in the
-neighboring chunk, a directed `RegionPortal` is emitted. Portals are stored
-in canonical build order: ascending from-chunk, then boundary-exit order
-within the chunk. After pairing, the builder assigns every region a dense
+neighboring chunk, the builder emits a directed `RegionPortal`. It visits
+source chunks in ascending key order. Within each chunk it appends regular
+portals in boundary-exit order, then provider portals in enumeration order.
+The builder assigns every region a dense
 global index (per-chunk prefix sums over 1-based local ids) and fills a CSR
 adjacency over portals, preserving portal order within each from-region
 bucket for deterministic traversal.
@@ -244,22 +241,21 @@ region route; bounds cover those complete chunks and clip partial edge chunks
 to the compile-time shape. Callers may use the exact chunk list for corridor
 selection or its conservative bounding box to bound an existing field query.
 
-`update_region_graph` patches a built graph in place. It re-runs
-`build_local_chunk_topology` for each dirty chunk, drops every portal
-originating from a dirty chunk or one of its face neighbors in one filtered
-pass, re-derives those chunks' portals from their boundary exits, and
-merges them with the retained portals by from-chunk to restore canonical build
-order before rebuilding the dense index and CSR adjacency. The result is identical to a
-fresh `build_region_graph` over the edited world, including portal order.
+`update_region_graph` checks shape, movement class, provider binding and
+sparse residency before inspecting the dirty list. A mismatch triggers a full
+build even for an empty or invalid list. Otherwise it validates every key
+before mutation. An out-of-range key returns `InvalidChunk`, an empty list
+leaves the graph unchanged and valid non-resident keys are skipped.
+
+Supply every edited chunk. Incremental update does not scan topology versions
+for omitted edits. It relabels dirty chunks, regenerates regular and provider
+portals from those chunks and their face neighbors, restores canonical portal
+order and rebuilds the index and CSR adjacency.
 Dense and sparse incremental patches retain locality rather than copying every
 unchanged tile label. If an exception occurs before local mutation, the graph
 is untouched. If it occurs after mutation begins, the graph is cleared and its
 revision advances, so consumers must rebuild and can never observe mixed
 labels, portals, CSR adjacency, or sparse missing-region flags.
-An empty dirty set is a no-op; a dirty set covering all chunks is
-equivalent to a full build. Passing a graph that was never built for the
-world shape falls back to a full build, and an out-of-range dirty chunk is
-rejected with `InvalidChunk` before any mutation.
 
 ## Movement Vocabulary
 
@@ -302,19 +298,23 @@ marker used by compile-time validation and normalization.
   applies where a provider's cost meets a class's entry cost. Its
   overlay operand is the one place in this vocabulary where zero means
   "no surcharge" rather than impassable, so the operands are not
-  interchangeable. Absorption is a backstop, not a substitute for
-  `NotZero<BaseTag>` in the passability predicate: that is what keeps
-  the region graph exact, and the minimum-step APIs that substitute
-  `UnitCost` for a class's cost expression see only the predicate.
+  interchangeable. Include base-cost eligibility in the predicate too.
+  Topology and minimum-step APIs that substitute `UnitCost` see only the
+  predicate. `NotZero<BaseTag>` works for nonnegative base fields.
 - Field-backed adapters: `UnitCostFieldMovement<PassableTag>` carries the raw
   tag and a `passable_span` fast path so the identity region flood remains a
   byte-identical `field_span` scan;
-  `PositiveCostFieldMovement<PassableTag, CostTag>` folds positive entry cost
-  into passability. `movement_class_of<T>` normalizes a raw unit-cost tag or an
-  explicit movement class.
-- `MovementClassFor<Class, Page>` checks the full predicate/cost contract;
-  `HasPassableSpan<Class>` identifies the single-field fast path used by
-  compatible topology and path builders.
+  `PositiveCostFieldMovement<PassableTag, CostTag>` requires a truthy
+  passability field and a nonzero raw cost. A negative signed cost passes
+  `NotZero` but normalizes to zero for weighted traversal. Use nonnegative
+  costs or a custom predicate requiring a positive cost to keep topology and
+  traversal in agreement. `movement_class_of<T>` normalizes a raw unit-cost
+  tag or an explicit movement class.
+- `MovementClassFor<Class, Page>` checks the base class and whether predicate
+  and cost results convert to `bool` and `std::uint32_t`.
+  `HasPassableSpan<Class>` checks only for `passable_tag`. Advertising that
+  tag promises a matching `passable_span` whose field truthiness exactly
+  represents the predicate.
 
 Per-class region labeling and the graph class stamp are wired: the
 labeling builders take a class or tag, and `RegionGraphT` records the
@@ -409,18 +409,11 @@ custom providers remain valid for graph construction.
 `PositiveY`/`NegativeY`), and a non-`None` tile is the FOOT of a stair whose
 landing is one step in that direction and one z-level up. The offset is
 deliberate — two vertically stacked passable tiles are already six-axis
-adjacent, so a same-column stair would add nothing. Each stair contributes
-both directions, each emitted from the chunk owning its origin tile (the down
-direction from the landing's chunk, which is the foot's chunk or its +z face
-neighbor), so incremental re-derivation holds. Whether either endpoint is
-traversable stays a movement-class question: stair edges are automatically
-per-class through the label filter. Limit: a landing that would cross two
-chunk boundaries at once (sideways off the chunk's x/y edge AND up off its
-top z layer) violates the face-neighbor contract and contributes nothing;
-place the foot so the landing stays within face-neighbor range.
-Crossing only a sideways x/y chunk boundary is supported when the landing
-stays below the foot chunk's top z layer; both directions are attributed to
-their respective origin chunks.
+adjacent, so a same-column stair would add nothing. Each direction belongs to
+its source chunk. The landing can be in the foot's chunk, directly above that
+chunk or in a horizontal face neighbor. A sideways crossing can land on the
+top local z layer. Crossing both a horizontal and a vertical chunk boundary
+contributes no edge. Region labels filter the endpoints by movement class.
 Each stair edge has provider cost one, so it costs one cardinal step under any
 resolved step policy and does not inherit the landing tile's terrain cost.
 
@@ -441,19 +434,16 @@ range.
 
 ### Field edits do not make a graph stale
 
-Freshness compares recorded chunk topology versions, residency generations,
-the shape, and the class and provider stamps. **A raw field write advances
-none of them** — only `mark_topology_dirty` and `mark_topology_rebuilt` move
-a chunk's `topology_version`. Editing a field that a movement class or its
-provider reads, such as opening a wall or placing a stair, therefore leaves
-a previously built graph reporting fresh.
+Prechecks compare topology versions, residency generations, shape, movement
+class and provider stamps. **Raw field writes advance none of them.** Use
+`mark_topology_dirty` with a nonempty mask to announce a topology edit.
+`mark_topology_rebuilt` also advances the topology version.
 
-The consequence is not a stale-but-conservative answer. `precheck_path`
-returns a *definitive* `Unreachable`, `precheck_rules_out_path` is true, and
-the runtime's precheck pass records `NoPath` and skips the search — so a
-route the edit just opened is never found. Provider stamps cannot cover this
-in general: an empty provider such as `StairTransitions` has a null instance
-identity and a zero revision, and both compare equal across any edit.
+For example, a wall opening can leave a graph reporting fresh even though its
+labels still separate the endpoints. `precheck_path` can then return
+`Unreachable`, causing the runtime to skip search and report `NoPath`.
+Provider stamps alone cannot detect field edits. `StairTransitions` has a null
+instance identity and a zero revision across edits.
 
 **After editing any field a movement class or provider reads, mark every
 chunk whose transitions can change topology-dirty and rebuild** before
@@ -471,9 +461,10 @@ fresh. So for a provider whose enumeration reads outside the emitting chunk,
 either mark every chunk whose outgoing transitions the edit can change as
 topology-dirty,
 give the provider a revision (a changed `transition_revision` forces a full
-rebuild), or rebuild outright. The built-in `StairTransitions` reads only
-the emitting chunk's own field, so for it the owning chunk plus face
-neighbours is sufficient.
+rebuild), or rebuild outright. `StairTransitions` looks for descending edges
+by inspecting possible foot chunks below and beside the emitting chunk. After
+editing a foot, include its chunk in the dirty list so the update also
+reconsiders the relevant face neighbors.
 
 This is the same explicit-dirty-set contract as the rest of incremental
 rebuilding, and it is a caller obligation by design rather than an

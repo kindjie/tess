@@ -12,5 +12,5 @@
   scope of its include point, transitively. Inline namespaces in either
   spelling and a fragment reached from two namespaces fail as
   unsupported constructs.
-  One test gates the explicitly opted-in public headers; it does not claim
-  member-level or full-API documentation coverage.
+  One test checks namespace-scope documentation across every installed
+  API-bearing header in the manifest. Review member documentation manually.

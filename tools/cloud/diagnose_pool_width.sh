@@ -44,10 +44,8 @@
 # sweep_cpu_plan.py is wrong. If every mask with two real cores gives
 # ~2x, the effect is not the mask and the hypothesis is dead.
 #
-# Width 1 and width 4 run under every mask too, as controls: width 1
-# must stay at ~1.0 everywhere, and width 4 must stay near its campaign
-# value. A mask that moves those is telling us the harness is at fault
-# rather than the placement.
+# Widths 1 and 4 serve as controls when the mask has enough CPUs for
+# that width. Expect width 1 near 1.0 and width 4 near its campaign value.
 set -euo pipefail
 
 BINARY="build/bench/tess_bench_thread_scaling"

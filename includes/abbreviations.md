@@ -11,7 +11,7 @@
 *[flow field]: Per-tile movement directions derived from distance-to-goal data for repeated local steering; designed, not currently shipped.
 *[lifecycle flow accounting]: Admission, terminal-outcome, outstanding-inventory, residence, and bounded-work accounting for one work lifecycle; distinct from a pathfinding flow field.
 *[route cache]: Capacity-bounded retained storage for reusable route results.
-*[settle]: A movement-tier run to a no-progress fixpoint, classified after termination.
+*[settle]: A movement-tier run until arrival, the configured no-progress window, or the tick cap, classified after termination.
 *[terminal classification]: The five-way per-agent outcome a settle assigns: arrived, goal-occupied, sealed, wedged, or censored.
 *[arming]: Enabling a mechanism or recipe for a run, as the armed arm against the canonical arm.
 *[navigation domain]: One independently identified graph or grid representation in a composite navigation snapshot.

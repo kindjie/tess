@@ -4,13 +4,13 @@ Redesign section 8's cloud tier. Bare metal exists here for two things
 the shared-runner pool cannot give: **hardware counters** and a **quiet
 machine**. Nothing else justifies the price.
 
-> **Runs to date.** Three: a `c3-standard-4` validation run and two
-> `c3-standard-192-metal` campaigns (2026-08-02 unpinned, 2026-08-03
-> pinned and clock-controlled), about $14 in total. All three
-> self-deleted with no orphans. Results are recorded in
-> [optimization-log.md](optimization-log.md); the published outcome is
-> the serial-versus-pool crossover on `docs/performance.md`. Every run
-> needs a maintainer's explicit go-ahead.
+> **Runs to date.** A `c3-standard-4` validation run preceded the
+> August 2 and 3 campaigns on a `c3-standard-192-metal`. The August 4
+> run corrected the CPU masks and supersedes the earlier crossover
+> estimate. See the
+> [August campaign records](optimization-log-archive-2026-08-09.md)
+> and [published results](../performance.md).
+> Each new run needs explicit maintainer approval.
 
 ## Cost, and why this document is mostly about cleanup
 
@@ -19,19 +19,14 @@ machine**. Nothing else justifies the price.
 | `c3-standard-4` | ~$0.12 per sweep | The cheap tier, for cross-checks |
 | `c3-standard-192-metal` | **~$10/hour** | Smallest x86 metal SKU GCE sells |
 
-There is no smaller bare-metal variant. The instance has 192 vCPUs and
-the benchmarks are single-threaded, so 191 sit idle — the machine is
-bought for silence and counters, not throughput.
-
-At $10/hour a forgotten instance costs about **$240 overnight** and
-**$1,700 over a weekend**. That asymmetry — minutes of useful work,
-days of possible waste — is why cleanup is designed first here and the
-benchmark second.
+Single-threaded cases use little of the instance's 192 logical CPUs.
+The scaling sweep uses up to 190 workers. At $10/hour, an uncapped
+instance costs $80 over eight hours, $240 per day or $480 over 48 hours.
 
 ## Four independent cleanup mechanisms
 
-Any one is sufficient. They exist together because each has a blind spot
-the others cover.
+Each mechanism covers different failures. Check for leftovers after
+every run.
 
 1. **GCE `--max-run-duration` with `--instance-termination-action=DELETE`.**
    Enforced by the platform, so it survives the driver being `kill -9`ed
@@ -39,50 +34,46 @@ the others cover.
    Default **90m** (~$15 worst case) against a 40-50m estimate. The
    clock starts when the instance reaches **RUNNING**, so this does not
    protect a resource that never boots — the reaper covers that case.
-2. **The startup script self-deletes**, success or failure, with its
-   trap armed as soon as the instance name and zone are known — before
-   any fallible work. A machine that failed to build bills exactly as
-   much as one that is working.
-3. **The driver's `INT`/`TERM` trap**, armed *before* the create call so
-   a partial create is covered, and **disarmed after a successful
-   create** — the run is meant to outlive the driver. It deliberately
-   does not trap `EXIT`: doing so deleted the instance immediately on
-   normal exit, and made the handler reentrant since it calls `exit`.
-4. **`reap_orphans.sh`** — finds anything the first three missed.
+2. **The startup script requests deletion** on success or failure.
+   It arms its exit trap after obtaining the instance name and zone.
+3. **The driver** traps `INT` and `TERM` before creation and checks for
+   a partially created instance if creation fails. After successful
+   creation it disarms the trap so the run can outlive the driver.
+4. **`reap_orphans.sh`** lists candidate instances and disks across zones.
 
 `--boot-disk-auto-delete` matters as much as any of them: a deleted
 instance can still leave a billing disk behind.
 
 ## The reaper, and why it exists
 
-The reference project has mechanisms 1–3 and no reaper. They share one
-blind spot: **they only protect a run whose driver is alive or whose
-instance reached its cap.** A SIGKILLed driver, a laptop that slept
-mid-run, or a crash between `instances create` returning and the trap
-taking effect leaves an instance nothing is watching.
-
-At $0.12 a sweep that blind spot is invisible. At $10/hour it is the
-whole risk. So every instance carries `tess-campaign=1`, and:
+Start with a dry run across all zones.
 
 ```sh
-tools/cloud/reap_orphans.sh --project=ID            # list, confirm, delete
-tools/cloud/reap_orphans.sh --project=ID --dry-run  # list only
-tools/cloud/reap_orphans.sh --project=ID --older-than=120 --yes
+tools/cloud/reap_orphans.sh --project=ID --older-than=120 --dry-run
 ```
 
-It searches **every zone**, because an orphan in a zone your current
-config does not name is exactly the orphan nobody finds by hand, and it
-audits unattached disks on **every** path — a stranded disk bills
-whether or not an instance was found, was too young to reap, or the
-prompt was declined.
+Review both inventories before deleting anything. The age limit applies
+only to instances labelled `tess-campaign=1`. An unreadable creation
+time counts as 999,999 minutes old. Even a running instance can qualify.
 
-Exit status is 0 when nothing was found and everything asked for was
-removed. It is nonzero when a delete failed **or when a listing could
-not be trusted**: gcloud returns 0 for a missing project, an auth
-problem, or a partial zone failure, warning only on stderr. "I could not
-tell" must not read the same as "nothing is running".
+The separate disk pass selects **every unattached disk whose name starts
+with `tess-`** in the project, regardless of age or campaign label. It
+runs even if you decline instance deletion. Use `--yes` only if every
+selected instance and disk is disposable.
 
-Run it after every campaign. It costs nothing.
+After the review, delete interactively. The script asks separately about
+instances and disks:
+
+```sh
+tools/cloud/reap_orphans.sh --project=ID --older-than=120
+```
+
+`--yes` skips both prompts. It is refused unless `--older-than` is nonzero,
+because age 0 would also select a running campaign.
+
+A zero exit status means no listing or deletion failure was reported.
+Dry runs and declined prompts can also return zero. Check the inventory
+again after cleanup.
 
 ## Project
 
@@ -141,17 +132,15 @@ likely run it from — the safety net failing on the one host that
 matters.
 
 The driver prints the plan and the worst-case cost, then asks for
-confirmation unless `--yes` is passed. It packages the working tree —
-including uncommitted changes — so the instance measures exactly what is
-checked out, and records the commit with a `-dirty` suffix so such a
-result is never mistaken for a clean-tree number.
+confirmation unless `--yes` is passed. Review the files before launch.
+The archive includes tracked files with working-tree edits and all
+non-ignored untracked files. The driver marks a dirty commit with
+`-dirty`.
 
-Provenance is **verified, not asserted**. The tarball ships without
-`.git`, so a recorded commit id is something the instance cannot check —
-a dirty tree would look clean. The driver hashes the archive, the
-instance re-hashes what it downloaded and aborts on a mismatch, and
-`machine.txt` records the hash alongside `git describe --dirty`, the OS
-image, and the exact benchmark flags.
+With `shasum` or `sha256sum` available, the driver supplies an archive
+digest. The guest aborts on mismatch. Without either tool the run
+continues and `machine.txt` records `source_sha256: unverified`. Check
+for a recorded digest before publishing comparisons.
 
 Instance names are tier-specific — `tess-metal-*` or `tess-vm-*` —
 because the name lands in `host_name` inside the result JSON, and a
@@ -182,8 +171,10 @@ already uploaded per stage and remains usable.
 
 ```sh
 tools/cloud/watch_campaign.sh --project=PROJECT --bucket=gs://BUCKET/tess
-tools/cloud/watch_campaign.sh ... --once      # one snapshot
-tools/cloud/watch_campaign.sh ... --serial    # add serial console
+tools/cloud/watch_campaign.sh --project=PROJECT \
+  --bucket=gs://BUCKET/tess --once
+tools/cloud/watch_campaign.sh --project=PROJECT \
+  --bucket=gs://BUCKET/tess --serial
 ```
 
 Read-only; creates and deletes nothing. It shows three signals because
@@ -195,12 +186,19 @@ they fail differently:
 | Instance list | Whether GCE still has it, and how long it has run |
 | Serial console | Failures that happen before the startup script can upload anything |
 
-**A stale heartbeat with a live instance is the case worth acting on**:
-something hung, and it bills until the duration cap. Kill it with
-`reap_orphans.sh` rather than waiting.
+Investigate stale heartbeats. Uploads can fail while work continues.
+Match the run ID, instance and result prefix, then check instance state
+and logs before stopping a run. The watcher can select the newest prefix
+but show the serial console of the first listed instance.
 
-Stages reported: `installing packages`, `fetching source`, `building`,
-`benchmarking`, `counter attribution`, `finished` (with the exit code).
+To stop a run, use `reap_orphans.sh` without `--yes` and with an
+`--older-than` value below the run's age. Confirm only if the instances
+listed are the ones you mean to delete.
+
+Stages include `installing packages`, `fetching source`, `building`,
+`benchmarking`, `thread-scaling sweep`, `counter attribution` and
+`finished` (with the exit code). Diagnostic runs report
+`width-2 diagnostic`.
 
 The stage is passed through a FILE, not a shell variable. `heartbeat &`
 runs in a subshell with its own copy of the parent's variables, so a
@@ -221,11 +219,10 @@ analogue, which runs the same 10 repetitions:
 | Collect baselines | 27:20 |
 | Total | **37:22** |
 
-Metal differs both ways: the build is cold but has 192 cores, while apt
-install and an extra `perf stat` pass add time. The first metal run came
-in at 28 minutes. The thread-scaling sweep adds a further 15-45 minutes
-— 84 registrations at 20 repetitions, and the high-worker points of the
-cheap workloads are the slow ones. The cap is 90m against that estimate.
+The metal build starts cold on 192 logical CPUs. Package installation
+and a separate `perf stat` pass add time. The first metal run took
+28 minutes. Allow another 15–45 minutes for the thread-scaling
+sweep. The cap is 90 minutes.
 Results upload per stage rather than in one batch at the end, so an
 overrun still yields whatever completed.
 
@@ -237,16 +234,17 @@ Three passes, kept separate on purpose.
 timing comes from a process running under `perf`, so instrumentation
 cannot contaminate the numbers this campaign exists to produce.
 
-**Thread-scaling sweep** — `tess_bench_thread_scaling`, 20 repetitions,
-under `numactl --interleave=all`. Its own stage after the timing pass, so
-a failure here cannot cost the campaign's primary results, and its own
-binary so it never runs inside the timing pass — see below.
+**Thread-scaling sweep** — `tess_bench_thread_scaling` registers one
+serial case and eleven pool widths for each of seven workloads. Each
+of the 77 processes measures one width and its matching serial baseline
+for 20 repetitions under `numactl --interleave=all`.
 
 **Counter pass** — one filtered `perf stat` per benchmark, anchored so
 `^fields/goalset_build_1$` matches exactly that benchmark and not the
-`_16` and `_256` variants. A single `perf stat` over the whole binary
-would average ~200 heterogeneous benchmarks into one row and attribute
-nothing.
+`_16` and `_256` variants. The default filter selects nine cases. It
+omits `fields/goalset_build_16_512x512`, `fields/cache_scan_entries_8`
+and `fields/cache_scan_entries_128`. Check the registrations before
+claiming full coverage.
 
 The PMU probe checks the counter VALUES, not `perf stat`'s exit status.
 perf returns 0 when the events open but report `<not counted>` or
@@ -267,9 +265,7 @@ kernel-matched package — `linux-tools-generic` does NOT match the GCE
 kernel, and `linux-tools-common` alone provides a wrapper that errors —
 so the install tries the exact kernel first, then the GCE flavour.
 
-No CPU pinning. On an idle 192-core host the benefit is marginal, and it
-is a variable that cannot be validated before the run; `machine.txt`
-records its absence rather than leaving it implicit.
+The ordinary timing and counter passes run without CPU pinning.
 
 ### The thread-scaling sweep
 
@@ -298,10 +294,9 @@ whether the kernel gave its four workers four separate physical cores or
 let two of them share one core's SMT threads. Averaging that lottery does
 not produce a curve.
 
-So each point now runs in **its own process, pinned with `taskset`** to a
-CPU set chosen by `tools/cloud/sweep_cpu_plan.py`: one thread per
-physical core, filling NUMA nodes in order, SMT siblings only once every
-core is occupied.
+Each scaling process shares one CPU mask set with `taskset`.
+`tools/cloud/sweep_cpu_plan.py` selects physical cores in NUMA node
+order. Threads can move freely within the mask.
 
 **The mask holds N+1 CPUs.** The pool runs N workers *and* a dispatching
 thread, and confining all of them to N CPUs drops the measurement into a
@@ -309,11 +304,9 @@ distinct slow mode — 65% efficiency at width 2 against 100% with one
 more CPU, and CV 5.91% against 0.11%. It was entered on every repetition
 for adjacent cores and intermittently for masks spanning a node or
 socket, so it is a mode mixture rather than a level shift, and a median
-alone hides it. The extra CPU comes from an SMT sibling of a worker's
-core rather than the next physical core, which keeps the mask inside the
-same NUMA node and preserves what the width means. Each process also re-measures that workload's serial baseline under the
-same pinning, so the speedup ratio is computed within one process rather
-than against a baseline from a different one.
+alone hides it. The planner adds an SMT sibling on a selected core
+when possible to keep the mask within the same NUMA nodes. Each process
+measures its serial baseline under the same mask.
 
 That pairing has to survive the merge. The per-point JSONs are combined
 into the single `tess_bench_thread_scaling.json` the analysis expects,
@@ -326,10 +319,10 @@ confounding the pinning exists to remove. The per-point files are also
 uploaded as `sweep-per-point.tar.gz`, because once the instance is
 deleted nothing can reconstruct them.
 
-**What the worker counts do and do not mean.** Pinning makes them
-topological in *threads*: at 24 workers every thread is on NUMA node 0,
-at 48 on socket 0, at 96 one per physical core, at 190 every core plus 94
-siblings. It does **not** make them topological in *memory*, because
+**What the worker counts mean.** On the recorded topology, the 24-worker
+mask stays within NUMA node 0 and the 48-worker mask within socket 0.
+Width 96 allows every physical core plus one SMT sibling. Width 190
+allows every core plus 95 siblings.
 `--interleave=all` spreads the world across all four nodes regardless —
 so at 24 workers roughly three quarters of the memory is remote by
 construction. That is deliberate: interleaving gives every width the same
@@ -424,11 +417,12 @@ handoff; on a dev box it measured 10% *faster* than serial on
 
 ## Results
 
-Uploaded to `gs://BUCKET/campaigns/<run-id>/`: per-binary benchmark
-JSON (including `tess_bench_thread_scaling.json`), `machine.txt` (full
-`lscpu` plus toolchain, and the memory policy the sweep actually ran
-under), `perf-per-benchmark.csv` and the raw `perf-raw-*.csv` behind it,
-and `campaign.log`.
+Results go to `<bucket-argument>/campaigns/<run-id>/`, or
+`gs://BUCKET/tess/campaigns/<run-id>/` in the example. They include
+per-binary benchmark JSON (including `tess_bench_thread_scaling.json`),
+`machine.txt` (full `lscpu` output, toolchain and sweep memory policy),
+`perf-per-benchmark.csv`, the raw `perf-raw-*.csv` files and
+`campaign.log`.
 
 Uploads happen per stage with one retry, and failures are counted — the
 script reports results as INCOMPLETE rather than printing a blanket
@@ -454,6 +448,6 @@ while `scripts/run_gcp_bench.sh` creates it *with* one and explains why
 (apt and GCS egress, no Private Google Access on the subnet, Cloud NAT
 not worth an always-on cost). **The script is the accurate one.**
 
-This runbook therefore does not claim the instance has no public IP.
-Inbound remains closed because the default VPC has no firewall rule
-permitting any port; the address is for egress only.
+The campaign may use a public IP for outbound access. Check the effective
+project network and firewall rules before launch. The driver neither
+checks inbound reachability nor enforces a firewall policy.

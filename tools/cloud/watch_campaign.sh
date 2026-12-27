@@ -3,14 +3,13 @@
 #
 # Three independent signals, because they fail differently:
 #
-#   status.txt   the instance's own heartbeat, updated every 30s. Stale
-#                means the instance is wedged or gone.
+#   status.txt   the instance attempts a heartbeat upload every 30s.
 #   instance     whether GCE still has it, and how long it has run.
 #   serial       the boot console, which shows failures that happen
 #                before the startup script can upload anything at all.
 #
-# A stale heartbeat with a live instance is the case worth acting on:
-# something hung, and it is billing until the duration cap.
+# Check the instance and logs before acting on a stale heartbeat.
+# The first listed instance may belong to another campaign.
 set -euo pipefail
 
 PROJECT="${TESS_GCP_PROJECT:-}"
@@ -28,10 +27,11 @@ Usage: watch_campaign.sh [options]
                       most recent run                [$TESS_GCP_BUCKET]
   --interval=SECS     poll interval                             [30]
   --once              print one snapshot and exit
-  --serial            also show the last serial-console lines
+  --serial            show the first listed instance's console
   --help              this text
 
-Read-only. Creates nothing and never deletes.
+Read-only. Upload failures can leave stale status. Match the run ID,
+prefix and instance before acting. The console may show a different run.
 EOF
 }
 

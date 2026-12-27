@@ -342,11 +342,9 @@ class ChunkView {
   /**
    * Binds the page and metadata for `key`.
    *
-   * On an always-resident world this is the unchecked lookup. On any other
-   * residency model the key is resolved with the world's checked lookup and
-   * a key that is not resident fails fast with a diagnostic in every build:
-   * a domain is a snapshot of keys, and evicting one of its chunks expires
-   * the snapshot.
+   * Always-resident worlds use unchecked lookup. Sparse lookup fails fast if
+   * the key is absent when visited. A domain snapshots keys, so a key that
+   * was evicted and rematerialized resolves to its replacement page.
    */
   constexpr ChunkView(world_type& world, ChunkKey key) noexcept
       : page_(checked_page(world, key)),

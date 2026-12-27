@@ -1,7 +1,8 @@
 """Pass/fail verdict for the paired mask-validation diagnostic.
 
-`diagnose_pool_width.sh --diagnostic=validate` runs two arms at each
-width: `fixed`, the N+1 mask the production planner now emits, and
+`run_metal_bench.sh --diagnostic=validate` selects paired validation.
+The guest passes this mode to `diagnose_pool_width.sh` via `DIAG_MODE`.
+Each width has two arms, `fixed`, the production N+1 mask, and
 `degraded`, the exactly-N mask it emitted before. The table it prints is
 not the deliverable -- this verdict is.
 

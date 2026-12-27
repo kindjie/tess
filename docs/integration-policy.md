@@ -1,7 +1,8 @@
 ---
 description: >-
-  How tess takes optional dependencies: two-gate builds, pinned
-  versions, and adapters that never enter the dependency-free core.
+  Integration guarantees and limits for tess, including exceptions,
+  determinism, thread ownership, allocation, sparse residency, API
+  stability and supported toolchains.
 ---
 
 # Integration policy
@@ -39,8 +40,9 @@ status and has no recovery guarantee.
 
 Exceptions you can also receive through tess:
 
-- **Anything your own callback throws.** Callback exceptions propagate
-  verbatim; tess neither swallows nor translates them.
+- In exception-enabled builds, APIs that allow throwing callbacks
+  propagate callback exceptions unchanged. The `NoThrow` phase executors
+  and the `warn` method required by `WarningSink` need `noexcept` callbacks.
 - `std::system_error` if thread construction fails while an executor is
   starting up.
 
@@ -54,8 +56,8 @@ What is guaranteed when something throws:
 - A phase executor **joins every in-flight callback before
   propagating**, so no callback is still running when the exception
   reaches you.
-- Queued-operation planning pre-validates, so a policy mismatch means
-  nothing executes rather than a partially applied plan.
+- A write-policy mismatch detected during phase validation prevents
+  that phase from running. Earlier phases may already have completed.
 - Schedule tasks either side of a throwing task keep their triggers
   coherent.
 - A maintenance callback exception consumes the invocation that entered the
@@ -82,16 +84,13 @@ What is **not** guaranteed:
 - There is no library-wide strong exception guarantee. Individual
   operations document their own rollback behaviour; absent that, assume
   the basic guarantee.
-- Assertion failures never throw, so `noexcept` functions stay honest.
-  But note **when** they fire: assertions default to enabled only while
-  `NDEBUG` is absent. Release and benchmark builds define `NDEBUG`, so
-  the macros compile to nothing and the preconditions on unchecked hot
-  accessors go **unverified in production** — a violation is undefined
-  behaviour there, not an abort. Do not design around assertions as a
-  fail-fast safety net in a release build; use the checked entry points
-  (`try_resolve`, `try_field`, plan validation), which validate at
-  runtime in every configuration. Define `TESS_ENABLE_ASSERTS=1`
-  explicitly if you want the checks in an optimised build.
+- Assertion failures abort without throwing. Assertions default to
+  enabled unless `NDEBUG` is defined. Set `TESS_ENABLE_ASSERTS=1` to
+  keep them in an optimised build. With assertions disabled, violating
+  a precondition checked only by `TESS_ASSERT` can cause undefined
+  behaviour. Unchecked sparse access to a non-resident chunk still
+  terminates the process with a diagnostic. Use checked accessors such
+  as `try_field` when validity or residency is uncertain.
 
 Some lifecycle and ownership violations are stronger than unchecked hot-path
 preconditions: continuing would publish a plausible but false result, orphan
@@ -104,14 +103,11 @@ nonempty flow-accounted queue or event stream. Checked alternatives remain the
 right choice where uncertainty is expected, such as
 `PathRequestRuntime::try_result`.
 
-**Build-wide macros must be build-wide.** `TESS_ENABLE_ASSERTS` changes the
-bodies of inline functions — 14 in `storage/world.h` alone — and
-`TESS_ENABLE_DIAGNOSTICS` changes public *types*: `PathCounters`,
-`TraceBuffer`, `WarningSink` and six more exist only when it is defined.
-Defining either for some translation units and not others violates the
-one-definition rule. No compiler diagnoses it; the linker keeps one
-arbitrary definition, so the checks or the members silently vanish from the
-other half of your program. Set them for a whole binary or not at all.
+**Use one configuration across all translation units.** `TESS_ENABLE_ASSERTS`
+changes inline function bodies. Defining `TESS_ENABLE_DIAGNOSTICS`, even
+as `0`, enables instrumentation and exposes declarations including
+`PathCounters`, `TraceBuffer` and the `WarningSink` concept. Mixing modes
+violates the one-definition rule and can silently change program behaviour.
 
 On MSVC each is stamped with `#pragma detect_mismatch`, which turns the
 mismatch into a link error. GCC and Clang have no equivalent mechanism, so
@@ -150,8 +146,8 @@ such tokens repeat this restriction on their type documentation.
 
 For **deterministic, operation-local kernels** — callbacks whose
 observable behaviour depends only on the chunk and inputs they are
-handed — identical inputs produce identical results whether operations
-run serially or on a worker pool, and regardless of worker count.
+handed — identical inputs produce identical results on successful
+execution, whether serially or on a pool of any size.
 
 That condition is load-bearing, not boilerplate. The callback object is
 shared across workers, so a kernel that is merely thread-*safe* can
@@ -163,15 +159,17 @@ provide together.
 
 The mechanism, not just the claim:
 
-- Planning groups operations into phases whose mutable chunk sets are
-  **disjoint**, so no two concurrent callbacks touch the same chunk.
+- Operations in a phase cannot share a chunk if either has a mutating
+  write policy. Read-only operations may share chunks if their declared
+  field accesses do not conflict.
 - Result reduction runs in **plan order** after the executor returns,
   never in completion order, and the first non-executed status wins
   regardless of which worker finished first.
 - Dirty records land in per-operation partitions and are merged by the
   caller afterwards.
-- Pre-validation makes runtime aborts unreachable, so serial and pooled
-  runs cannot diverge on a partially applied plan.
+- Each phase is validated before its callbacks run. If a callback throws,
+  completed writes remain in place. How much work finishes before
+  cancellation can depend on scheduling.
 
 What is actually proven: the colony scenario asserts serial-versus-pool
 equality and worker-count invariance (2 and 4 workers) over final agent
@@ -188,7 +186,11 @@ Scope limits:
   not claimed**. Counter goldens run in shadow mode and report drift;
   they do not gate.
 - No floating-point reduction-order guarantee is made.
-- Route-cache results depend on the configured staleness policy and on
+- Pin the tess version across peers when replaying routes or comparing
+  search counters. Regenerate affected replay expectations when upgrading.
+  See [seeded weighted routes in 1.2.1](upgrade-1.2.md#changes-in-121).
+- Keep a route cache per world and report edits so content versions
+  advance. Route-cache results depend on the configured staleness policy and on
   what the cache has seen. Under the default
   (`UnitRouteStaleness::WholeWorldExact`) a cached unit route is
   cost-identical to recomputation and legal on the current world. An
@@ -219,8 +221,8 @@ Ownership and lifetime:
 - `WorkerPoolPhaseExecutor` starts its threads in the constructor and
   joins them in the destructor. It is neither copyable nor movable, so
   hold it by reference and let it outlive every dispatch that uses it.
-- `ScopedThreadPhaseExecutor` spawns and joins per phase, and allocates
-  on every call. It is the simple option, not the allocation-free one.
+- `ScopedThreadPhaseExecutor` creates threads and temporary storage for
+  each nonempty dispatch. Empty dispatches return immediately.
 
 Constraints you must honour, specific to
 `WorkerPoolPhaseExecutor` (`SerialPhaseExecutor` is stateless and
@@ -276,9 +278,9 @@ The conditions are the contract:
   and the reservations are more than one number: operations for the
   pool, capacity for delta frames, maximum population for ECS batches,
   and — for field products — goal, node, dependency, and scratch
-  capacity, not merely chunk count. Under-reserving any one of them
-  reintroduces allocation.
-- A phase larger than the reserved size reallocates on that dispatch.
+  capacity, not merely chunk count. Under-reserving can cause allocation.
+- The worker pool grows its result storage when a dispatch exceeds the
+  prepared size. Reserve for the largest expected phase before the loop.
 - Caches differ, and the difference matters. A cache backed by a
   reusable reserved arena stops allocating once warm; the field-product
   cache allocates a fresh heap-owned product for **every new-key
@@ -338,10 +340,15 @@ and do not compile against a `SparseResidentWorld`:
   `AutoExecTask` (`sim/auto_exec.h`), which plans and executes through it
 - the unit and weighted distance-field product family
   (`path/field_product_cache.h`)
-- the weighted route-product and portal-route product families
-  (`build_weighted_route_product` and `build_weighted_portal_route_product`
-  in `path/path.h`, `path/portal_route.h`, `path/portal_segment_cache.h`)
+- the weighted route-product builders `build_weighted_route_product`,
+  `build_weighted_portal_route_product`,
+  `build_weighted_chunk_portal_route_product` and
+  `build_weighted_chunk_portal_route_product_cached`
 - the PIBT tier (`sim/pibt_movement.h`)
+
+The standalone `WeightedPortalSegmentCache` also works on sparse worlds.
+Evicting a dependency invalidates the entry even if the chunk is later
+made resident again.
 
 The [residency guide](guide/residency.md#dense-only-subsystems) lists the
 entry points and the path-runtime options that take effect only on dense
@@ -395,9 +402,11 @@ Consequences worth knowing before you depend on a platform:
   scheduled or manually dispatched run. Dispatch before merging changes that
   specifically affect macOS support.
 - Benchmarks and coverage run on Ubuntu only.
-- Every platform job is skipped for documentation-only changes, and
-  pull-request thread sanitizer coverage is path-filtered rather than
-  universal.
+- Changes confined to `docs/**`, Markdown and `mkdocs.yml` normally skip
+  platform jobs. The root `README.md`, `docs/index.md` and
+  `docs/for-agents.md` select compiled CI to check example output.
+  Main pushes selected for compiled CI run ThreadSanitizer. Pull requests
+  also have to match the concurrency filter.
 
 The tested compiler floors are GCC 12, Clang 16, AppleClang from Xcode 16.0,
 and MSVC 19.44. CMake 3.25.3 is the separately tested floor for CMake-based

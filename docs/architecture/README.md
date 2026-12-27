@@ -59,17 +59,18 @@ flowchart TB
   Path --> Sim
 ```
 
-Optional integration headers sit on explicit boundaries and are never pulled
-into the dependency-free umbrella by accident.
+The dependency-free umbrella includes the generic ECS adapter, GPU descriptors
+and backend interface, and diagnostics. EnTT, Flecs, Dear ImGui and WebGPU
+integrations require explicit headers and the corresponding dependencies.
 
 ```mermaid
 flowchart TB
   accTitle: Optional integration boundaries
-  accDescr: Consumers opt into ECS adapters, the GPU interface, diagnostics, and ImGui panels without changing the dependency-free core.
+  accDescr: The umbrella exposes generic interfaces. Consumers include integration headers and supply external dependencies separately.
 
-  Sim["Simulation"] --> ECS["Custom ECS, EnTT, or Flecs adapter"]
-  Storage["Storage"] --> GPU["Consumer-provided GPU backend"]
-  Diagnostics["Compile-gated diagnostics"] --> Panels["Consumer-provided ImGui panels"]
+  ECS["Generic ECS adapter"] --> Adapters["EnTT or Flecs"]
+  GPU["GPU interface"] --> Backend["WebGPU"]
+  Diagnostics["Diagnostics"] --> Panels["Dear ImGui panels"]
 ```
 
 ## Change Propagation
@@ -79,15 +80,19 @@ accurately. Different metadata guards different derived products.
 
 ### Dirty-Driven Work
 
+World dirty metadata drives domain queries and presentation collection. Wake
+`OnDirty` subscribers through `Schedule::notify_dirty` or a task result. The
+simulation scheduler separately matches operation masks against its configured
+pathing mask.
+
 ```mermaid
 flowchart TB
   accTitle: Dirty-driven downstream work
-  accDescr: Accurate dirty masks and bounds trigger scheduled maintenance, path-agent replanning, and versioned render delta publication.
+  accDescr: Notifications wake schedule subscribers. Operation masks can request replanning. World metadata drives presentation collection.
 
-  Mutation["Committed mutation"] --> Dirty["Dirty masks and bounds"]
-  Dirty --> Triggers["OnDirty tasks and configured pathing match"]
-  Triggers --> Work["Rebuild derived state and replan agents"]
-  Dirty --> Collector["DeltaCollector invalidations"]
+  Signal["notify_dirty or task result"] --> Work["OnDirty tasks"]
+  Operation["Matching operation mask"] --> Replan["Request path replanning"]
+  Mutation["World dirty masks and bounds"] --> Collector["DeltaCollector invalidations"]
   Collector --> Frame["Publish DeltaFrame"]
 ```
 
@@ -106,12 +111,16 @@ flowchart TB
 
 ### Path-Cache Validity
 
+Refresh or validate each retained cache according to its [pathfinding
+contract](path.md). Direct unit route cache users must refresh before the
+first lookup and after edits.
+
 ```mermaid
 flowchart TB
   accTitle: Path cache validity inputs
-  accDescr: Content versions and sparse residency generations invalidate cached routes and products before stale results can be returned.
+  accDescr: Refresh and validation compare versions and sparse residency information with saved dependencies.
 
-  ContentChange["mark_dirty or<br/>mark_content_changed"]
+  ContentChange["Nonempty dirty mark or<br/>mark_content_changed"]
   ContentChange --> Version["Chunk content version"]
   Residency["Sparse residency generation"] --> Fingerprint
   Version --> Fingerprint["Cache fingerprint or product dependencies"]

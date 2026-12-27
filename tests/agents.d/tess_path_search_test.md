@@ -17,8 +17,10 @@
   branches), `PathRequestRuntime` unit and weighted processing, and agent
   ticks arriving immediately when the goal equals the position.
 - Seeded weighted routes use the same 8×8 world without the maze. The open
-  square and single blocker exercise the direct and parallel-detour shortcuts
-  separately. The two-gap barrier in `tess_path_test` defeats both shortcuts.
+  square exercises seeded direct routes. Nonzero seeds disable the parallel
+  detour shortcut, so heap A* chooses between equally short detours around
+  the single blocker. Keep the two-gap barrier in `tess_path_test` as a
+  separate heap search case.
   Keep xz, yz and three-axis queries in a 3D world. A forced xy search can
   lose diversity or report the right cost while ending on the wrong layer.
   The vertical-first turn checks reached nodes because a heap fallback can

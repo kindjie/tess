@@ -10,10 +10,10 @@ description: >-
 This tutorial climbs the `tess` concept ladder in the order the pieces
 compose: shapes, schemas, worlds, writes, pathfinding, topology, the
 schedule loop, and the render bridge. Each stage links the maintained
-architecture note and a runnable example. Every example is a
-self-checking binary. The dependency-free `examples` preset builds all of
-them except the EnTT and Flecs adapter examples, which need their ECS gates
-(the `dev` preset turns them on); the
+architecture note and a runnable example. The `examples` preset builds
+dependency-free native programs, including checks for shared browser
+models. EnTT and Flecs examples need their integration options. Browser
+artifacts use a separate build script. The
 [home page](index.md#build-and-run-it) has a complete first program and
 the commands that build and run it, and [Examples](examples.md) lists the
 rest.
@@ -35,18 +35,18 @@ owning an engine loop.
 ```mermaid
 flowchart TB
   accTitle: End-to-end simulation data flow
-  accDescr: Queued edits update the world and dirty metadata, which drives topology, paths, movement, and versioned render deltas.
+  accDescr: Queued edits record dirty metadata. Tasks notify the schedule, update topology and request replanning. The renderer consumes versioned invalidations.
 
   Caller["Game systems"] --> Queue["OperationBatch"]
   Queue --> Exec["Plan and execute"]
   Exec --> World["World fields"]
   Exec --> Dirty["Dirty masks, bounds, and content versions"]
-  Dirty --> Topology["OnDirty topology task"]
-  Dirty --> Paths["Path-agent replanning"]
-  Topology --> Paths
+  Exec -->|"Notify schedule"| Topology["OnDirty topology task"]
+  Dirty -->|"Collect chunks"| Topology
+  Topology -->|"Request replans"| Paths["Path-agent replanning"]
   Paths --> Move["Validate and commit movement"]
   Move --> World
-  Move --> Dirty
+  Move -->|"Mark edits"| Dirty
   Dirty --> Collector["DeltaCollector"]
   Collector --> Frame["Versioned DeltaFrame"]
   Frame --> Renderer["Consumer-owned presentation state"]
@@ -76,8 +76,8 @@ using Shape = tess::Shape<tess::Extent3{32, 32}, tess::Extent3{8, 8}>;
 <!-- /tess-snippet -->
 
 One model covers 2D (`z` defaults to `1`), vertical cross-sections (`y = 1`),
-and full 3D - degenerate axes cost nothing. Tess stores canonical signed
-`tess::Coord3` coordinates; ordinary top-down APIs also accept a
+and full 3D. An axis of extent one adds no tile layers. Tess still uses
+signed `tess::Coord3` coordinates. Top-down APIs also accept a
 `tess::Coord2` and lift it to the `z = 0` plane.
 
 - Architecture: [`architecture/shape.md`](architecture/shape.md)
@@ -85,9 +85,10 @@ and full 3D - degenerate axes cost nothing. Tess stores canonical signed
 
 ## 2. FieldSchema: what each tile stores
 
-Fields are declared with empty tag types plus a stored value type, and
-collected into a `tess::FieldSchema`. Tags are type-level names: they
-never exist at runtime.
+Each field in a `tess::FieldSchema` has a unique tag type. Its value must
+satisfy `TileFieldValue` — an unqualified object type with nonthrowing
+default construction, trivial copying, trivial copy assignment and trivial
+destruction. Store an ID or handle for more complex state.
 
 <!-- tess-snippet: getting-schema source=examples/documentation.cc -->
 ```cpp
@@ -118,17 +119,18 @@ using WeightedMovement =
 ```
 <!-- /tess-snippet -->
 
-`AlwaysResidentWorld` keeps every chunk allocated - the simplest choice
-and the right default for small or dense worlds. `SparseResidentWorld`
-(see `tess/storage/sparse_world.h`) materializes chunks on demand under
-a byte-budgeted residency manager for large or mostly-empty worlds.
-Queued operations (rung 4), PIBT movement, and distance-field and route
-products compile only against `AlwaysResidentWorld`; the
-[residency guide](guide/residency.md#dense-only-subsystems) lists every
-dense-only subsystem. Construct the world inside the application lifecycle so
-allocation failures can be reported at its error boundary. Zero-initialized
-fields mean a fresh world is fully impassable for the identity movement class
-below: mark tiles passable before pathing.
+`AlwaysResidentWorld` keeps every chunk allocated - the simplest choice and the
+right default for small or dense worlds. `SparseResidentWorld` (see
+`tess/storage/sparse_world.h`) materializes chunks on demand within a fixed
+memory budget for large or mostly empty worlds. Queued operations (rung 4),
+PIBT movement, and distance-field and route products compile only against
+`AlwaysResidentWorld`; the [residency
+guide](guide/residency.md#dense-only-subsystems) lists every dense-only
+subsystem. Construct the world inside the application lifecycle so allocation
+failures can be reported at its error boundary. The `WeightedMovement` alias
+above uses `PositiveCostFieldMovement`. Fields start zeroed, so a fresh world
+is fully impassable. Before pathing, set a truthy passability flag and a
+positive cost on each traversable tile.
 
 - Architecture: [`architecture/storage.md`](architecture/storage.md)
 - Example: `examples/sparse_stream.cc` (budget-bounded residency and the
@@ -136,7 +138,7 @@ below: mark tiles passable before pathing.
 
 ## 4. Writing tiles: direct access vs queued operations
 
-For setup and single-threaded code, write fields directly:
+For setup, write fields directly:
 
 <!-- tess-snippet: getting-direct-write source=examples/documentation.cc -->
 ```cpp
@@ -146,19 +148,23 @@ world.field<PassableTag>(tess::Coord2{4, 2}) = 1;
 
 For bulk setup in a dense world, `world.fill_field<PassableTag>(1)` assigns
 one value to every tile. Like direct `field()` writes, it does not implicitly
-mark chunks dirty or advance their content versions. Simulation-time edits
-should instead go through queued operations: a
+mark chunks dirty or advance their content versions. For simulation-time
+edits on dense worlds, use queued operations. A
 `tess::OperationBatch` collects declared edits (domain, touched fields, dirty
 mask, write policy), `tess::plan_operations` validates them into a
 conflict-checked plan, and `tess::execute_plan` runs the writes through
-chunk views. The declared write policy (for example
-`WritePolicy::UniquePerChunk`) is what later licenses parallel
-execution, and the dirty mask is what drives incremental topology
-updates and render deltas downstream.
+chunk views. The write policy (for example `WritePolicy::UniquePerChunk`)
+determines which writes can run in parallel. Execution records the declared
+dirty bits. To wake scheduled consumers, use `AutoExecTask`, return the
+bits from your task or call `Schedule::notify_dirty` between runs.
+Update affected topology before using the graph. Call `mark_pathing_dirty`
+if an edit can invalidate retained path-agent routes. See the
+[writes guide](guide/writes.md) for direct writes and sparse worlds.
 
-Queued operations also report back: result channels
-(`tess/ops/result_channel.h`) give each system deterministic, typed
-per-operation completion records, drained once per frame.
+After each batch, drain completed results once on the owning thread in
+enqueue order. Clear the result channel (`tess/ops/result_channel.h`)
+alongside the operation batch before reusing handles. `AutoExecTask`
+manages its own channel.
 
 - Architecture:
   [`architecture/queued-operations.md`](architecture/queued-operations.md)
@@ -195,14 +201,12 @@ using Walker = tess::movement::MovementClass<
 ```
 <!-- /tess-snippet -->
 
-`tess::weighted_astar_path` consumes cost fields. When many agents path
-at once, pick by workload shape: agents sharing a goal set on unit-cost
-terrain reuse one distance-field product (see
-`tess/path/field_product_cache.h`), weighted per-tick batches amortize
-repeated goals through `tess::weighted_path_batch` (all-distinct goals
-fall back to per-request A*), and repeated identical routes on an unchanged
-map are served by the route cache via `tess::cached_astar_path`. The
-[pathfinding note](architecture/path.md) maps each workload shape to its
+`tess::weighted_astar_path` reads cost fields. On dense worlds, agents sharing
+goals can reuse a distance-field product. For a single goal on a sparse world,
+use a scratch-backed field. `tess::weighted_path_batch` can share work across
+repeated goals; a goal that appears once runs ordinary weighted A*. For
+repeated unit-cost queries on an unchanged map, use `tess::cached_astar_path`.
+The [pathfinding note](architecture/path.md) maps each workload shape to its
 API.
 
 - Architecture: [`architecture/path.md`](architecture/path.md)
@@ -226,18 +230,19 @@ const auto verdict = tess::precheck_path<Walker>(
 ```
 <!-- /tess-snippet -->
 
-The class (or tag) given to `precheck_path` must match the one the graph
-was built for; a mismatch reports `GraphStale` and falls back to A*.
+The graph must match the world state, movement rules and transition
+provider's identity and revision. A mismatch can return `GraphStale`.
+Only `PrecheckStatus::Unreachable` proves failure. For every other verdict,
+run the path query yourself.
 
-Only `PrecheckStatus::Unreachable` proves failure; every other verdict
-means "inconclusive, run A*", so the precheck can never turn a solvable
-query into a wrong failure. After edits, `tess::update_region_graph`
-refreshes only the dirty chunks. Transition providers such as
+`tess::update_region_graph` can rebuild local topology for the supplied
+dirty chunks and refresh shared graph structures. Incompatible graph state
+or changed sparse residency can force a full rebuild. Providers such as
 `tess::StairTransitions` extend a class's connectivity across z-levels.
 
 - Architecture: [`architecture/topology.md`](architecture/topology.md)
-- Example: `examples/stairs_3d.cc` (two z-levels joined by a stair, with
-  the precheck agreeing before and after demolition)
+- Example: `examples/stairs_3d.cc` (graph reachability with and without
+  stairs, a precheck before demolition and a graph update afterwards)
 
 ## 7. The Schedule: composing a frame
 
@@ -250,9 +255,9 @@ The scheduling and render layers use the broader simulation facade:
 <!-- /tess-snippet -->
 
 `tess::Schedule` runs tasks in fixed phases (`Input`, `PreUpdate`, ...,
-`Movement`, `Commit`, `Topology`, ...) with per-task cadences: every tick,
-every N ticks, or
-`Cadence::on_dirty(mask)` to run exactly when matching edits landed.
+`Movement`, `Commit`, `Topology`, ...). Tasks can run every tick or every
+N ticks. `Cadence::on_dirty(mask)` runs when matching notifications are
+pending or a run is explicitly requested.
 `tess::AutoExecTask` wraps the queued-operation pipeline (plan, execute,
 ack results) as a schedule task, and `tess::run_schedule_frame` drives
 the whole thing under a fixed-step clock:
@@ -293,9 +298,9 @@ licenses parallel execution, with no changes to operation code.
 
 ## 8. The render bridge: versioned DeltaFrames
 
-Render consumers never walk the world. A `tess::DeltaCollector` gathers
-dirty-driven tile deltas and publishes immutable, versioned
-`DeltaFrame`s that a consumer applies to its own shadow state:
+A `tess::DeltaCollector` publishes versioned `DeltaFrame` records. They
+identify tiles or regions to refresh. Read the values from the world
+or supply them through your own channel.
 
 <!-- tess-snippet: getting-render-deltas source=examples/documentation.cc -->
 ```cpp
@@ -304,7 +309,11 @@ const auto frame = deltas.publish();
 ```
 <!-- /tess-snippet -->
 
-Frame versions let a consumer detect gaps and request resynchronization.
+Start with a baseline. Reserve one chunk record per dense chunk or
+resident sparse chunk. Check `delta_frame_applicable` before applying
+each frame. After a gap or truncation, request a new baseline and
+resnapshot entities. Handle sparse residency changes explicitly. See
+the [presentation guide](guide/presentation.md).
 
 The frame borrows collector storage: its spans are valid until the next
 `publish()` or `reserve()`, or until the collector is moved or destroyed,

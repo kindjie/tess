@@ -64,6 +64,10 @@ API_NOINDEX_PATTERNS = (
 # added without an entry fails the build here rather than shipping with
 # the generic site description.
 DEMO_DESCRIPTIONS = {
+  "corridor": (
+    "Corridor right of way in tess. Step through a head-on encounter "
+    "with joint movement or PIBT, swap policies and a passing pocket."
+  ),
   "flow-steering": (
     "Interactive tess flow field steering tutorial using public distance "
     "labels without retaining per-tile directions."

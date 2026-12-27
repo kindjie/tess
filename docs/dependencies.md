@@ -370,8 +370,8 @@ runbook and the cleanup mechanisms.
 - Configure Pages action version: `actions/configure-pages@v6.0.0` (pinned to
   `45bfe0192ca1faeb007ade9deae92b16b8254a0d`)
 - Upload Pages artifact action version:
-  `actions/upload-pages-artifact@v5.0.0` (pinned to
-  `fc324d3547104276b827a68afc52ff2a11cc49c9`)
+  `actions/upload-pages-artifact@v5.0.1` (pinned to
+  `184611a949513b20f61dfa428290541c8711cfdf`)
 - Deploy Pages action version: `actions/deploy-pages@v5.0.1` (pinned to
   `368f82528645a54fb793d4d04e342629a3f51346`)
 - Pages custom-domain documentation:
@@ -397,9 +397,12 @@ checkout disables persisted Git credentials because these
 jobs only need repository read access.
 
 The required CI workflow always runs its change classifier, hook backstop, and
-aggregate gate. When a complete NUL-delimited Git diff contains only
-`docs/**`, Markdown files, or `mkdocs.yml`, the platform builds, compiled
-analysis, and performance gates are conditionally skipped. The classifier
+aggregate gate. A complete NUL-delimited Git diff confined to `docs/**`,
+Markdown files and `mkdocs.yml` normally skips compiled CI. The root
+`README.md`, `docs/index.md` and `docs/for-agents.md` embed output checked
+against a compiled example, so they select code CI. Main pushes selected
+for code CI run TSan regardless of which paths changed. Pull requests
+also have to match the concurrency filter. The classifier
 fails closed on empty changes, invalid revisions, and Git errors. This uses
 job conditions rather than workflow path filters: GitHub documents that a
 skipped required workflow can remain pending, while a conditionally skipped
@@ -574,9 +577,10 @@ The pinned SDK already supplies Clang 19, so the wrapper performs no live
 
 ## Deferred Executor Candidates
 
-No block-executor dependency is added yet. `work_contract`, Taskflow, oneTBB,
-and enkiTS remain candidates for later executor backends after Tess has an
-internal executor abstraction and benchmark comparisons.
+Tess provides the `PhaseExecutor` concept and serial, scoped-thread and
+worker-pool implementations. `work_contract`, Taskflow, oneTBB and enkiTS
+remain candidates for adapters if comparisons against these implementations
+justify another dependency.
 
 Public documentation inspected for the deferred Building C++ candidates:
 

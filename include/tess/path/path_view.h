@@ -12,11 +12,12 @@ namespace tess {
  * Non-owning, read-only view over a path's coordinates.
  *
  * Copying a `PathView` never copies path data. The view has the lifetime of
- * its backing storage: a view returned from scratch search state is invalidated
- * by the next query that reuses that state, and a runtime result view is
- * invalidated by the next process or clear operation. The caller must keep a
- * directly supplied span or vector alive. Concurrent reads are safe only while
- * no owner mutates or reuses the backing storage.
+ * its backing storage. A scratch view expires on the next query using that
+ * scratch. A runtime view expires on the next processing call, on
+ * `clear_requests()`, or when a reservation reallocates its storage. Fetch
+ * the published result again after growth. For a directly supplied span or
+ * vector, keep the backing storage alive and stable. Concurrent reads require
+ * that no owner mutates or reuses the storage.
  */
 class PathView {
  public:

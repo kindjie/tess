@@ -31,16 +31,15 @@ class TowerModel {
   TowerModel(TowerModel&&) = delete;
   auto operator=(TowerModel&&) = delete;
 
-  /// Opens or closes one stairwell. A closed stairwell stays walkable
-  /// and becomes expensive, so routes divert to another while anyone
-  /// already on the stairs can still walk out. Returns false only for
-  /// an out-of-range index.
+  /// Closing raises entry cost from 1 to 32 without changing passability.
+  /// A change requests full replanning. Returns false for an invalid index.
   [[nodiscard]] auto set_stairwell(int index, bool open) -> bool;
   [[nodiscard]] auto stairwell_count() const noexcept -> int;
   [[nodiscard]] auto stairwell_open(int index) const noexcept -> bool;
-  /// Stairwell footprint, for drawing and for hit-testing a tap.
+  /// Horizontal footprint origin for drawing. Buttons toggle stairwells.
   [[nodiscard]] auto stairwell_x(int index) const noexcept -> int;
   [[nodiscard]] auto stairwell_y(int index) const noexcept -> int;
+  /// Returns zero for every stairwell.
   [[nodiscard]] auto stairwell_floor(int index) const noexcept -> int;
 
   [[nodiscard]] auto tick(double dt_seconds) -> double;
@@ -56,7 +55,7 @@ class TowerModel {
   [[nodiscard]] auto planning_pending() const noexcept -> int;
   [[nodiscard]] auto advanced_last_tick() const noexcept -> int;
   [[nodiscard]] auto stalled_ticks() const noexcept -> int;
-  /// Agents whose route currently crosses a floor boundary.
+  /// Agents currently in a stairwell's horizontal footprint.
   [[nodiscard]] auto climbing() const noexcept -> int;
 
   /// Position and goal of the i-th agent, for diagnostics. Returns

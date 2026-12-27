@@ -1,7 +1,7 @@
 ---
 description: >-
-  Moving an application from tess 1.1.0 to 1.2.0: runtime corrections, new
-  route-cache and occupancy APIs, and package discovery between releases.
+  Moving an application to tess 1.2, including seeded route changes,
+  runtime corrections, new APIs and package discovery.
 ---
 
 # Upgrade to tess 1.2
@@ -11,6 +11,20 @@ API. The [compatibility snapshot](architecture/compatibility.md) retains
 the 1.1.0 header classes, aggregate membership, and documented public
 names. Its inventory adds `restore_occupancy_from_index`, and the stable
 API adds one enumerator.
+
+## Changes in 1.2.1
+
+The 2026-12-22 correction lets a nonzero `PathTieBreak::seed` vary direct
+weighted routes on open unit-cost floors. A blocker can send the search
+to seeded A* instead of the parallel detour shortcut. Paths and counters
+can change, including for queued weighted replans with a nonzero
+`PathAgentReplanOptions::equal_cost_tie_seed`. Optimal cost, passability
+and zero-seed behaviour are unchanged. A blocked line can now need a full
+search, about 13 times the previous instructions on a 256-tile line with
+one blocker.
+
+Pin the tess version across peers when replaying routes or comparing
+counters. Regenerate affected replay expectations on upgrade.
 
 ## Runtime corrections
 

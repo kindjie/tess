@@ -223,9 +223,10 @@ compile definitions.
 
 ## Who is tess for?
 
-- **Game and colony-sim developers** — construction edits invalidate
-  routes mid-tick, many agents replan around the change, and queued edits
-  resolve identically on any worker count. Start with the
+- **Game and colony-sim developers** — construction can invalidate routes.
+  Schedule topology updates and request replanning before movement.
+  Queued edits give identical results across worker counts with deterministic,
+  operation-local kernels. Start with the
   [tutorial](getting-started.md) and `examples/colony_2d.cc`.
 - **Engine integrators** — a substrate that owns execution, not your
   loop: versioned [DeltaFrames](architecture/simulation.md) feed your
@@ -248,8 +249,8 @@ Use tess when:
   presentation;
 - many agents replan around edits, and you want reusable path work (route
   caches, batches, distance fields) and versioned change sets for a renderer;
-- the world is too large to keep resident and fits a fixed memory budget,
-  within the [limits of sparse residency](guide/residency.md); or
+- the world is too large to keep resident but its hot chunks fit a fixed memory
+  budget, within the [limits of sparse residency](guide/residency.md); or
 - you need queued edits whose results do not depend on worker count, given
   deterministic, operation-local kernels (see the
   [determinism policy](integration-policy.md#determinism-across-thread-counts)).

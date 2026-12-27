@@ -309,10 +309,10 @@ measured op (stale lookup, evicting store) dominates instead of Google
 Benchmark's per-iteration Pause/Resume timer overhead; their gated names
 carry the `/iterations:N/manual_time` suffixes and their gates moved to
 `max_real_time_ns` because cpu_time now includes the untimed cache refill.
-`tools/benchmark_thresholds.py` rejects duplicate benchmark entries, prefers
-repetition aggregates (median by default, `--aggregate` to override), and
-reports missing or malformed input files with clear errors. Before judging
-a benchmark it requires exactly `--repetitions` successful raw readings,
+`tools/benchmark_thresholds.py` recomputes the median from successful raw
+repetitions. Use `--aggregate mean` for the mean. A reported aggregate that
+disagrees beyond the permitted tolerance fails validation. The checker
+rejects duplicate entries and requires exactly `--repetitions` readings,
 which every gate target passes from `TESS_BENCHMARK_GATE_REPETITIONS`: a
 row that reports an error or skip, a zero or non-finite judged time, or
 mixed time units fails the benchmark, informational entries included.
@@ -341,12 +341,9 @@ compare reverse field builds plus path reconstruction against independent A*.
 Route-cache benchmarks compare exact repeated room routes and same-goal suffix
 reuse against independent A*. Runtime path-agent benchmarks cover the new
 simulation-facing wrapper with 100-agent unit suffix reuse, weighted shared
-goals, weighted mixed goals, and a world-edit invalidation cadence. Most
-current path benchmarks are included in threshold JSON at the 1 ms
-investigation ceiling; investigated batch profiles may carry explicit larger
-thresholds when the workload contains many path requests or the mitigation
-requires future path data structures, route caching, hierarchy, or broader
-batching support.
+goals, weighted mixed goals, and a world-edit invalidation cadence.
+Investigate single-query path CPU times above 1 ms. The enforced limits
+are workload-specific.
 
 Run the current scaffolds with:
 
@@ -371,20 +368,18 @@ cmake --build --preset bench --target tess_bench_fields_thresholds
 cmake --build --preset bench --target tess_bench_diagnostics_thresholds
 ```
 
-Benchmark CPU time over 1 ms is an investigation trigger for the current MVP
-suite. Threshold JSON entries use `max_cpu_time_ns: 1000000` to enforce that
-upper bound while leaving real-time limits unset until same-runner variance is
-better understood. CI also collects non-gating repeated benchmark samples with:
+Most timing gates in `bench/thresholds/` use CPU time. Parallel and
+selected manual-time benchmarks use real time. Entries marked
+`gating: false` remain informational. CI also collects repeated samples
+without enforcing timing limits:
 
 ```sh
 cmake --build --preset bench --target tess_bench_ci_baselines
 ```
 
-Use the pinned `ubuntu-24.04` CI runner artifacts as the primary calibration
-source for limits that will gate CI. After several same-runner baseline runs,
-tighten stable benchmark thresholds below the 1 ms investigation ceiling where
-useful. Prefer `max_cpu_time_ns` for single-thread microbenchmarks. Leave
-real-time limits at `null` until their variance is understood.
+Review the manifest and [calibration history](benchmark-calibration.md)
+before changing a limit. Use repeated baseline runs from the pinned
+`ubuntu-24.04` runner and check variance for the metric being gated.
 
 After downloading CI baseline artifacts, summarize candidate CPU-time limits
 with:
@@ -407,14 +402,19 @@ variables, and configuration never downloads data. The manifest is currently
 empty and its cache-verifier readiness gate is false pending rights clearance,
 so strict mode is expected to fail until that follow-up lands.
 
-Generate the README-visible trend snapshot and detailed local HTML report with:
+Generate the trend snapshot and detailed local HTML report with:
 
 ```sh
 tools/benchmark_trends.py path/to/benchmark-baselines-* \
   --out build/bench/benchmark-trends.html \
   --snapshot-svg docs/assets/benchmark-trends.svg \
-  --summary-md docs/performance.md
+  --summary-md build/bench/benchmark-trends.md
 ```
+
+Copy only the generated table into the
+[Trend snapshot](../performance.md#trend-snapshot) section. Update its
+source run, commit and collection time. The generator overwrites the
+entire Markdown destination.
 
 Refresh the tracked SVG intentionally when thresholds change, benchmark
 workloads change, or a milestone/release lands. The SVG label must include the

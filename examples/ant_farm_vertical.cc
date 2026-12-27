@@ -1,8 +1,7 @@
 // A degenerate-axis vertical world: the classic glass-walled ant farm as
-// an x-z cross-section (y extent 1). One shared distance-field product is
-// flooded from every food chamber at once, each ant reads its nearest
-// chamber from it with a single gradient descent, and the byte-budgeted
-// FieldProductCache turns the second wave of ants into pure cache hits.
+// an x-z cross-section (y extent 1). Build one distance-field product
+// from all food chambers and store it in a default FieldProductCache.
+// Each ant retrieves the product and descends to a nearest chamber.
 #include <tess/core/config.h>
 #include <tess/tess.h>
 

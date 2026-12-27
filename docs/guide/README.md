@@ -23,11 +23,11 @@ flowchart TB
 within memory budget?"}
   Mem -->|"Yes - small or dense"| Dense["AlwaysResidentWorld"]
   Mem -->|"No - huge or mostly empty"| Sparse["SparseResidentWorld
-+ byte budget"]
++ resident page budget"]
   Dense --> Edit{"Edits during simulation?"}
   Sparse -->|"Any edits"| SparseDirect["ensure_resident, direct write,
-mark_dirty; report bits in the
-task result or notify_dirty
+mark_dirty or mark_topology_dirty,
+report bits in the task result or notify_dirty
 (queued ops are dense-only)"]
   Edit -->|"Setup only"| Direct["Direct field writes"]
   Edit -->|"Sim-time"| Queued["OperationBatch -> plan -> execute"]
@@ -40,6 +40,7 @@ weighted_astar_path"]
   Load -->|"Many agents,
 shared goals (dense only)"| FieldP["distance field +
 FieldProductCache"]
+  Load -->|"One shared goal (sparse)"| Scratch["Scratch distance field"]
   Load -->|"Weighted batches,
 repeated goals"| Batch["weighted_path_batch"]
   Load -->|"Repeated routes,
@@ -47,6 +48,7 @@ unchanged map"| Route["cached_astar_path"]
   AStar --> Pre{"Unreachable goals common?"}
   Weighted --> Pre
   FieldP --> Pre
+  Scratch --> Pre
   Batch --> Pre
   Route --> Pre
   Pre -->|"Yes, dense"| Graph["RegionGraph + precheck,

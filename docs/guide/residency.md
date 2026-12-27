@@ -1,7 +1,7 @@
 ---
 description: >-
   Choosing tess world storage: always-resident versus sparse residency
-  under a fixed memory budget, and what each supports.
+  under a resident page budget, and what each supports.
 ---
 
 # Residency
@@ -37,7 +37,8 @@ world fails to compile at the call rather than at run time:
   (`tess/sim/pibt_movement.h`). Use another movement tier.
 - **Distance-field products:** `build_distance_field_product`,
   `build_weighted_distance_field_product`, `distance_field_product_path`,
-  `weighted_distance_field_product_path`, and `nearest_target`
+  `weighted_distance_field_product_path`, `nearest_target` and
+  `weighted_nearest_target`
   (`tess/path/field_product_cache.h`). Fields built into scratch with
   `build_distance_field` and `build_weighted_distance_field` do support
   sparse worlds.
@@ -74,15 +75,13 @@ parking, or teleporting an agent whose chunk was evicted succeeds (see the
 
 ## Thresholds
 
-The Tess-owned inline page-storage cost is a compile-time constant — print or
-`static_assert` `World::storage_byte_size` before deciding. It excludes any
-dynamic storage or referenced objects managed by field values. For the sparse
-branch, the `ResidencyConfig` byte budget is a page-storage budget: it is
+For a dense world, inspect `World::storage_byte_size` for the compile-time
+page storage cost. For a sparse world, the `ResidencyConfig` byte budget is
 converted to a capacity in whole pages of `page_byte_size`, with a minimum of
 one page even when the budget is smaller than a page and a maximum of the
-world's chunk count. Residency bookkeeping and storage managed by field
-values are outside it. Size the budget from the number of *simultaneously
-hot* chunks, not the world size, or the LRU will thrash.
+world's chunk count. Budget separately for bookkeeping, scratch, caches
+and application-owned data. Size the page budget for simultaneously hot
+chunks to avoid repeated eviction.
 
 ## What it looks like
 
@@ -128,6 +127,8 @@ const auto found = tess::astar_path<StreamWorld, PassableTag>(
 
 ## Learn and specify
 
+- Run [`sparse_save_restore.cc`](../examples.md#focused-c-recipes) to see
+  which chunks survive a save and which need the application backing store.
 - Teach: [getting-started §3](../getting-started.md), rung 3.
 - Specify: [storage note](../architecture/storage.md) (residency and
   eviction), [pathfinding note](../architecture/path.md) (sparse

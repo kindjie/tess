@@ -50,11 +50,16 @@ Representative single-threaded medians from the benchmark suite:
 | Quality | CV 0.69-0.76%; work counters identical across repetitions |
 | Measured | 2026-08-27, developer workstation under light load |
 
-These are one machine's numbers, not portable ceilings. The run is recorded
-only in the description of the commit that published these figures; its raw
-samples are not retained in the repository. The CI gates use per-benchmark
-thresholds calibrated on their own runners, and the handheld baseline below is
-a separate campaign.
+Commit `5106ba8a` records the unit search, agent tick and batch medians
+at `6b0f3c22cb66`. It gives no median for the weighted search. The raw
+samples are unavailable here. CI uses separate per-benchmark thresholds.
+
+These workloads use default routing. A separate [seeded weighted search
+experiment][seeded-routes] compared the original shortcuts with seeded
+route selection on one host. Median retired instructions per query rose
+from 24,214 to 50,059 on an open 256×256 unit-cost floor. On a 256-tile
+line with one blocker, letting seeded A* choose the detour raised the
+count from 24,813 to 326,466. Measure latency separately on your maps.
 
 Memory, not time, but enforced the same way: `examples/sparse_stream.cc`
 self-checks a 1,024-chunk world held to a 16-page residency budget — 64x
@@ -63,18 +68,17 @@ of page data; residency metadata is budgeted separately).
 
 ## When the worker pool is worth it
 
-The parallel phase executor is not free: dispatching a phase costs about
-the same as a chunk of trivial work. Whether the pool beats the serial
-executor is decided almost entirely by **how much work each chunk does**,
-not by how many chunks there are.
+At a fixed world size of 4,096 chunks, work per chunk strongly affected
+whether the pool beat serial execution. With fewer chunks, dispatch
+overhead and the number of chunks available to each worker also matter.
 
 ![Serial versus pool speedup against work per chunk](assets/thread-scaling-crossover.svg)
 
 **At four workers**, on the machine below:
 
-- **Above roughly 45 ns of work per chunk the pool wins**, and keeps
-  winning as the work grows — 1.2x at 45 ns, 1.9x at 97 ns, and 4.0x for
-  a compute-bound chunk.
+- **The pool won at every measured point from 44.8 ns per chunk up**,
+  with speedups of 1.2x at 45 ns, 1.9x at 97 ns and 4.0x for a
+  compute-bound chunk.
 - **At roughly 12 ns per chunk it loses badly**: a one-tile-per-chunk
   phase runs about 3x *slower* through the pool than serially.
 - **The crossover is bracketed, not pinned.** The nearest measured points
@@ -82,13 +86,9 @@ not by how many chunks there are.
   between them was measured, and nothing below 11.5 ns was measured at
   all.
 
-A practical starting point: if a chunk does more than about 50 ns of
-work, use the pool. You can read your own figure off a serial run —
-total phase time divided by chunk count — then measure.
-
-Design against the upper figure. The lower one is a single measured
-point rather than a boundary, and where the crossover sits at other
-worker counts was not measured in this campaign.
+For similar phases, try four workers above about 50 ns per chunk.
+Divide serial phase time by chunk count, then compare both executors
+on your workload. Other worker counts can have different crossovers.
 
 **Scope.** These are figures from one machine under controlled
 conditions, not portable constants.
@@ -108,11 +108,9 @@ conditions, not portable constants.
 
 The governor and the memory policy matter as much as the CPU: without
 them the same code on the same machine measures differently, which is
-why they are stated rather than assumed. Two-worker results are withheld: they are too noisy in campaign
-conditions to state. Beyond about 24 workers the measurements are too
-noisy to publish at all — see
-the [optimization log][optimization-log] for the full campaign record,
-including what these numbers do not show.
+why they are stated rather than assumed. The two-worker results and
+those above about 24 workers were too noisy to publish. See the
+[August campaign records][august-campaigns] for details.
 
 ## Steam Deck baseline
 
@@ -164,8 +162,8 @@ branch misses, and matching iteration records. Their IPC ranged from 3.06 to
 the paired iteration count; they are attribution evidence, not portable
 per-operation thresholds. Two manual-time cache-maintenance cases reached
 11.7% and 20.3% CV and need repetition before supporting small-difference
-claims. The [optimization log][optimization-log] contains the complete
-campaign record and scaling caveats.
+claims. See the [August campaign records][august-campaigns] for the
+scaling caveats.
 
 ## Trend snapshot
 
@@ -193,6 +191,8 @@ rejected ideas, and deferred performance work are recorded in the
 recorded in the [calibration history][calibration]. The regeneration
 workflow for this page lives in [`CONTRIBUTING.md`][contributing].
 
+[august-campaigns]: https://github.com/kindjie/tess/blob/main/docs/planning/optimization-log-archive-2026-08-09.md
+[seeded-routes]: https://github.com/kindjie/tess/blob/22592f117736e574b02c47d0e3126381c7278da5/docs/planning/optimization-log.d/2026-12-22-seeded-direct-routes.md
 [optimization-log]: https://github.com/kindjie/tess/blob/main/docs/planning/optimization-log.md
 [calibration]: https://github.com/kindjie/tess/blob/main/docs/planning/benchmark-calibration.md
 [contributing]: https://github.com/kindjie/tess/blob/main/CONTRIBUTING.md

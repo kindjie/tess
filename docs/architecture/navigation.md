@@ -14,11 +14,20 @@ qualification and is not promoted to the stable contract.
 ## Representations and physical meaning
 
 `NavigationDomain` is an immutable indexed directed-transition interface.
-`NavigationGraph` owns explicit edges. `NavigationGrid` retains native grid
-storage and movement classes; its default `NavigationRegularEdges` policy
-permits regular transitions, with an optional owned host veto. A
-`NavigationLocation` combines a domain object's non-recycled lifetime identity
-within one linked image with a local node key.
+`NavigationGraph` owns explicit edges. `NavigationGrid` requires a retained
+world, packed tile keys of at most 64 bits, an explicit movement class with
+`noexcept` passability and entry-cost functions, and a positive common-unit
+scale. It supports regular steps only. Use connections for special
+transitions.
+
+The default `NavigationRegularEdges` policy permits regular transitions. An
+optional host veto receives the original forward coordinates in either
+direction. Forward enumeration reuses the selected candidate and checks corner
+clearance only when required. Reverse enumeration recovers the forward ordinal
+and multiplier.
+
+A `NavigationLocation` combines a domain object's non-recycled lifetime
+identity within one linked image with a local node key.
 These identities are not portable save-game IDs or physical support IDs.
 `NavigationLocalEdge` retains original forward endpoints even when enumerated
 in reverse. Local edge identity is `(domain, original from node, id)`;
@@ -55,10 +64,16 @@ structural rejection; physical passage remains host-validated.
 caller-chosen nonnegative integer convention; UINT64_MAX is reserved, leaving
 zero through UINT64_MAX-1 representable. Zero-cost cycles terminate through
 settlement and strict improvement. Parallel edges retain their chosen identity.
-Grid scale and diagonal multipliers must map into the same convention.
-Summed overflow candidates cannot beat finite alternatives. Unresolved overflow
-endpoints consume discovered-label capacity; shared guidance refuses overflow
-only if an endpoint still has no finite alternative when search exhausts.
+For a grid edge, both the entry cost and its product with the regular step
+multiplier must be below `UINT32_MAX`. The cost after common-unit scaling must
+be below `UINT64_MAX`.
+
+An overflowing sum reserves a label only for a previously unseen endpoint.
+That label counts toward discovery capacity until the query ends. A finite
+alternative resolves the overflow. Any unresolved labels cause
+`NavigationOutcome::Overflow` on frontier exhaustion. An explicit
+`NavigationAvailability::Overflow` from a domain or edge ends either query
+direction immediately with `NavigationOutcome::Overflow`.
 
 `NavigationOutcome` separates found products, no route, indeterminate topology,
 invalid input, arithmetic overflow and capacity refusal. Completed negative
@@ -108,7 +123,8 @@ publication. Heap work is logarithmic in the frontier limit. Label, guidance
 and snapshot indexes use linear probing with a maximum load of 0.5. For
 non-adversarial keys, lookup takes expected constant time. A collision
 cluster can still require work linear in the number of occupied entries.
-High-degree enumeration resumes between individual candidates.
+High-degree enumeration resumes between candidates. A grid lookup scans at
+most ten geometric candidates, with a second such scan for reverse edges.
 
 Every query starts with room for `min(32, max_nodes)` labels, independent
 of snapshot size. The frontier and forward route still reserve their

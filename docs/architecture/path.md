@@ -84,8 +84,9 @@ flowchart TB
   missing-chunk policy; it is a whole-world conclusion only when no unknown
   boundary was assumed impassable. A caller that receives `Indeterminate` can
   materialize the missing chunks and retry.
-  `CostOverflow` means every remaining realized route required a cost at or
-  above the reserved `uint32_t` infinity sentinel; it carries no usable path.
+  `CostOverflow` means a cost reached or exceeded the reserved `uint32_t`
+  infinity sentinel and the search could not return a usable result. It says
+  nothing about reachability. Missing sparse topology can take precedence.
 - `MissingChunkPolicy` selects how a search treats a step into a non-resident
   chunk of a sparse world: `AssumeImpassable` treats it as impassable (the search
   stays within the resident set and may report `NoPath`), while
@@ -132,30 +133,20 @@ flowchart TB
   `distance_field_path` and `weighted_distance_field_path` -- and the path
   runtime built on them: `weighted_path_batch`, the unit route cache
   (`UnitRouteCache`, `cached_astar_path`), and
-  `PathRequestRuntime::process_unit_cached` / `process_weighted_batch`. The route
-  cache's world fingerprint is residency-aware -- it folds each resident chunk's
-  key, residency generation, and `meta().content_version` through an
-  order-independent sum -- so any eviction, rematerialization, or in-place edit changes the
-  fingerprint and invalidates the whole cache before a stale route can be served.
-  The two-call builder/reader distance-field API stamps
-  `world.residency_fingerprint()` in `DistanceFieldScratch` at build time -- the
-  route cache's terms plus each chunk's resident slot, since a distance field is
-  indexed by slot where the route cache is keyed by coordinate; a reader whose
-  world changed residency between the paired calls -- or a scratch read against a
-  different/copied/swapped world -- returns `NotComputed` (forcing a rebuild)
-  rather than descending a slot-rebound stale field. Each single-shot
-  builder takes an optional trailing `MissingChunkPolicy` whose default is
-  `ReportIndeterminate`. Runtime, cache, batch, precheck, and path-agent layers
-  pass the selected policy through without substituting another value. Agent
-  movement commit is residency-safe
-  to match: `validate_movement_intent` and `movement_versions_match` reject a move
-  into or out of a non-resident chunk with the transient `StaleContent` (a
-  non-resident chunk is a recoverable, not terminal, condition), so an agent whose
-  route crosses a chunk evicted since planning re-plans against the changed
-  residency instead of stranding or walking into non-resident data. The readers are
-  pure readers (a non-resident start is `InvalidStart`). Still dense-only -- a
-  compile error to
-  instantiate on a sparse world -- are the distance-field product family
+  `PathRequestRuntime::process_unit_cached` / `process_weighted_batch`. Sparse
+  searches require tile keys that fit in 64 bits. Node arrays use resident
+  slots and local tile IDs, so their size is residency capacity times local
+  tile count. The route cache fingerprints resident keys, residency
+  generations and content versions. Distance-field scratch also fingerprints
+  slot bindings. Neither fingerprint identifies a world or rules out collisions.
+  `MissingChunkPolicy` defaults to `ReportIndeterminate`. The
+  runtime, cache, batch, precheck and path-agent layers forward the selected
+  policy. `validate_movement_intent` and `movement_versions_match` return
+  `StaleContent` for a non-resident endpoint, so agents can replan after
+  eviction. For a matching field, a non-resident start returns
+  `Indeterminate` if the build was indeterminate and `InvalidStart` otherwise.
+  A missing or mismatched build returns `NotComputed` for in-bounds endpoints.
+  Dense-only APIs include the distance-field product family
   (`build_distance_field_product`, `distance_field_product_path`,
   `nearest_target`), the unit field-product cache (`process_unit_cached`'s
   repeated-goal pass, guarded out for sparse worlds), and the route/portal route
@@ -177,10 +168,11 @@ flowchart TB
   queries themselves remain available for every assessment and report a
   realized overflow as `PathStatus::CostOverflow`.
 - `PathView` (in `tess/path/path_view.h`) is the non-owning view of a path that
-  `PathResult` and the runtime's ticket accessors hand out. It carries the same
-  lifetime contract as the underlying span -- valid only until the storage it
-  views is reused (A\* scratch on the next query, the runtime's node buffer on
-  the next process/clear) -- and copying it never copies path data. It offers
+  `PathResult` and the runtime's ticket accessors hand out. A scratch view
+  expires when its storage is reused. A runtime view expires on the next
+  processing call, on `clear_requests()`, or when a reservation reallocates
+  its storage. Fetch the published result again after growth. Copies still
+  borrow the old addresses. `PathView` offers
   read-only span parity (`size`, `empty`, `operator[]`, `front`, `back`,
   `begin`/`end`, `data`), `span()` to recover the raw `std::span` where an API
   needs it, and `suffix(offset)`: the remaining path from a walked index,
@@ -241,12 +233,14 @@ flowchart TB
   that scratch, so hit and miss results share one lifetime: valid until the
   next path call that uses the same scratch. Later misses may grow
   cache-internal storage without invalidating results returned through other
-  scratches. Storage is capped (`set_caps(UnitRouteCacheLimits)`; defaults 512
-  entries and 2^20
-  path nodes): an insert that would exceed either cap invalidates the whole
-  cache first and counts a `cap_invalidations` stat. Lowering either cap below
-  the live footprint applies the same invalidation immediately, including a
-  zero cap; existing entries can never remain readable above a new limit.
+  scratches. `set_caps(UnitRouteCacheLimits)` controls the entry and path-node
+  limits, which default to 512 and 1,048,576 respectively. Setting either to
+  zero disables storage. Scoped mode also limits dependency pairs (131,072 by
+  default). A route that alone exceeds the node
+  or dependency cap is skipped. An otherwise admissible insertion that would
+  exceed an aggregate cap first invalidates the cache and increments
+  `cap_invalidations`. Lowering a cap below current usage also invalidates the
+  cache.
   `stats()` reports the counters as `UnitRouteCacheStats`. `invalidate()` drops
   cached route data and both indexes while preserving hit/miss counters;
   `clear()` drops routes and resets counters. `capture_world_versions(world)`
@@ -272,8 +266,10 @@ flowchart TB
   versions of the chunks that route reads: every chunk the path enters and,
   for a diagonal step that crosses a chunk boundary under a corner rule, the
   chunks holding that step's two clearance tiles. Replaying it succeeds only
-  while those content versions are unchanged. Capture follows the path; it
-  does not scan the world. Built and replayed results report the resolved
+  while those content versions are unchanged. A successful build captures
+  dependencies along the path. `NoPath`, `NoCandidate` and `CostOverflow`
+  depend on the entire world, while endpoint failures depend on the in-bounds
+  endpoint chunks. Built and replayed results report the resolved
   model's `cost_scale`, as `weighted_astar_path` does. The product also
   remembers the shape it was built for and is `NotComputed` against any
   other shape; like the other content-version caches it cannot tell two
@@ -359,10 +355,9 @@ flowchart TB
   `PathRuntimeCachePolicy::clear_every_world_change` lets long-lived callers
   reclaim caller-managed cache storage after repeated world edits, and the
   policy also carries the route-cache caps (`max_route_entries`,
-  `max_route_path_nodes`) and the portal segment budget
-  (`portal_segment_budget`), applied to the owned caches at the start of
-  each processing pass. Reducing a policy budget therefore takes effect before
-  any lookup in that pass.
+  `max_route_path_nodes`, `max_route_dependency_pairs`) and the portal
+  segment budget (`portal_segment_budget`). The runtime applies these limits
+  before lookup at the start of each processing pass.
 - `PathAgentState` and the path-agent helper functions provide the first
   simulation-facing path wrapper. Agents store position, goal, path ticket,
   path index, an optional `last_result`, active-goal state, and an explicit
@@ -377,9 +372,9 @@ flowchart TB
   `Unreachable` until a new goal is assigned.
 - `process_unit_path_agents<World, ClassOrTag>(world, agents, runtime,
   policy)` and `process_weighted_path_agents<World, Class, MaxCost>(world,
-  agents, runtime, policy)` run the current conservative synchronous agent
-  pathing loop. They resubmit active agents each processing
-  pass, so stale `PathTicket` values do not survive runtime request clears.
+  agents, runtime, policy)` run a synchronous agent pathing pass. By default
+  they resubmit all active agents. `PathSubmitScope` controls which agents
+  participate.
   Provider-aware trailing overloads bind runtime planning and retained-route
   movement commits to the same provider instance and revision.
 - `SimClock`, `PathAgentTickState`, `PathAgentTickOptions`, and
@@ -453,11 +448,12 @@ flowchart TB
   tags at compile time — a raw tag
   would normalize to the unit-cost identity class and silently discard the
   cost field.
-  The class-typed path, field, product, batch, cache, and runtime families
-  accept matching trailing provider overloads. Reverse operations require the
-  provider's reverse-enumeration contract. Reverse enumeration independently
+  Provider overloads cover searches, distance fields and their products,
+  weighted batches, cached unit searches and runtime processing. Weighted
+  route and portal-route builders use adjacent transitions only. Reverse
+  operations require reverse enumeration, which independently
   rejects a missing or impassable forward destination rather than relying on a
-  field builder to prevalidate its frontier. Persistent products capture model
+  field builder to prevalidate its frontier. Field products capture model
   identity plus provider instance and revision; until a generic provider
   dependency index exists, provider-composed dense products conservatively
   depend on every world chunk.
@@ -486,11 +482,11 @@ flowchart TB
   group retries through weighted A\* to preserve exact per-request statuses.
 - `PathRequestRuntime::process_unit_cached<World, ClassOrTag>(world, policy)`
   processes the current request set through `cached_astar_path`, optionally
-  reuses unit distance-field products for repeated goals when
-  `policy.use_unit_field_product_cache` is set, invalidates the unit route
-  cache when chunk content versions change, and returns borrowed result spans
-  backed by the runtime until the next processing pass or request reset. The
-  opt-in field-product pass only considers repeated
+  reuses dense unit distance-field products for repeated goals when
+  `policy.use_unit_field_product_cache` is set and refreshes the route cache
+  by default. Fetch borrowed results again after processing or a reservation
+  that grows their storage. Clearing requests retires the batch. The opt-in
+  field-product pass only considers repeated
   single-goal groups, requires at least
   `unit_field_product_min_start_chunks` distinct start chunks by default, and
   reports candidate, used, and skipped group counts in `PathRuntimeStats`.
@@ -501,26 +497,23 @@ flowchart TB
   Invalid out-of-shape starts are resolved to `InvalidStart` during the
   existing grouping pass before any unchecked tile-key conversion. This adds
   no second validation pass and no duplicate passability read.
-  The unit route cache keys entries on `(start, goal)` plus a content-version
-  fingerprint and nothing on the movement class, so each unit process call
-  binds the runtime to its (normalized) class: a rebind clears the unit
-  caches -- correct even on misuse -- and counts in
-  `PathRuntimeStats::class_cache_invalidations`. One runtime per
-  (world, class) is therefore the PERF contract, not a correctness
-  precondition. Weighted portal-route builders bind the owned portal segment
-  cache through the same normalized movement-class identity. Reusing one
-  runtime across classes is therefore safe but clears both unit and portal
-  entries; one runtime per `(world, class)` avoids those conservative drops.
+  Bind each `PathRequestRuntime` to one world. Different worlds can have
+  matching content versions and different routes. Changing the unit movement
+  class clears the unit route cache and shared field-product cache and
+  increments `PathRuntimeStats::class_cache_invalidations`. The portal segment
+  cache binds its class independently. One runtime per world and class avoids
+  these invalidations. Cache identities are process-local. Keep the runtime
+  within one dynamic-library boundary. The provider-aware overload
+  goes straight to the route cache after prechecks.
 - `PathRequestRuntime::process_weighted_batch<World, Class, MaxCost>(world,
   policy)` processes the current request set through `weighted_path_batch`.
   When `use_weighted_field_product_cache` is enabled on a dense world,
   repeated goals spanning the configured number of start chunks first use a
   persistent weighted product; remaining requests retain the bounded-field or
   A\* batch fallback. The product cache survives processing calls and uses the
-  same world-change cadence for invalidation. Unit and weighted products share
-  that one runtime-owned cache. Whichever processing pass runs most recently
-  applies its corresponding policy byte budget to the combined footprint and
-  may therefore evict products retained by the other pass.
+  same world-change cadence for invalidation. An enabled dense repeated-goal
+  pass applies its byte budget to the shared cache and can evict either kind
+  of product. Skipping the pass leaves the budget unchanged.
   One movement class drives both the search and the precheck.
 - Both `process_unit_cached` and `process_weighted_batch` take an optional
   trailing `const RegionGraphT<World::residency_type>*` (default `nullptr`).
@@ -563,16 +556,14 @@ flowchart TB
   because a sparse world sizes its arrays by residency capacity, not by
   shape, so a field built on a sparse world is never read against a dense
   one, nor against a sparse world of another capacity.
-  These checks do not identify the world object or its content, and scratch
-  fields carry no content versions. A field read against the same world
-  after an edit, or against another world with the same shape, residency
-  policy and capacity, is descended as it stands. Every step is still
-  checked against the queried world, so a `Found` route is legal there and
-  its cost is true, but it need not be the shortest route, and `NoPath` or
-  `Indeterminate` for an unreached start describes the world the field was
-  built on and can be false for the queried one. Rebuild the field after an
-  edit and keep one scratch per world; use a field product when replay must
-  be validated against content versions.
+  Sparse readers also return `NotComputed` if the order-independent
+  fingerprint of resident keys, slots, generations and content versions
+  differs. Dense scratch does not check content versions: after an
+  edit, a dense `Found` route is still legal with its true cost but may not be
+  shortest, and `NoPath` can be false. Neither check
+  establishes world identity. Keep scratch with one world and rebuild after
+  edits. Use a persistent field product for dependency-validated replay on
+  dense worlds.
 - `build_distance_field_product<World, PassableTag>(world, goals, product,
   scratch)` builds a multi-source unit-cost product for an ordered `GoalSet`.
 - `distance_field_product_path<World, PassableTag>(world, start, product,
@@ -590,11 +581,10 @@ flowchart TB
   domain filter runs ahead of the residency check, so a tile outside the box is
   never reached even when its chunk is resident.
 - `build_bounded_weighted_distance_field<World, Class, MaxCost>(world, goal,
-  scratch, policy = ReportIndeterminate)` builds the same exact
-  weighted reverse field through a bounded bucket queue when all reached entry
-  costs are between 1 and `MaxCost`. If it encounters a higher positive entry
-  cost, it falls back to the general weighted field builder, forwarding the
-  missing-chunk policy.
+  scratch, policy = ReportIndeterminate)` builds the same reverse field with
+  buckets for orthogonal shapes with default steps. Diagonal and hex movement
+  always use the heap. Finite costs above `MaxCost` trigger a
+  heap fallback only if the accumulated cost has not already saturated.
 - `weighted_distance_field_path<World, Class>(world, request,
   scratch)` reconstructs a weighted start-to-goal path from the most
   recent matching weighted field and follows the same retained
@@ -627,8 +617,9 @@ cost for equal-score nodes, then tile-key order by default.
 Preferring higher path cost on equal-score nodes avoids open-grid wavefront
 expansion while preserving shortest paths.
 
-`weighted_astar_path` charges the destination tile's positive integral
-entry cost for each move. The start tile's cost is not charged, but start and
+`weighted_astar_path` charges the destination entry cost times the regular
+step multiplier. Special edges cost the provider's positive edge cost times
+the model's cost scale. The start tile's cost is not charged, but start and
 goal costs must be positive. Zero-cost and negative signed-cost tiles are
 treated as blocked, and oversized integral costs saturate to the public
 32-bit path-cost range. Weighted A\* uses a binary heap and the resolved
@@ -655,8 +646,11 @@ Otherwise it selects a lane from each end. It can try both axis orders.
 Every orthogonal step must be passable and cost one. A hit costs linear
 work in Manhattan distance and reports path length in nodes for both
 counts. A miss, a blocked straight line, or a change on all three axes
-goes to seeded heap A\* without the canonical detour shortcut. This can
-increase work and change node counts as well as the chosen route.
+goes to seeded heap A\* without the canonical detour shortcut. Seed zero
+preserves canonical paths and counts. Check replay fixtures and search budgets
+with the seeds you use. Even an open floor can yield different paths. In the
+recorded 256-tile line with one blocker, full seeded search took about 13
+times the instructions of the direct detour.
 
 Before entering open-set A\*, unit-cost `astar_path` probes direct Manhattan
 paths in the shape-relevant axis orders. If any route is fully passable, it
@@ -677,30 +671,23 @@ non-separating blockers fall back to normal A\*.
 
 ### Pre-A\* scan cost model
 
-The fast paths above are accepted with an O(world-slice) worst case
-(decision logged in `docs/planning/optimization-log.md`, 2026-07-06). The
-direct probes walk up to the Manhattan distance per axis order. A blocked
-probe triggers `is_full_axis_barrier`, which scans the impassable tile's full
-axis plane: one extent line in 2D, `size.y * size.z` (or the matching pair)
-tiles in 3D. The 2D plane-gap and forced-gap scans each walk one extent
-line per blocked step, and the 3D plane-gap scan walks the whole blocked
-plane. Every scan runs before any A\* node is expanded, so a miss — the
-scans all fail and the query still floods A\* — pays the full scan cost as
-pure overhead on top of the search. Two worst-case benchmarks pin this
-cost: `path/astar_plane_gap_miss_512x512` (direct blocked, sealed wall gap,
-falls through every 2D scan into a full-flood NoPath A\*) and
-`path/astar_plane_gap_miss_3d_64x64x16` (the best-scoring 3D plane gap is
-sealed, so segment stitching fails and A\* routes through a second gap).
-Their thresholds in `bench/thresholds/path.json` are deliberately generous
-(10x measured) documentation ceilings, not tuned gates: the scans stay
-accepted because hit rates on real layouts dwarf the miss cost, and a miss
-is bounded by one world slice per failed scan.
+Direct probes walk up to the Manhattan distance per axis order. A single
+barrier or gap scan examines at most one transverse line in 2D or one
+transverse plane in 3D. The 2D forced-gap shortcut can repeat a line scan at
+each blocked step. Total scan work can therefore reach the product of the
+progress and transverse extents. Failed probes add that work before A\*
+begins.
+
+The 2026-07-06 entry in `docs/planning/optimization-log-archive-2026-06-07.md`
+records the tradeoff. `path/astar_plane_gap_miss_512x512` and
+`path/astar_plane_gap_miss_3d_64x64x16` measure failed probes followed by
+search.
 
 The returned path span points into the supplied `PathScratch` and remains valid
-until the next path query or scratch clear/reserve operation. Scratch keeps
-dense per-tile state arrays and clears only nodes touched by the previous
-query, so repeated queries avoid full-world scratch resets when the search
-visits a small fraction of the world.
+until the next path query or scratch clear/reserve operation. `PathScratch`
+advances an epoch to mark old nodes unseen without visiting them. Epoch wrap
+clears the generation array. Initial sizing and growth can also take time
+proportional to the allocated node space.
 
 For many agents repeating unit-cost point-to-point routes, `UnitRouteCache`
 can amortize complete path searches. Exact `(start, goal)` hits return the
@@ -710,9 +697,13 @@ positive edge costs, that suffix is also optimal. Both hit forms copy the
 cached route into the supplied `PathScratch` before returning, so a returned
 span never points into cache-owned storage that a later miss could
 reallocate; warm hits stay allocation-free when the scratch is pre-reserved.
-The cache assumes the caller runs its staleness entry point
-(`refresh_if_world_changed`, or the exact-mode
-`invalidate_if_world_changed`) when passability or movement rules change.
+
+`cached_astar_path` never refreshes the cache. Call
+`cache.refresh_if_world_changed(world)` before the first lookup, after
+changing staleness mode and after every batch of edits or residency changes,
+before looking up another route. The first exact-mode refresh only records a
+baseline. `PathRequestRuntime` refreshes by default. If you disable
+`invalidate_unit_route_cache_on_world_change`, you own invalidation.
 
 Staleness has three modes (`UnitRouteStaleness`). The default,
 `WholeWorldExact`, is deliberately conservative: when any chunk content version
@@ -752,20 +743,15 @@ sensitivity. The cache is meant for one world. If it is read against
 another, a scoped entry that recorded a chunk the queried world does not
 hold is retired when it is next validated; its metadata is never read.
 
-Weighted route products are narrower than the route cache: they store one
-weighted path and the chunk content versions for the chunks that path reads
-(the chunks it enters and the clearance chunks of its chunk-crossing
-diagonal steps).
-They are safe for replaying that exact product while those chunks are
-unchanged. They do not prove that unrelated obstacle removals could not create
-a shorter route, so they support portal-route products rather than acting as a
-general optimality-preserving weighted route cache.
+A successful weighted route product depends on the chunks the path enters and
+any required diagonal-clearance chunks. Failure capture can scan the entire
+world. A stored route remains feasible while its dependencies are unchanged.
+Removing obstacles elsewhere may still open a shorter route.
 
-Weighted portal route products are also exact for the supplied waypoint route,
-not for arbitrary routing. The caller provides portal waypoints from a topology
-or room graph; the product verifies each segment with weighted A\*, concatenates
-the segment paths, and records content-version dependencies. This makes topology
-evidence measurable before the repository owns a full portal graph builder.
+Tess builds region graphs with directed connectivity portals. A weighted
+portal route product verifies each segment between supplied waypoints with
+weighted A\*, joins the paths and records their dependencies. Replay checks do
+not establish global optimality across alternative corridors.
 The automatic chunk-boundary builder uses a deliberately bounded candidate
 set. It tries the
 six axis-order permutations plus one greedy monotone candidate, walks from the
@@ -803,18 +789,17 @@ new entry next to the rejected stale one until the segment budget is reached;
 the budget-triggered sweep then compacts stale entries and their path storage
 away in one pass, and insertion-order eviction of live entries keeps the
 cache at budget in fully live worlds. Lowering the budget evicts immediately,
-using the same oldest-first order. The cache stays caller-managed for
-retention (budget choice and `clear()`), and it does not imply
-region-selective optimality before the topology layer exists.
+using the same oldest-first order. The caller controls retention through the
+budget and `clear()`.
 
 For many agents sharing a goal, `DistanceFieldScratch` can amortize search
 work. A unit-cost field build visits reachable passable tiles once from the
 goal, and each path query follows decreasing distances back to that goal. A
-weighted field uses reverse Dijkstra: when expanding backward from tile `c`,
-the reverse edge to predecessor `n` costs `entry_cost(c)`, matching the
-forward move from `n` into `c`. Weighted reconstruction follows neighbors
-where `distance(current) == entry_cost(neighbor) + distance(neighbor)`. The
-scratch remembers the field goal and rejects path reconstruction for a
+weighted field uses reverse Dijkstra. Each reverse edge costs as much as the
+corresponding forward move, including any step multiplier or special edge
+scaling. Reconstruction selects a legal successor `n` satisfying
+`distance(current) == forward_cost(current, n) + distance(n)`. The scratch
+remembers the field goal and rejects path reconstruction for a
 different goal instead of returning a path to stale field data.
 `build_weighted_distance_field_in_box` applies the same weighted model inside
 one explicit domain box. It is useful for local products, such as finding many
@@ -828,23 +813,22 @@ by the field.
 Replay and nearest-target queries reject stale products before returning a
 path. `distance_at<World>(coord)` reads one tile's distance-to-nearest-goal
 in O(1), returning `DistanceFieldProduct::unreachable_distance` for
-unreached tiles, coordinates outside the shape, products whose shape
-identity does not match `World`, and unbuilt products; it guards only those
-O(1) identity checks — content freshness against a mutated world stays the
-caller's job, exactly as for the route cache. Its primary consumer is a
-PIBT ranking oracle built over the same movement class the agents move
+unreached tiles, out-of-bounds coordinates, unsuccessful builds and mismatched
+tile counts, chunk counts or world and chunk extents. The caller checks
+lattice, movement class, provider and freshness separately. A typical consumer
+is a PIBT ranking oracle built over the same movement class the agents move
 with. `FieldProductCache` is caller-owned and exact-match only: lookup keys
 include the passability tag identity, shape-compatible tile/chunk metadata,
 and ordered goals. Products are world-sized, so the cache stores each one
 behind address-stable per-entry heap storage and takes ownership on
 `store(DistanceFieldProduct&&)` by move; the moved-from argument is left
-empty but reusable, and no world-sized copy happens. A `lookup()` pointer
-stays valid only while its entry remains cached. Any store that replaces or
-evicts that entry invalidates the pointer, including a store for another key
-that causes least-recently-used eviction. `clear()` also invalidates every
-borrowed pointer. A product whose entry exceeds the byte budget on its own
-cannot be cached: that store returns false without disturbing existing
-entries or borrowed pointers; a zero byte budget therefore caches nothing.
+empty but reusable, and no world-sized copy happens. `store_reusing` and
+`store_weighted_reusing` take a mutable product reference and return the
+retained product pointer or `nullptr` on rejection. When replacement or
+eviction supplies reusable buffers, the input product receives them cleared.
+Replacing or evicting an entry invalidates pointers to it. `clear()`
+invalidates all borrowed pointers. An entry larger than the byte budget is
+rejected without disturbing existing entries. A zero budget caches nothing.
 The cache evicts least-recently-used entries
 (by lookup/store recency, not insertion order) to a byte budget and reports
 entries, bytes, hits, misses, evictions, and stale rejections as
@@ -856,49 +840,41 @@ configured number of chunks, and stale products are rejected through their
 content-version dependencies before replay. Unit leftovers use route/suffix
 caching; weighted leftovers use the established bounded-field/A\* batch.
 
-When weighted entry costs are known to be small bounded positive integers,
-`build_bounded_weighted_distance_field` avoids binary heap traffic with a
-Dial-style bucket queue. The result is still exact, because nodes are expanded
-in nondecreasing distance order. The bounded builder is an optimization of
-weighted field construction, not a different path model. An entry cost above
-the declared bound or a realized accumulated-cost saturation rebuilds through
-the unbounded heap implementation so neither condition is silently discarded.
+`build_bounded_weighted_distance_field` requires `MaxCost > 0` and uses
+`MaxCost + 1` buckets for scale-one orthogonal movement. The provider overload
+uses the heap. An entry cost above the bound falls back to the heap unless the
+sum saturates first. Saturation discards the partial field and returns
+`CostOverflow`. Sparse `ReportIndeterminate` instead retries with the heap so
+missing topology can take precedence.
 
 `weighted_path_batch` makes the current weighted reuse policy explicit for
-callers. Repeated goals use one bounded weighted field per unique goal;
-singleton goals use normal weighted A\*. Returned paths are copied into batch
-scratch so all result spans remain valid until the next batch call or scratch
-clear.
+callers. Repeated goals share one field per goal. Singletons, requests
+whose shared field overflows, and requests that an `Indeterminate` shared
+field does not reach use weighted A\*. Returned paths are copied into
+batch scratch so all result spans remain valid until the next batch call or
+scratch clear.
 
 The runtime adds an opt-in strategy on top of that fallback
 (`WeightedReplanStrategy`). The default, `ExactAStar`, leaves singleton
 goals on normal weighted A\* and is optimal. `PortalFirst` first tries a
 chunk-portal route stitched through the runtime's segment cache for
-eligible singletons (dense orthogonal-lattice worlds, default adjacent
-transitions, and explicit movement classes): accepted routes are verified and
-legal but may
-exceed the optimal cost, bounded by a premium cap relative to the
-Manhattan lower bound, and every other outcome — no candidate, a failed
-segment, a cap rejection, or an ineligible request — leaves the request
-to the untouched exact fallback with byte-identical results. The cap is
-a route-quality contract, not a latency bound: a rejection pays the
-portal work and then the exact search. Per-outcome counters are reported
-in the runtime stats as `WeightedPortalReplanStats`, and a new
+singletons on dense orthogonal worlds with `AdjacentTransitions` and an
+explicit movement class using `movement::DefaultSteps`. Verified routes can
+exceed the optimal cost. The default limit is four-thirds of the Manhattan
+lower bound. Set `portal_premium_limit_num` to zero to disable the limit. A
+zero `portal_premium_limit_den` counts as one. Ineligible requests and
+rejected candidates continue to exact search, so a rejection pays for both
+attempts. The runtime reports outcomes in `WeightedPortalReplanStats`. The
 cache-aware builder, `build_weighted_chunk_portal_route_product_cached`,
 exposes the same waypoint-selection-plus-segment-cache composition to
 direct callers.
 
-The path-agent tick wrapper is intentionally small and synchronous. The
-simulation scheduler in `include/tess/sim/scheduler.h` layers queued
-operation execution and render deltas around it, but the path tick itself only
-centralizes the common path-agent order: advance the simulation tick,
-optionally rebuild active paths after a dirty event, then move agents along
-runtime-owned result paths whose validity covers the tick.
-It does not observe world mutations on its own. Any edit to passability,
-movement costs, or topology-relevant movement rules must call
-`mark_pathing_dirty(state)` before the next tick that should replan (goal
-assignments need no mark: an armed goal is agent-scoped and replans just
-that agent). If a stateful transition provider stops emitting a retained
+The synchronous tick advances the clock, processes pending paths and moves
+agents along routes retained in `state.routes`. Call
+`mark_pathing_dirty(state)` after changing passability, costs, movement rules
+or the index-to-agent mapping. This replans all active goals.
+`set_path_agent_goal` requests processing for just that agent without a
+world-dirty mark. If a stateful transition provider stops emitting a retained
 special edge before that mark, commit validation reports `StaleTopology`
 rather than terminal `NotAdjacent`, so the bounded retry lifecycle can recover
 by re-planning.
@@ -912,7 +888,7 @@ reservation checks, queued-operation-driven path dirtying, and render deltas
 live in the simulation integration layer, but pathfinding does not
 automatically infer every dirty cause. Callers must mark the path-agent tick
 state dirty directly or run through the scheduler with accurate dirty masks
-when world movement data or agent goals change. The implementation uses
+when world movement data changes. The implementation uses
 reusable dense per-tile scratch arrays, a two-bucket monotone open set for the
 current unit-cost Manhattan A\* fallback, exact route/suffix caches, dense
 reverse distance fields for shared-goal batches, weighted shared-goal fields
@@ -941,14 +917,8 @@ policy](../support.md)'s subject, not this page's.
 
 ## Current Profiling Notes
 
-Large open-grid benchmarks currently expand one node per path coordinate, but
-reach roughly 2.5x more nodes because neighbor candidates are discovered around
-the corridor. On a 1024x1024 open 2D world from corner to corner, the Release
-benchmark reports a 2,046 unit path, 2,047 expanded nodes, and 5,112 reached
-nodes.
-
-Sampling the 1024x1024 query shows time concentrated in neighbor processing:
-open-set maintenance, passability/world lookup for each accepted neighbor
-candidate, and fixed six-axis neighbor generation even for degenerate 2D
-shapes. Those are the first optimization targets before treating this A\* path
-as suitable for hundreds of independent agents per tick.
+The dense orthogonal 1024×1024 open-grid benchmark routes from `(0,0,0)` to
+`(1023,1023,0)`. Its direct path costs 2,046 units and contains 2,047
+coordinates. The shortcut reports 2,047 expanded and 2,047 reached nodes
+without entering the frontier. Use a fixture that reaches the frontier to
+profile queue maintenance and neighbor expansion.

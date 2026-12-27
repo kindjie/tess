@@ -17,12 +17,15 @@ planner-proven disjoint mutable chunk domains and isolated result/dirty slots.
 ```mermaid
 flowchart TB
   accTitle: Queued-operation planning
-  accDescr: Guarded runners validate the queue before forming deterministic phases that prove disjoint mutable chunk ownership.
+  accDescr: The guarded serial runner stops on rejection. Auto-exec checks policy first and executes accepted operations.
 
-  Queue["OperationBatch in enqueue order"] --> Plan["plan_operations"]
-  Plan --> Valid{"All operations valid?"}
-  Valid -->|No| Reject["Failure reports;<br/>guarded runners stop"]
-  Valid -->|Yes| Phases["Deterministic<br/>parallel phases"]
+  Queue["OperationBatch"] --> Driver{"Execution driver"}
+  Driver --> Serial["Guarded serial runner<br/>plan_operations"]
+  Serial --> Stop["Stop on any rejection<br/>or run the whole plan"]
+  Driver --> Auto["Auto-exec<br/>check uniform policy"]
+  Auto -->|Match| Plan["plan_operations"]
+  Auto -->|Mismatch| Reject["Reject queue"]
+  Plan --> Phases["Record rejections and run<br/>accepted operations in phases"]
 ```
 
 ### Execution Ownership
@@ -37,7 +40,7 @@ flowchart TB
   Record["Callbacks: record dirty data and completion"]
   Join["Batch owner: join every callback"]
   Merge["Batch owner: collect, sort, coalesce, and mark dirty"]
-  Drain["Batch owner: drain results, then clear queue and channel"]
+  Drain["Auto-exec: clear queue, drain hooks in handle order,<br/>then clear channel"]
   Prepare --> Execute --> Record --> Join --> Merge --> Drain
 ```
 
@@ -140,17 +143,11 @@ flowchart TB
 Typed intent envelopes describe and group work; they do not own arbitrary
 callbacks. Chunk execution remains explicit through the planner-issued block
 adapters, while specialized path, movement, residency, and presentation
-consumers read the type-checked payload after inspecting `OperationKind`.
-
-The typed `OperationBatch` entry points pair each `OperationKind` with the payload
-type it names, so `IntentPayloadView::as<T>()` treats a mismatch as a caller
-bug: it asserts `holds<T>()` and, with assertions compiled out, falls back to
-an empty span rather than reinterpreting the batch. (Nothing enforces that
-pairing on a hand-built `QueuedOperation` or on `PlannedOperation::create`,
-where `kind` and `payload` are independent fields.) Read `holds<T>()` where
-the type is genuinely in question and `bound()` to skip operations carrying
-no payload; once `holds<T>()` is satisfied, an empty result from `as<T>()`
-means the batch is empty and nothing else.
+consumers read the payload. Typed `OperationBatch` entry points select the
+`OperationKind`. The descriptor's request type determines the element type, so
+`kind` alone cannot establish it. Use `bound()` to detect a payload and
+`holds<T>()` before `as<T>()` when the type is unknown. A mismatch asserts
+with assertions enabled and otherwise returns an empty span.
 
 ## Planning Behavior
 
@@ -298,9 +295,8 @@ operation-index range shape copied from an `ExecutionPhase` by
 legal parallel phase. `execute_operation_index_range(executor, range, fn)`
 retains that low-level executor test and integration seam.
 `SerialPhaseExecutor` is the default executor used by
-`execute_phase_deferred_dirty<Policy>`. Callers that need to test a backend
-integration point can use `execute_phase_deferred_dirty_with<Policy>` and
-pass an executor that provides:
+`execute_phase_deferred_dirty<Policy>`. The following method belongs to a
+tagged serial test executor with an `indexes` member.
 
 <!-- tess-snippet: phase-executor source=tests/tess_queued_test.cc -->
 ```cpp
@@ -323,26 +319,15 @@ auto for_each_operation(std::size_t first, std::size_t count, Fn&& fn)
 
 The executor receives planned operation indexes and must return the first
 non-`Executed` result from the callback, or `Executed` if the whole range
-completed. The `tess::PhaseExecutor` concept states this contract
-structurally: a const executor must accept
-`for_each_operation(first, count, fn)` for a callback returning
-`PlannedExecutionResult` and return `PlannedExecutionResult`. This is the
-`PhaseExecutor` concept; `SerialExecutor` refines it with the
-`serial_execution_tag` promise. Implementations
-must complete or join every callback (making all callback writes visible)
-before returning. The header also documents the thread contract: world
-fields and `ChunkMeta` stay non-atomic, concurrent callbacks are safe only
-because phase planning proves disjoint mutable chunk ownership, and worker
-callbacks write dirty records into caller-owned partitions that the caller
-reduces in plan order after the executor returns. This helper is a serial
-bridge over one caller-owned `PlannedDirtyAccumulator` and a shared chunk
-counter, and the serial
-contract is now enforced structurally instead of by convention:
-`execute_phase_deferred_dirty_with<Policy>` requires the
-`tess::SerialExecutor` concept, which is satisfied only by executor types
-that declare a nested `serial_execution_tag` type alias. Declaring the tag
-is the executor author's promise that `for_each_operation` invokes the
-per-operation callback strictly one at a time. `SerialPhaseExecutor`
+completed. `tess::PhaseExecutor` checks that a const executor accepts
+`for_each_operation(first, count, fn)` and returns `PlannedExecutionResult`.
+The non-const recording method above does not satisfy that concept on its own.
+
+`execute_phase_deferred_dirty_with<Policy>` shares one
+`PlannedDirtyAccumulator` and chunk counter. It requires
+`tess::SerialExecutor`, which independently checks only for a nested
+`serial_execution_tag`. The tag promises that operation callbacks never
+overlap. `SerialPhaseExecutor`
 declares the tag; `ScopedThreadPhaseExecutor` deliberately does not, so
 passing it (or any untagged concurrent executor) to the shared-accumulator
 helper is a compile error rather than a data race. Concurrent executors
@@ -376,17 +361,15 @@ mutex, wakes the workers, and blocks until every claimed operation has
 finished and every adopted worker has left the claim loop, so all callback
 writes are visible before it returns; it then reports the first
 non-`Executed` result in operation order. `reserve_operations(count)`
-pre-sizes the per-operation result buffer so warm phases allocate nothing.
+pre-sizes the result buffer between dispatches. A callback must never
+re-enter its own pool.
 Like the scoped-thread executor it invokes callbacks concurrently, does not
 declare `serial_execution_tag`, and pairs only with the partitioned dirty
 variant. It is non-copyable and non-movable, stops its workers via RAII, and
 propagates callback exceptions only after every adopted worker has left the
-claim loop. Since the schedule loop shipped it is the PRODUCTION
-parallel backend: the auto-exec schedule task routes phases to an attached
-pool by operation count, with serial == pool results pinned byte-identical
-(policy pre-validation makes runtime aborts unreachable) and the schedule +
-auto-exec test binaries running under the TSan preset. The work_contract
-library remains an unadopted experiment.
+claim loop. Auto-exec selects the attached pool by operation count. The
+schedule and auto-exec tests compare serial and pool results and run under the
+TSan preset.
 
 The active compiler mode selects a policy-specialized scoped executor and
 pool. Exception-free specializations omit callback exception and cancellation
@@ -424,14 +407,12 @@ other operations, those operations complete and the executor continues to
 visit the phase. `execute_phase_partitioned_dirty_with<Policy>` reports the
 first non-`Executed` operation result in plan order and includes only earlier
 successful chunks in the returned `chunk_count`; completed dirty partitions
-remain in caller-owned scratch. The caller decides whether to merge or discard
-those dirty records after a failure. Callback exceptions instead cancel work
-that has not started, as described above, and bypass normal result reduction by
-rethrowing after the join. Dirty records are written before invoking each
-callback, so a callback that mutates and then throws cannot leave its chunk
-metadata clean. Auto-exec catches only to apply a no-allocation, coalescing
-exception merge after the executor join, then rethrows the original exception;
-normal phase merge keeps the reusable sort/coalesce path.
+remain in caller-owned scratch. With a nonempty declared dirty mask, deferred
+execution records each chunk before invoking the callback. After joining
+workers, merge those records even on failure or exception so earlier writes
+reach world metadata. `AutoExecTask` merges without allocating on the
+exception path, saves the unreported mask for its next completed run and
+rethrows. Direct callers must handle the merge themselves.
 
 Inspecting existing queued operations, reports, and planned operations returns
 non-owning spans and does not allocate. Enqueueing and domain/report expansion
@@ -454,10 +435,10 @@ deliberately drain-only, synchronous design:
   (prepared, not completed -- including the tail of a plan that aborted
   early), `Ready` (completed, value readable), `Failed` (completed with
   reasons; no value).
-- `ResultChannel<T>` is caller-owned, fixed-capacity scratch keyed by
-  `OpHandle`. Slots are dense (slot index == handle value; `OperationBatch` hands
-  out handles 0..N-1 per operation batch), so lookup is O(1) with no map.
-  Publication
+- `ResultChannel<T>` is caller-owned, growable completion storage indexed by
+  `OpHandle`. Dense slots give O(1) lookup. Reserve the maximum operation
+  count to avoid growth. An allocation-free warm path also requires
+  allocation-free payload construction and assignment. Publication
   is executor-agnostic without atomics: each op's executing thread writes
   only its own slot, and every read happens on the batch owner's thread
   after the synchronous execute call returns, so the phase executor's join
@@ -517,12 +498,15 @@ work that must remain caller-visible across phase calls:
   and `Superseded`); inspect a ticket's state when the distinction matters.
 - `AsyncWorkBudget` bounds deterministic items, and `AsyncVersion` identifies
   required and produced generations.
-- `ResumableWorkQueue<T>` invokes non-owning continuations in submission order
-  under one deterministic `AsyncWorkBudget`. Results carry required and
-  produced `AsyncVersion` stamps. No hidden thread or wait is introduced;
-  applications may run the queue on their chosen execution context. A
-  continuation may inspect results, but it must not mutate or recursively
-  advance its queue; every mutating entry point rejects callback-time
+- `ResumableWorkQueue<T>` invokes borrowed continuations in submission order.
+  Keep callbacks and contexts alive for their tickets' lifetimes.
+  `AsyncWorkBudget::max_items` independently limits invocations and completed
+  items. Reporting more than offered fails the ticket. State summaries still
+  scan all retained slots, so clear retired batches. Results carry required
+  and produced `AsyncVersion` stamps. The queue creates no threads and never
+  waits. The application chooses the execution context. A continuation may
+  inspect results but cannot mutate or recursively advance its queue. Every
+  mutating entry point rejects callback-time
   reentrancy so vector-backed result references cannot be invalidated. If a
   continuation throws, the exception propagates, its ticket remains `Pending`,
   and any value mutations already made by that attempt remain visible to the
@@ -554,8 +538,7 @@ use `PathBatchDesc` / `PathBatchHandle`; nearest-target requests use
 This slice intentionally does not implement:
 
 - queued kernel storage or callback ownership
-- internally owned threads, blocking futures, or nondeterministic
-  gameplay-affecting completion
+- blocking futures or nondeterministic gameplay-affecting completion
 - general type-erased queued-kernel ownership; `AutoExecTask` binds one typed
   chunk callback and executes its queue synchronously through the schedule
 - thread-local dirty accumulator policy beyond caller-owned per-operation
@@ -598,8 +581,9 @@ execution system. The shipped implementation deliberately remains narrower:
 - Typed envelopes are non-owning and dispatch-neutral; they do not store
   arbitrary kernels or game-specific request objects.
 - `DomainDesc` supports explicit, dirty, active, and resident chunk domains.
-- `ExecutionPlan` stores ordered expanded chunk keys and planner-issued
-  parallel phases, not the TDD's general dependency/barrier graph.
+- `ExecutionPlan` owns ordered operations and expanded chunk keys.
+  `plan_parallel_execution_phases` returns a separate `ExecutionPhasePlan`
+  whose phases are bound to that plan and generation.
 - `ExecutionReport` reports validation status, chunk count, source location,
   and preserved intent metadata. Cost estimates and general reordered hazards
   are absent.

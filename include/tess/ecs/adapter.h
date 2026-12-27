@@ -174,11 +174,12 @@ struct TileOccupancyIndexAccess;
 }  // namespace detail
 
 /**
- * Injective tile-to-entity index mirroring ECS agent occupancy.
+ * Maps each nonnegative tile to at most one non-null entity handle.
  *
- * Reserve for the maximum population to keep steady-state insertions
- * allocation-free. The index enforces one mapped entity per non-negative tile;
- * mapped tiles must also be marked in the world's occupancy field.
+ * Reinserting the same mapping succeeds. Null and conflicting handles leave
+ * mappings unchanged. A conflict can still trigger a rehash. Reserve for the
+ * maximum population, keep each entity on one tile and mark mapped tiles in
+ * the world's occupancy field.
  */
 class TileOccupancyIndex {
  public:

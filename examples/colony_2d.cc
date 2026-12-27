@@ -1,9 +1,7 @@
-// The flagship composition: a colony sim frame loop where queued
-// construction edits run through the auto-exec schedule task, an OnDirty
-// task rebuilds the region topology exactly when terrain changed, agents
-// route through a movement class that refuses construction sites, and a
-// render consumer applies versioned DeltaFrames into a shadow grid.
-// Everything is driven by one tess::Schedule through run_schedule_frame.
+// A colony schedule runs queued construction through AutoExecTask.
+// Agents avoid construction sites. The loop publishes DeltaFrames and
+// reports invalidated chunk counts. See render_delta_consumer.cc for
+// applying frames to a shadow grid.
 #include <tess/core/config.h>
 #include <tess/tess.h>
 
@@ -80,9 +78,8 @@ struct AgentTask {
   }
 };
 
-// OnDirty(terrain) task: incremental per-class topology update over the
-// dirty chunks, then re-search for every agent -- runs exactly on the ticks
-// where the auto-exec task landed construction.
+// After movement, update topology for dirty chunks and request full
+// replanning for the next agent tick.
 struct TopologyTask {
   Colony* colony = nullptr;
   std::vector<tess::ChunkKey> dirty_scratch{};

@@ -158,11 +158,10 @@ struct FieldCost {
  * The overlay's zero means "no surcharge". That is the one place in
  * this vocabulary where zero is not the impassable sentinel.
  *
- * Absorption is a backstop, not a substitute for putting the base's
- * impassability in the passability predicate. `NotZero<BaseTag>` there
- * is what keeps the region graph exact, and the minimum-step APIs that
- * substitute `UnitCost` for a class's cost expression see only the
- * predicate.
+ * Include base-cost eligibility in the passability predicate. Topology and
+ * minimum-step APIs that substitute `UnitCost` see only that predicate.
+ * `NotZero<BaseTag>` suffices for a nonnegative base field. For signed
+ * inputs that can be negative, require a positive base cost instead.
  */
 template <typename Base, typename Overlay>
 struct OverlayCost {
@@ -250,11 +249,14 @@ struct UnitCostFieldMovement : MovementClass<Field<PassableTag>, UnitCost> {
   }
 };
 
-// Weighted identity that folds cost>0 into passability, so the region graph and
-// the weighted search agree exactly (recommended for new weighted classes).
+// Weighted identity that folds a nonzero cost into passability, so the region
+// graph and the weighted search agree for nonnegative costs (recommended for
+// new weighted classes).
 // Deliberately does NOT advertise the span fast path: its passability reads
 // two fields, so a raw single-field span scan would label cost-zero tiles.
-/// Combines a truthy field and positive cost field into weighted movement.
+/// Requires a truthy passability field and a nonzero raw cost. Negative signed
+/// costs pass the predicate but normalize to zero for weighted movement. Use
+/// nonnegative inputs or a custom positive-cost predicate for agreement.
 template <typename PassableTag, typename CostTag>
 struct PositiveCostFieldMovement
     : MovementClass<AllOf<Field<PassableTag>, NotZero<CostTag>>,

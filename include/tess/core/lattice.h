@@ -29,7 +29,7 @@ struct HexAxial {
   static constexpr bool valid_shape = Size.z == 1 && Chunk.z == 1;
 };
 
-/** Checks the compile-time contract required by a shape lattice. */
+/** Checks that lattice identity and version have convertible types. */
 template <typename T>
 concept LatticeType = requires {
   { T::identity } -> std::convertible_to<Identity>;

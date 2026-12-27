@@ -250,8 +250,11 @@ template <typename World, typename Class, std::uint32_t MaxCost>
 
 /// Builds a weighted goal-rooted field using bounded buckets when possible.
 ///
-/// Costs above `MaxCost` fall back to the unbounded builder. The result remains
-/// in caller-owned `scratch` and may allocate unless capacity was reserved.
+/// Requires `MaxCost > 0`. An entry cost above the bound falls back to the
+/// heap unless the sum saturates first. Saturation discards the partial field
+/// and returns `CostOverflow`, except that sparse `ReportIndeterminate` retries
+/// with the heap to check for missing topology. The result remains in
+/// caller-owned `scratch` and may allocate unless capacity was reserved.
 template <typename World, typename Class, std::uint32_t MaxCost>
 [[nodiscard]] auto build_bounded_weighted_distance_field(
     const World& world, Coord3 goal, DistanceFieldScratch& scratch,

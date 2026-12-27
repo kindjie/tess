@@ -1,19 +1,19 @@
 # Tests
 
-- C++ test targets use GoogleTest. The `test_*.py` files are pytest suites
-  for the repository tooling; they are not registered with CTest (the CI
-  hook-backstop job runs them, and pins its file list to the glob).
-- Per-test documentation lives in `tests/agents.d/<name>.md`, one fragment
-  per GoogleTest target and per pytest file. Before modifying or adding a
-  test, read (or write) its fragment. Keep the fragment to a compact purpose
-  plus traps: chosen constants and rationale, deliberately narrow claims,
-  coverage gates, and other facts the source cannot show by itself. Lists of
-  verified behaviors belong in the test; when its comment already records a
-  trap, reference that comment instead of restating it. CI enforces exact
-  synchronization
-  (`tools/git_hooks.py ci`): a target or `tests/test_*.py` file without a
-  fragment fails, and so does an orphan fragment whose test no longer
-  exists, an empty fragment, or a first line that is not `# <name>`.
+- Most C++ suites use GoogleTest. The catalogue also covers standalone
+  executables and named CTest checks. The CI hook-backstop job runs the
+  top-level `tests/test_*.py` tooling suites with pytest.
+- Keep one `tests/agents.d/<name>.md` fragment per literal
+  `add_executable(tess_...)` or `add_test(NAME tess_...)` registration in
+  the root or tests `CMakeLists.txt` and per top-level `tests/test_*.py`
+  file. Before modifying or adding a test, read or write its fragment.
+  Describe the purpose briefly. Include traps, the rationale for chosen
+  constants, deliberately narrow claims, coverage gates and other facts
+  the source cannot show by itself. List verified behaviors in the test.
+  If a test comment already records a trap, refer to it instead of
+  repeating it. CI checks for
+  missing and orphan fragments with `tools/git_hooks.py ci`. Each fragment
+  needs a first line of `# <name>` and a nonempty body.
 - Shared A*-defeating serpentine-maze fixtures and reference oracles live
   in `tests/path_test_util.h`; read the `tess_path_search_test` and
   `tess_diagnostics_enabled_test` fragments before changing them (the

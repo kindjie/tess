@@ -45,11 +45,10 @@ headers) and is exported by
 - `Shape<Size, Chunk, Lattice>` is the compile-time world description;
   `Lattice` defaults to `lattice::Orthogonal`, preserving existing
   two-argument declarations. `lattice::HexAxial` selects an axial hex shape
-  and requires both world and chunk z extents to equal one. Lattice types
-  carry explicit persistent `Identity` and version constants for persistent
-  metadata and derived-product stamps. The `LatticeType` concept checks that
-  public lattice contract; built-ins are `lattice::Orthogonal` and
-  `lattice::HexAxial`.
+  and requires both world and chunk z extents to equal one. `LatticeType`
+  checks that `identity` and `version` convert to `Identity` and
+  `std::uint32_t`. Shape instantiation also requires
+  `Lattice::valid_shape<Size, Chunk>` to be well-formed and true.
 - A shape rejects invalid geometry with `static_assert`: all extents must be
   nonzero, chunk
   dimensions must be powers of two, and world size must be a multiple of
@@ -71,9 +70,9 @@ headers) and is exported by
   through default member initializers (zero, except `Extent3::z = 1`), so
   a brace-initialized `Coord3{}` or `TileKey<Shape>{}` never carries
   indeterminate field values.
-- `TESS_ENABLE_ASSERTS` reports whether contract assertions are active;
-  `TESS_ASSERT(expr)` and `TESS_ASSERT_MSG(expr, message)` terminate on a
-  failed contract in those builds and compile out under `NDEBUG`.
+- `TESS_ENABLE_ASSERTS` controls `TESS_ASSERT` and `TESS_ASSERT_MSG`. Unless
+  explicitly set, it defaults to zero with `NDEBUG` and one otherwise. Enabled
+  assertions abort on failure. Disabled assertions compile out.
 
 ## Human-Readable Output
 
@@ -93,12 +92,10 @@ chunk_key     = cx + cy * chunk_count_x + cz * chunk_count_x * chunk_count_y
 tile_key      = (chunk_key << local_bits) | local_tile_id
 ```
 
-`ShapeTraits` computes tile and chunk counts in `UInt128`
-(`precise_chunk_count`, `precise_local_tile_count`) so the intermediate
-products cannot overflow before validation, then enforces the 64-bit
-boundaries with `static_assert`: the chunk count and local tile count must
-each fit `std::uint64_t`, `chunk_bits` must be at most 64 (`ChunkKey` is a
-`std::uint64_t`), and `tile_key_bits` must be at most 128.
+`ShapeTraits` computes intermediate products in wrapping `UInt128` arithmetic.
+Separate division checks ensure the chunk count and local tile count each fit
+in `std::uint64_t` even if a product would wrap. Every world axis must fit in
+`std::int64_t`. Chunk keys use at most 64 bits and tile keys at most 128.
 
 `UInt128` is a portable 128-bit unsigned integer used
 unconditionally on every compiler, so Clang and GCC CI exercise exactly the
@@ -112,8 +109,8 @@ storage width (which would be UB):
 
 - Single-chunk shapes have `chunk_bits == 0`; the tile key is the local id
   alone, and `chunk_key(TileKey)` returns `ChunkKey{0}` without shifting.
-- Shapes with `local_bits == 64` select a full-width mask directly in
-  `local_tile_id(TileKey)` instead of computing `(1 << 64) - 1`.
+- The full-width mask in `local_tile_id(TileKey)` is defensive. Power-of-two
+  chunk dimensions and the local count limit allow at most 63 local bits.
 
 ## Behavior
 
@@ -137,9 +134,6 @@ policy for unchecked fast-path APIs:
   check that the chunk is resident in every build and stop the process when
   it is not, because the alternative is indexing storage with no slot (see
   the [storage note](storage.md#sparse-resident-world)).
-- Asserts are enabled when `TESS_ENABLE_ASSERTS` is defined nonzero, and
-  default to on exactly when `NDEBUG` is absent, so release and bench
-  builds pay zero cost.
 - A failed assert aborts; it never throws, so `noexcept` functions stay
   `noexcept`.
 

@@ -33,9 +33,9 @@ struct ChunkMeta {
 /**
  * Generation-stamped snapshot returned by `World::observe_dirty()`.
  *
- * Pass it to `World::clear_dirty_observed()` after rebuilding derived state.
- * The clear succeeds only if no later dirty mark changed the content version,
- * so a maintenance pass cannot erase intervening marks.
+ * Pass it to `clear_dirty_observed()` on the same world and chunk key after
+ * rebuilding derived state. An intervening version change prevents the clear.
+ * Synchronize concurrent metadata access externally.
  *
  * `residency_generation` scopes the observation to one residency interval. A
  * sparse world restarts a rematerialized chunk's content version at zero, so

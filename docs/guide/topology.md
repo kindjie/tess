@@ -25,13 +25,17 @@ specifies the verdict semantics that make it safe to skip A* solely on
 
 | Cadence | Pick when |
 | --- | --- |
-| `Cadence::on_dirty(mask)` | edits are bursty; rebuild exactly when terrain changed (the `colony_2d.cc` pattern) |
-| Every N ticks | edits are continuous and you want bounded, predictable rebuild cost |
+| `Cadence::on_dirty(mask)` | edits are bursty. Run on matching pending notifications or an explicit request |
+| Every N ticks | edits are continuous. Limit update frequency while the work per update varies |
 
-Either way `update_region_graph` refreshes only dirty chunks. One graph
-serves one movement class — keep the pair aligned, or the mismatch
-fallback specified in the [topology note](../architecture/topology.md)
-silently wastes the precheck.
+`update_region_graph` can rebuild local topology for the supplied dirty
+chunks and refresh shared graph structures. Incompatible graph state or
+changed sparse residency can require a full rebuild.
+
+Match the graph to the world state, movement class and transition
+provider's identity and revision. A mismatch can return `GraphStale`.
+Run the authoritative search yourself for every verdict except
+`Unreachable`.
 
 ## What it looks like
 
@@ -49,7 +53,8 @@ const auto verdict = tess::precheck_path<Walker>(
 ## Learn and specify
 
 - Teach: [getting-started §6](../getting-started.md), rung 6;
-  `examples/stairs_3d.cc` shows the precheck agreeing with A* before and
-  after demolition.
+  `examples/stairs_3d.cc` compares reachability with and without stairs,
+  runs a precheck before demolition and verifies that the updated graph
+  loses the connection.
 - Specify: [topology note](../architecture/topology.md) — verdict
   semantics, incremental updates, transition providers.

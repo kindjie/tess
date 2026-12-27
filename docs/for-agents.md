@@ -6,12 +6,8 @@ description: >-
 
 # Adopting tess programmatically
 
-tess is unusually verifiable for automated adopters (coding agents, CI
-bots, scripted evaluations): the documentation is contract-checked
-against compiled code, every example is a self-checking binary (the
-quickstart's stdout is additionally pinned byte-exact), and queued-operation
-results do not depend on worker count when kernels are deterministic and
-operation-local. This page is the minimal adoption recipe.
+Start with the quickstart and compare its output with the text below.
+Then choose the examples that exercise the APIs you plan to use.
 
 ## Install and verify
 
@@ -21,7 +17,8 @@ compiler-only environment, download the release's portable headers archive and
 `SHA256SUMS`, verify it, extract it, and add `<root>/include` to the compiler
 search path. That asset contains the same installed headers tested by the CMake
 package, including its concrete `tess/version.h`; a raw source archive does
-not. Then verify the toolchain end to end with the dependency-free examples:
+not. To check the toolchain from a source checkout, run the quickstart
+with the dependency-free native examples preset.
 
 ```sh
 cmake --preset examples
@@ -39,19 +36,23 @@ cost: 3
 ```
 <!-- /tess-output -->
 
-Every other example binary (`tess_<name>`) exits `0` on success and
-nonzero with a diagnostic on failure, so a build-and-run sweep of
-`build/examples/examples/` is a quick smoke test of the toolchain and
-library together. (The EnTT and Flecs adapter examples need the `dev` preset,
-and installed-package consumption is verified separately — see
-[installation](packaging.md).)
+Check each executable's exit status. Some failures produce no diagnostic.
+For both Traffic Lab model binaries, pass `--self-check-smoke` during a
+sweep. Reserve the exhaustive run for acceptance testing. The congestion
+runner reports wall admission through its exit status. Inspect its output
+separately for simulation outcomes.
+
+The preset includes native checks for shared browser models. Build browser
+artifacts separately with `tools/build_web_demo.sh`. EnTT and Flecs examples
+require their integration options. Check installed-package consumption
+separately as described in [installation](packaging.md).
 
 ## Trust model for generated code
 
-- **Snippets are ground truth.** Every C++ block in these docs sits in a
-  `tess-snippet` region byte-matched against a compiled, self-checking
-  source file by `tools/check_doc_snippets.py`. Copying a documented
-  snippet cannot copy drifted code.
+- **Snippet checks.** `tools/check_doc_snippets.py` compares annotated
+  C++ fences with named source regions after normalizing indentation and
+  boundary newlines. It checks CMake source registration. Compilation and
+  execution happen separately.
 - **Header support follows the stability manifest.** Include the
   `<tess/tess.h>` umbrella, one of the aggregates such as
   `<tess/pathfinding.h>` or `<tess/simulation.h>`, or the narrowest header
@@ -59,10 +60,11 @@ and installed-package consumption is verified separately — see
   The quickstart uses the `<tess/io.h>` and `<tess/pathfinding.h>`
   aggregates. Stable and optional-stable headers are the
   supported 1.x source surface; experimental and implementation-only headers
-  are not. See [installation](packaging.md). What
-  `tools/check_public_surface.py` gates is the symbol MANIFEST, not an
-  include policy: every namespace-scope public name must appear in
-  `docs/architecture/surface.json`, so a symbol cannot ship undocumented.
+  are not. See [installation](packaging.md).
+  `tools/check_public_surface.py` checks detected namespace-scope public
+  names, including experimental ones, against
+  `docs/architecture/surface.json` and the mapped pages. Review member
+  coverage and the accuracy of the text separately.
 - **Determinism enables self-checks.** Queued operations with identical
   inputs and deterministic, operation-local kernels reproduce identical
   results at any worker count (see the
@@ -79,6 +81,5 @@ and installed-package consumption is verified separately — see
   then the [pathfinding note](architecture/path.md).
 - Semantics and contracts: the [Concepts pages](architecture/README.md)
   are normative.
-- Failure triage: examples print a diagnostic before a nonzero exit;
-  compile-time schema and concept errors are designed to name the
-  violated requirement.
+- Failure triage: check the exit status and any diagnostics. Compile-time
+  schema and concept errors name the violated requirement.

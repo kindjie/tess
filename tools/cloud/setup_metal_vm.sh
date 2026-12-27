@@ -67,9 +67,8 @@ cleanup_and_die() {
   if [[ -n "${HEARTBEAT_PID:-}" ]]; then
     # kill then WAIT: killing the loop does not stop an in-flight
     # `gsutil cp`, which could otherwise overwrite status.txt with a
-    # stale "benchmarking" after the final write -- leaving the watcher
-    # showing a permanently stale heartbeat for a clean run, which the
-    # runbook calls the case worth acting on.
+    # stale "benchmarking" after the final write and make a completed
+    # run look unfinished.
     # Negative PID targets the whole group, so an in-flight gsutil goes
     # with it. Falls back to the bare PID if the group signal fails.
     if (( ${HEARTBEAT_GROUP:-0} )); then
@@ -129,8 +128,7 @@ DIAGNOSTIC="${DIAGNOSTIC:-}"
 # ---- Progress heartbeat ---------------------------------------------
 # Without this the only signal is the instance still existing, and a run
 # close to the duration cap is exactly when you want to know whether it
-# is working or wedged. Pushes the log and a one-line status every 30s,
-# so `gsutil cat .../campaign.log` from anywhere shows current progress.
+# is working or wedged. Log and status uploads every 30s are best-effort.
 # The stage lives in a FILE, not a variable. `heartbeat &` runs in a
 # subshell with its own copy of the parent's variables, so a variable
 # would stay at its initial value forever and every heartbeat would
@@ -203,10 +201,8 @@ WORK=/opt/tess-campaign
 mkdir -p "$WORK"
 cd "$WORK"
 gsutil -q cp "$SOURCE_URL" source.tar.gz
-# The tarball ships without .git, so the recorded commit is otherwise an
-# assertion the instance cannot check. Verifying the hash makes the
-# provenance of every published number defensible: these results came
-# from exactly this archive.
+# Verify the downloaded archive when the driver supplied a digest.
+# The archive excludes .git, so the guest cannot verify the commit ID.
 if [[ -n "$SOURCE_SHA256" ]]; then
   actual_sha="$(sha256sum source.tar.gz | awk '{print $1}')"
   if [[ "$actual_sha" != "$SOURCE_SHA256" ]]; then
@@ -542,10 +538,9 @@ if [[ -x "$sweep_binary" ]]; then
   # physical cores or let two of them share one core's SMT threads.
   # Averaging that lottery does not produce a curve.
   #
-  # Pinning also makes the worker counts mean what the sweep claims: on
-  # this machine 24 is exactly one NUMA node, 48 one socket, 96 every
-  # physical core, 190 every core plus 94 SMT siblings. Unpinned they are
-  # just numbers.
+  # The process shares one mask. At width 24 it stays within NUMA node
+  # 0, at 48 within socket 0. Widths 96 and 190 allow all physical cores
+  # plus one and 95 SMT siblings respectively.
   #
   # The mask holds N+1 CPUs, not N. The pool runs N workers AND the
   # dispatching thread; giving them exactly N CPUs measured 65%
@@ -762,9 +757,8 @@ fi
 # timing comes from a perf-wrapped process.
 if (( PERF_OK )); then
   set_stage "counter attribution"
-  # All eight of the fields family, not a subset. This campaign exists
-  # because of a fields regression, the marginal cost is seconds, and a
-  # one-shot run should not omit half the family it was run for.
+  # Nine fields cases. This omits the 512x512 goal-set build and both
+  # cache scans. Check tess_fields_bench.cc before extending the filter.
   COUNTER_BENCHMARKS="${COUNTER_BENCHMARKS:-\
 fields/goalset_build_1|\
 fields/goalset_build_16|\

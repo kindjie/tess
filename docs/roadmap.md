@@ -14,9 +14,10 @@ sequence, and the [release process][release-process] owns publication checks.
 
 ## Released in the 1.x line
 
-The 1.x line, currently `v1.1.0`, provides the following tested machinery.
-The [Concepts](architecture/README.md) pages document this released
-checkout.
+The released 1.x line provides the features below. The
+[architecture pages](architecture/README.md) describe the checkout used
+to build this documentation. See the [release summaries and upgrade
+guides](#the-10-11-and-12-releases) for changes between versions.
 
 - **Worlds and storage:** compile-time shapes and field schemas, and dense and
   sparse [residency](guide/residency.md).
@@ -187,6 +188,11 @@ Native graph/grid composition, bounded exact queries and shared downstream-cost
 guidance are under qualification. Stable promotion requires independent
 correctness, compatibility, package and downstream evidence. See the
 [experimental contract](architecture/navigation.md).
+
+The dense label index grows as the search discovers nodes. Reverse guidance
+iterates in discovery order. Use `guidance_at` for lookup and sort explicitly
+if you need key order. Forward grid traversal reuses the selected candidate.
+Reverse traversal preserves the forward edge's identity and cost.
 
 [tdd-index]: https://github.com/kindjie/tess/blob/main/docs/tdd/README.md
 [completion-plan]: https://github.com/kindjie/tess/blob/main/docs/planning/roadmap-completion.md

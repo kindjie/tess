@@ -22,30 +22,17 @@ struct CongestionModel::Impl {
   long long scoped_replan_total = 0;
   long long expansions_total = 0;
   long long pending_integral = 0;
-  // Amendment-10 instrumentation (opt-in, measurement only -- nothing
-  // in the model reads it). A replan is PRODUCTIVE when it returns a
-  // route different from the one the agent already had; spending
-  // planning budget is worthwhile exactly when that happens. Per tick,
-  // fingerprint every retained route and count how many changed; the
-  // denominator is the number of searches the drain actually ran.
-  // Amendment 11: one definition of "stalled" for every family. The
-  // duration counter is the settled definition; the snapshot families
-  // re-express their predicate as `stall_duration >= reprice_period`
-  // on that same counter. Contributors are admitted by
-  // `path_agent_goal_outstanding`, which excludes Unreachable agents
-  // whose counter would otherwise grow without bound and pin a
-  // permanent hotspot. Off by default so the pre-amendment arms stay
-  // reproducible for comparison.
+  // Settled stall signals count consecutive unmoved calls with an
+  // outstanding goal. All-agent policies such as cooling still use has_goal.
   bool settled_stall = false;
+  // Route fingerprint changes are a proxy for planning productivity.
   bool measure_productivity = false;
   long long replans_drained = 0;
   long long replans_changed = 0;
   std::vector<std::uint64_t> route_marks;
-  // Amendment-10b: does replanning actually unstick the agent? A
-  // stalled agent that receives a replaced route arms a rescue with an
-  // 8-tick deadline; it succeeds if the agent moves before the
-  // deadline. This measures the causal effect of the planning spend
-  // rather than a numerical difference in its output.
+  // After a stalled agent's route changes, look for a goal and zero
+  // stall duration within eight ticks. This observation alone cannot
+  // establish that replanning caused movement.
   static constexpr std::uint64_t kRescueDeadlineTicks = 8;
   std::vector<std::uint64_t> rescue_deadline;  // 0 = not armed
   long long rescue_armed = 0;
@@ -55,8 +42,8 @@ struct CongestionModel::Impl {
   std::vector<std::uint16_t> congestion_heat;
   std::vector<tess::Coord3> reprice_positions;
   std::vector<std::uint8_t> price_view;
-  // Amendment-7 escalation family: per-agent stall duration in fixed
-  // ticks, +1 per tick without movement, reset on any move.
+  // Count consecutive unmoved calls. Only the fixed-step runner
+  // guarantees one simulation tick per call.
   std::vector<std::uint32_t> stall_duration;
   std::vector<tess::Coord3> last_positions;
 
@@ -87,9 +74,7 @@ struct CongestionModel::Impl {
     }
   }
 
-  // Whether an agent contributes to a signal at all. Under the settled
-  // definition this excludes Unreachable goals; the pre-amendment arms
-  // admitted any agent holding a goal.
+  // The settled stall predicate excludes unreachable agents.
   [[nodiscard]] auto contributes(const tess::PathAgentState& agent) const
       -> bool {
     return settled_stall ? tess::path_agent_goal_outstanding(agent)
@@ -192,9 +177,7 @@ struct CongestionModel::Impl {
   }
 
   auto tick(double dt_seconds) -> double {
-    // Reprice on fixed-tick boundaries: exact under fixed-step driving
-    // (the screens and any future matrix); between-frame under a
-    // variable browser clock, which is the documented approximation.
+    // Check repricing once per host call, before the colony advances.
     auto& d = seam();
     if (budget_mode > 0) {
       d.planning_budget = static_cast<std::size_t>(budget_mode);
@@ -327,8 +310,7 @@ struct CongestionModel::Impl {
             component.size() <= static_cast<std::size_t>(kQueueLength)) {
           continue;
         }
-        // Stall gate: at least half the members must not have moved
-        // since the previous repricing, or it is a convoy, not a jam.
+        // At least half the members must satisfy the selected stall test.
         std::size_t stalled_members = 0;
         for (const auto tile : component) {
           stalled_members += tile_stalled[tile];
@@ -393,9 +375,7 @@ struct CongestionModel::Impl {
     }
   }
 
-  // The pre-registered accounting policies (issue #269, amendments 1-6).
-  // Every policy prices 1 + min(3, signal) over its own signal;
-  // deterministic fixed-order scans only.
+  // Price each tile at 1 + min(price_cap, signal) in fixed scan order.
   void apply_pricing() {
     auto& d = seam();
     const auto tiles = static_cast<std::size_t>(wc::kWidth) * wc::kHeight;
@@ -427,9 +407,8 @@ struct CongestionModel::Impl {
       bump(x, y + 1, 1);
       bump(x, y - 1, 1);
     };
-    // Stall set for the policies that need it: position unchanged since
-    // the previous repricing. Policies 5, 10, 11, and 12 consume it and
-    // refresh the reference positions afterwards.
+    // Use the duration threshold when enabled. Otherwise compare
+    // positions at successive repricings.
     const bool needs_stall = base_policy() == 5 || base_policy() == 10 ||
                              base_policy() == 11 || base_policy() == 12 ||
                              base_policy() >= 14;
@@ -500,7 +479,7 @@ struct CongestionModel::Impl {
         }
         break;
       }
-      case 5: {  // stalled: unchanged position since the last repricing.
+      case 5: {  // Price stalled agents and their neighbours.
         for (std::size_t i = 0; i < d.agents.size(); ++i) {
           if (stalled_now[i] != 0) {
             halo1(static_cast<int>(d.agents[i].position.x),

@@ -188,11 +188,11 @@ jobs:
             echo "::endgroup::"
             ran=$((ran + 1))
           done
-          # EXACT, not a floor: the dev preset builds 25 examples, and a
+          # EXACT, not a floor: the dev preset builds 28 examples, and a
           # floor of 13 passed while one of them silently stopped building.
           # Bump this when adding an example -- a failure here means either
           # a new example or a missing one, and both want a human.
-          test "$ran" -eq 25
+          test "$ran" -eq 28
 
       # Documented example output is copied from real program runs; drift
       # between the docs and the compiled quickstart fails the build.
@@ -491,8 +491,8 @@ jobs:
             ran=$((ran + 1))
           done
           # This preset disables the two optional ECS integrations, so its
-          # controlled inventory is the other 23 example executables.
-          test "$ran" -eq 23
+          # controlled inventory is the other 26 example executables.
+          test "$ran" -eq 26
 
       - name: Exception-free installed consumer
         env:
@@ -575,6 +575,7 @@ jobs:
           tests/test_docs_navigation.py
           tests/test_check_doxygen_navigation.py
           tests/test_doxygen_integration.py
+          tests/test_corridor.py
           tests/test_flow_steering_tutorial.py
           tests/test_colony_tutorial.py
           tests/test_colony_diagnostics.py

@@ -1,7 +1,5 @@
-// Native runner for the congestion-pricing laboratory: the same model
-// the browser demo runs, driven at fixed steps. This is the screen and
-// matrix entry point -- evidence runs and the WASM demo share one code
-// path by construction.
+// Native evidence runner for the shared congestion model. Uses a fixed
+// 0.05-second step and enables the settled stall predicate by default.
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -192,9 +190,8 @@ int main(int argc, char** argv) {
             .count());
     wall_us_total += tick_us;
     wall_us_max = std::max(wall_us_max, tick_us);
-    // Tick 0 plans the whole fleet under every mode, so the plain max
-    // is structurally the startup burst; the late max separates the
-    // steady state the budget hypotheses are about.
+    // Exclude the first 16 ticks of startup and initial planning
+    // from the late maximum.
     if (ticks >= 16) {
       wall_us_max_late = std::max(wall_us_max_late, tick_us);
     }

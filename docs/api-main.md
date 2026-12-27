@@ -1,11 +1,9 @@
 # tess API reference
 
-This reference documents the supported C++ API generated from the installed
-headers. Use the version-relative navigation above to return to the authored
-documentation, its learning paths, or the reference map.
-
-The 1.x release line preserves the documented stable source API. See the
-[stability policy](../support/) for its scope.
+This reference is generated from the public header trees for this
+documentation version. It includes experimental APIs. Check the
+[stability policy](../support/) and header classifications for the
+scope of the 1.x source-compatibility promise.
 
 ## Core worlds
 
